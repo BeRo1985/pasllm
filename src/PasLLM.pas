@@ -20668,6 +20668,7 @@ begin
   Tool:=TTool.Create;
   try
    Tool.Name:='websearch';
+   Tool.Arguments.Add(TPasLLMModelInferenceInstance.TChatSession.TTool.TArgument.Create('query','Search query'));
    Tool.OnMethodCall:=ToolOnWebSearch;
   finally
    AddTool(Tool);
