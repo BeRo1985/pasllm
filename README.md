@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> The primary repository has moved to [git.rosseaux.net/BeRo1985/pasllm](https://git.rosseaux.net/BeRo1985/pasllm).
+> This GitHub repository is kept up-to-date via push mirroring.
+
 # PasLLM
 
 A high-performance Large Language Model inference engine written in pure Object Pascal.
