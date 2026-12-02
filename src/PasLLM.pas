@@ -9847,6 +9847,7 @@ begin
    end;
 
    SetState(TState.GeneratingAssistantAnswer);
+   result:=true;
 
   end;
 
@@ -9920,9 +9921,12 @@ begin
         FinishToolCall;
        end;
 
-       if assigned(fAssistantMessage) then begin
+       // Liquid renders the sampled body verbatim before a tool call or the end of the turn.
+       // Inserting the display separator there would invalidate the evaluated prefix.
+       if assigned(fAssistantMessage) and (fOwner.fModel.fConfiguration.fArchitectureName<>'lfm3') then begin
         fAssistantMessage.fContent:=fAssistantMessage.fContent+#10;
        end;
+
        if assigned(fOnOutput) then begin
         fOnOutput(self,#10);
        end;
