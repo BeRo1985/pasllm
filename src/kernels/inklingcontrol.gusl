@@ -1,0 +1,14 @@
+// Mix the original state and cross-pass message with their learned tanh gates.
+buffer readonly float inputs[];
+buffer readonly float gates[];
+buffer writeonly float target[];
+push uint width;
+push uint targetOffset;
+
+kernel(256) void main() {
+  for (uint channel = globalID.x; channel < width; channel += groupCount.x * 256u) {
+    float retained = (1.0 - tanh(gates[channel])) * inputs[channel];
+    float gained = tanh(gates[width + channel]) * inputs[width + channel];
+    target[targetOffset + channel] = retained + gained;
+  }
+}

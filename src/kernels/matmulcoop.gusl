@@ -1,0 +1,101 @@
+// Four subgroups multiply sixteen Q80 activation columns by sixteen quantized weight rows.
+// Each depth tile has its own pair of scales; only the integer products within that tile are accumulated together.
+buffer readonly uint16 weights[];
+buffer readonly uint16 activations[];
+buffer writeonly float outputValues[];
+buffer readonly int levels[];
+push uint countInputs;
+push uint countOutputs;
+push uint columns;
+push uint rowBytes;
+push uint wOffset;
+push uint xOffset;
+push uint xStride;
+push uint yOffset;
+push uint yStride;
+spec uint weightType = 0;
+shared uint left[512];
+shared uint right[512];
+shared int products[1024];
+shared float sums[1024];
+shared float xScales[64];
+shared float wScales[64];
+
+kernel(128) void main() {
+  uint firstRow = groupID.x * 16u;
+  uint firstColumn = groupID.y * 16u;
+  uint lane = subgroupInvocation;
+  uint partition = subgroupID;
+  uint groupWords = 9u;
+  if (weightType == 0u) {
+    groupWords = 17u;
+  }
+
+  // Clear the tile accumulators before the first product.
+  for (uint i = localIndex; i < 1024u; i += 128u) {
+    sums[i] = 0.0;
+  }
+  barrier();
+  uint groups = countInputs / 32u;
+  for (uint base = 0u; base < groups; base += 4u) {
+    uint g = base + partition;
+
+    // Pad the two edges with zero and unpack the signed weight levels
+    for (uint i = lane; i < 128u; i += 32u) {
+      uint slot = i / 8u;
+      uint part = i % 8u;
+      uint activation = 0u;
+      uint scaleIndex = (partition * 16u) + slot;
+      if ((g < groups) && ((firstColumn + slot) < columns)) {
+        uint x = ((xOffset + ((firstColumn + slot) * xStride)) / 2u) + (g * 17u);
+        activation = activations[x + (part * 2u)] | (activations[x + (part * 2u) + 1u] << 16);
+        if (part == 0u) {
+          xScales[scaleIndex] = unpackHalf2x16(activations[x + 16u]).x;
+        }
+      } else if (part == 0u) {
+        xScales[scaleIndex] = 0.0;
+      }
+      left[(partition * 128u) + i] = activation;
+      uint weight = 0u;
+      if ((g < groups) && ((firstRow + slot) < countOutputs)) {
+        uint w = ((wOffset + ((firstRow + slot) * rowBytes)) / 2u) + (g * groupWords);
+        if (weightType == 0u) {
+          weight = weights[w + (part * 2u)] | (weights[w + (part * 2u) + 1u] << 16);
+        } else {
+          uint pair = weights[w + part];
+          uint tableBase = 32u + ((weightType - 1u) * 256u);
+          weight = uint(levels[tableBase + (pair & 255u)]) | (uint(levels[tableBase + (pair >> 8)]) << 16);
+        }
+        if (part == 0u) {
+          float scale = unpackHalf2x16(weights[w + groupWords - 1u]).x;
+          if (weightType >= 2u) {
+            scale *= 1.0 / 127.0;
+          }
+          wScales[scaleIndex] = scale;
+        }
+      } else if (part == 0u) {
+        wScales[scaleIndex] = 0.0;
+      }
+      right[(partition * 128u) + i] = weight;
+    }
+
+    // Make both packed tiles visible before the cooperative product.
+    barrier();
+    coopMatMulI8(left[partition * 128u], right[partition * 128u], products[partition * 256u], 16u, 16u, 32u);
+    barrier();
+    for (uint i = lane; i < 256u; i += 32u) {
+      uint index = (partition * 256u) + i;
+      sums[index] += float(products[index]) * (xScales[(partition * 16u) + (i / 16u)] * wScales[(partition * 16u) + (i % 16u)]);
+    }
+    barrier();
+  }
+
+  // Scatter the tile back into the output view
+  for (uint i = localIndex; i < 256u; i += 128u) {
+    uint row = firstRow + (i % 16u);
+    uint column = firstColumn + (i / 16u);
+    if ((row < countOutputs) && (column < columns)) {
+      outputValues[yOffset + (column * yStride) + row] = (sums[i] + sums[256u + i]) + (sums[512u + i] + sums[768u + i]);
+    }
+  }
+}

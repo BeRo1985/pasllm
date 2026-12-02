@@ -2773,11 +2773,17 @@ var
   x: Integer;
   FDSet: TFDSet;
 begin
-  TimeV.tv_usec := (Timeout mod 1000) * 1000;
-  TimeV.tv_sec := Timeout div 1000;
-  TimeVal := @TimeV;
   if Timeout = -1 then
+  begin
     TimeVal := nil;
+  end
+  else
+  begin
+    TimeV.tv_usec := (Timeout mod 1000) * 1000;
+    TimeV.tv_sec := Timeout div 1000;
+    TimeVal := @TimeV;
+  end;
+
   FDSet := FFdSet;
   x := synsock.Select(FSocket + 1, @FDSet, nil, nil, TimeVal);
   SockCheck(x);
@@ -2833,11 +2839,17 @@ var
   x: Integer;
   FDSet: TFDSet;
 begin
-  TimeV.tv_usec := (Timeout mod 1000) * 1000;
-  TimeV.tv_sec := Timeout div 1000;
-  TimeVal := @TimeV;
   if Timeout = -1 then
+  begin
     TimeVal := nil;
+  end
+  else
+  begin
+    TimeV.tv_usec := (Timeout mod 1000) * 1000;
+    TimeV.tv_sec := Timeout div 1000;
+    TimeVal := @TimeV;
+  end;
+
   FDSet := FFdSet;
   x := synsock.Select(FSocket + 1, nil, @FDSet, nil, TimeVal);
   SockCheck(x);

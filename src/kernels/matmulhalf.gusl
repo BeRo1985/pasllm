@@ -1,0 +1,103 @@
+// Four Apple SIMD groups cover a 16 by 16 tile. Signed bytes are exactly representable in half.
+buffer readonly uint16 weights[];
+buffer readonly uint16 activations[];
+buffer writeonly float outputValues[];
+buffer readonly int levels[];
+push uint countInputs;
+push uint countOutputs;
+push uint columns;
+push uint rowBytes;
+push uint wOffset;
+push uint xOffset;
+push uint xStride;
+push uint yOffset;
+push uint yStride;
+spec uint weightType = 0;
+shared half left[512];
+shared half right[512];
+shared float products[256];
+shared float activationScales[16];
+shared float weightScales[16];
+
+half signedByte(uint value, uint shift) {
+  return half(int(((value >> shift) & 255u) ^ 128u) - 128);
+}
+
+kernel(128) void main() {
+  uint firstRow = groupID.x * 16u;
+  uint firstColumn = groupID.y * 16u;
+  uint slot = localIndex / 8u;
+  uint part = localIndex % 8u;
+  uint columnTile = (subgroupID / 2u) * 8u;
+  uint rowTile = (subgroupID % 2u) * 8u;
+  uint column = columnTile + (subgroupInvocation / 8u);
+  uint row = rowTile + (subgroupInvocation % 8u);
+  uint packedStride = 9u;
+  if (weightType == 0u) {
+    packedStride = 17u;
+  }
+  vec4 first = vec4(0.0);
+  vec4 second = vec4(0.0);
+  for (uint group = 0u; group < (countInputs / 32u); group++) {
+    uint activation = 0u;
+    uint weight = 0u;
+    float activationScale = 0.0;
+    float weightScale = 0.0;
+    if ((firstColumn + slot) < columns) {
+      uint x = ((xOffset + ((firstColumn + slot) * xStride)) / 2u) + (group * 17u);
+      activation = activations[x + (part * 2u)] | (activations[x + (part * 2u) + 1u] << 16);
+      if (part == 0u) {
+        activationScale = unpackHalf2x16(activations[x + 16u]).x;
+      }
+    }
+    if ((firstRow + slot) < countOutputs) {
+      uint w = ((wOffset + ((firstRow + slot) * rowBytes)) / 2u) + (group * packedStride);
+      if (weightType == 0u) {
+        weight = weights[w + (part * 2u)] | (weights[w + (part * 2u) + 1u] << 16);
+      } else {
+        uint pair = weights[w + part];
+        uint table = 32u + ((weightType - 1u) * 256u);
+        weight = uint(levels[table + (pair & 255u)]) | (uint(levels[table + (pair >> 8)]) << 16);
+      }
+      if (part == 0u) {
+        weightScale = unpackHalf2x16(weights[(w + packedStride) - 1u]).x;
+        if (weightType >= 2u) {
+          weightScale *= 1.0 / 127.0;
+        }
+      }
+    }
+    if (part == 0u) {
+      activationScales[slot] = activationScale;
+      weightScales[slot] = weightScale;
+    }
+
+    // Expand the four signed bytes held by this invocation.
+    for (uint byteIndex = 0u; byteIndex < 4u; byteIndex++) {
+      uint index = (localIndex * 4u) + byteIndex;
+      left[index] = signedByte(activation, byteIndex * 8u);
+      right[index] = signedByte(weight, byteIndex * 8u);
+    }
+
+    // Make both half tiles visible to the SIMD-group matrix instruction.
+    barrier();
+    simdMatMulHalf8x8(left[columnTile * 32u], right[rowTile * 32u], products[subgroupID * 64u], 32u);
+    barrier();
+
+    // Keep the four partial sums in the same order as the single-column subgroup kernel.
+    uint index = (subgroupID * 64u) + subgroupInvocation;
+    first[group % 4u] += products[index] * (activationScales[column] * weightScales[row]);
+    second[group % 4u] += products[index + 32u] * (activationScales[column + 4u] * weightScales[row]);
+    barrier();
+  }
+
+  // Store the output tile within the vocabulary and token bounds.
+  if ((firstRow + row) < countOutputs) {
+    uint address = ((yOffset + ((firstColumn + column) * yStride)) + firstRow) + row;
+    if ((firstColumn + column) < columns) {
+      outputValues[address] = (first.x + first.y) + (first.z + first.w);
+    }
+    if (((firstColumn + column) + 4u) < columns) {
+      outputValues[address + (4u * yStride)] = (second.x + second.y) + (second.z + second.w);
+    }
+  }
+}

@@ -1,0 +1,32 @@
+// Lower one tile of the zero-padded, dilated receptive fields into matrix columns.
+buffer readonly float source[];
+buffer writeonly float target[];
+push uint count;
+push uint tile;
+push uint start;
+push uint bins;
+push uint frames;
+push uint outFrames;
+push uint kernelBins;
+push uint kernelFrames;
+push uint strideBins;
+push uint strideFrames;
+push uint padBins;
+push uint padFrames;
+push uint dilation;
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+    uint tap = i / tile;
+    uint position = start + (i % tile);
+    uint frame = (((position % outFrames) * strideFrames) + ((tap % kernelFrames) * dilation)) - padFrames;
+    tap /= kernelFrames;
+    uint bin = (((position / outFrames) * strideBins) + (tap % kernelBins)) - padBins;
+    uint channel = tap / kernelBins;
+    float value = 0.0;
+    if ((bin < bins) && (frame < frames)) {
+      value = source[(((channel * bins) + bin) * frames) + frame];
+    }
+    target[i] = value;
+  }
+}

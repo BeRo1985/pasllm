@@ -93,33 +93,8 @@ begin
 end;
 
 procedure TFormMain.ChatControlRequestModelList(aSender:TObject;var aModels:TPasLLMChatControl.TPasLLMModels);
-var SearchRec:TSearchRec;
-    ModelDir:TPasLLMUTF8String;
-    Count:TPasLLMInt32;
 begin
- // Scan for models in the executable directory
- ModelDir:=IncludeTrailingPathDelimiter(IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+'models');
- Count:=0;
-
- if FindFirst(ModelDir+'*.safetensors',faAnyFile,SearchRec)=0 then begin
-  try
-   repeat
-    inc(Count);
-    SetLength(aModels,Count);
-    aModels[Count-1]:=SearchRec.Name;
-   until FindNext(SearchRec)<>0;
-  finally
-   FindClose(SearchRec);
-  end;
- end;
-
- // If no models found, provide some example names
- if Count=0 then begin
-  SetLength(aModels,3);
-  aModels[0]:='qwen2.5_0.5b_instruct_q40nl.safetensors';
-  aModels[1]:='llama32_1b_instruct_q40nl.safetensors';
-  aModels[2]:='smollm2_1.7b_instruct_q40nl.safetensors';
- end;
+ aModels:=fChatControl.AvailableModels;
 end;
 
 procedure TFormMain.RefreshSessionsList;

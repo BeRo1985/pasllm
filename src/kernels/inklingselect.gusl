@@ -1,0 +1,110 @@
+// Rank the biased probabilities, preserving expert order for ties.
+import roundoff;
+buffer readonly float data[];
+buffer readonly float scales[];
+buffer writeonly float parameters[];
+push uint width;
+push uint count;
+push uint topCount;
+push float routeScale;
+shared float probabilities[128];
+shared float scores[128];
+shared float scoreLows[128];
+shared uint chosen[8];
+
+float ratio(float high, float low, float divisor, float divisorLow) {
+  float q = high / divisor;
+  float product = q * divisor;
+  float error = ((high - product) - productError(q, divisor, product)) + (low - q * divisorLow);
+  return q + error / divisor;
+}
+
+// Keep the low part of exp(-abs(x)) until the branch-specific rounding point.
+vec2 negativeExp(float x) {
+  if (x < -80.0) {
+    return vec2(exp(x), 0.0);
+  }
+  float k = floor(x * 1.4426950408889634 + 0.5);
+  float a = x - k * 0.693359375;
+  float b = k * 0.00021219444170128554;
+  float r = a + b;
+  float rl = (sumError(a, b, r) + productError(k, 0.00021219444170128554, b)) - k * 1.646594958e-12;
+  float t = 1.0;
+  float tl = 0.0;
+  float s = 1.0;
+  float sl = 0.0;
+  for (uint n = 1u; n <= 12u; n++) {
+    float p = t * r;
+    float pl = (productError(t, r, p) + t * rl) + tl * r;
+    float q = p / float(n);
+    float back = q * float(n);
+    tl = (((p - back) - productError(q, float(n), back)) + pl) / float(n);
+    t = q;
+    float next = s + t;
+    sl += sumError(s, t, next) + tl;
+    s = next;
+  }
+  float scale = uintBitsToFloat(uint(int(k) + 127) << 23u);
+  float rounded = s + sl;
+  return vec2(rounded * scale, sumError(s, sl, rounded) * scale);
+}
+
+kernel(128) precise void main() {
+  uint lane = localIndex;
+  if (lane < count) {
+    float x = data[width + lane];
+    vec2 e = negativeExp(-abs(x));
+    float d = 1.0 + e.x;
+    float dl = sumError(1.0, e.x, d);
+    float value = ratio(1.0, 0.0, d, dl + e.y);
+    if (x < 0.0) {
+      value = ratio(e.x, 0.0, d, dl);
+    }
+    probabilities[lane] = value;
+    float biased = value + scales[lane];
+    scores[lane] = biased;
+    scoreLows[lane] = sumError(value, scales[lane], biased);
+  }
+  barrier();
+
+  // Every lane knows its unique rank after counting larger scores and earlier ties.
+  if (lane < count) {
+    uint higher = 0u;
+    float own = scores[lane];
+    float low = scoreLows[lane];
+    for (uint i = 0u; i < count; i++) {
+      if ((scores[i] > own) || ((scores[i] == own) &&
+          ((scoreLows[i] > low) || ((scoreLows[i] == low) && (i < lane))))) {
+        higher++;
+      }
+    }
+    if (higher < topCount) {
+      chosen[higher] = lane;
+    }
+  }
+  barrier();
+
+  if (lane == 0u) {
+    float total = 0.0;
+    float totalLow = 0.0;
+    for (uint rank = 0u; rank < topCount; rank++) {
+      uint best = chosen[rank];
+      float next = total + probabilities[best];
+      totalLow += sumError(total, probabilities[best], next);
+      total = next;
+      parameters[(topCount * 3u) + rank] = float(best);
+      parameters[rank * 3u] = scales[count + best];
+      parameters[(rank * 3u) + 1u] = scales[(2u * count) + best];
+    }
+
+    float denominator = total + 1e-20;
+    totalLow += sumError(total, 1e-20, denominator);
+
+    for (uint rank = 0u; rank < topCount; rank++) {
+      float value = probabilities[chosen[rank]];
+      float numerator = value * routeScale;
+      float weight = ratio(numerator, productError(value, routeScale, numerator), denominator, totalLow);
+      parameters[(rank * 3u) + 2u] = weight;
+    }
+  }
+}

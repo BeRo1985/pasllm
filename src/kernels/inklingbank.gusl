@@ -1,0 +1,36 @@
+// Index all expert rows by the GPU-selected rank.
+import ggufrows;
+buffer readonly vec4 inputs[];
+buffer readonly uint weights[];
+buffer readonly float parameters[];
+buffer writeonly float target[];
+push uint blocks;
+push uint blockBytes;
+push uint rows;
+push uint inputStride;
+push uint topCount;
+spec uint fixedBlockBytes = 0;
+spec bool slicedInput = false;
+shared float partials[128];
+
+uint inputBase() {
+  if (slicedInput) {
+    return (groupID.y * inputStride) / 4u;
+  }
+  return 0u;
+}
+
+uint weightWord(uint index) {
+  return weights[index];
+}
+
+kernel(128) void main() {
+  uint rank = groupID.y;
+  uint expert = uint(parameters[(3u * topCount) + rank]);
+  uint row = groupID.x;
+  float sum = packedRowSum((expert * rows) + row);
+
+  if (localIndex == 0u) {
+    target[(rank * rows) + row] = sum;
+  }
+}

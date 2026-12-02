@@ -1,0 +1,58 @@
+// Rotate a token's projected query and key heads and append its key/value pairs.
+buffer readonly float raw[];
+buffer readonly float phases[];
+buffer writeonly float queries[];
+buffer writeonly float keys[];
+buffer writeonly float values[];
+push uint heads;
+push uint keyHeads;
+push uint width;
+push uint offset;
+push uint interleaved;
+push float queryScale;
+push uint scaleOffset;
+
+kernel(64) void main() {
+  uint pair = globalID.x;
+  uint halfWidth = width / 2u;
+  if (pair >= halfWidth) {
+    return;
+  }
+
+  // GGUF projections place the two components next to one another.
+  uint left = pair;
+  uint right = pair + halfWidth;
+  if (interleaved != 0u) {
+    left = pair * 2u;
+    right = left + 1u;
+  }
+
+  uint head = groupID.y;
+  uint row = groupID.z;
+  uint base = ((row * (heads + (2u * keyHeads))) + head) * width;
+  uint phase = (row * width) + (pair * 2u);
+  float cosine = phases[phase];
+  float sine = phases[phase + 1u];
+  float x = raw[base + left];
+  float y = raw[base + right];
+  float realPart = (x * cosine) - (y * sine);
+  float imagPart = (y * cosine) + (x * sine);
+
+  // YaRN's position-dependent temperature scales only the rotated queries.
+  if (head < heads) {
+    uint target = ((row * heads) + head) * width;
+    float scale = queryScale;
+    if (scaleOffset != 0u) {
+      scale = phases[scaleOffset + row];
+    }
+    queries[target + left] = realPart * scale;
+    queries[target + right] = imagPart * scale;
+  } else {
+    uint target = offset + (((row * keyHeads) + (head - heads)) * width);
+    uint source = base + (keyHeads * width);
+    keys[target + left] = realPart;
+    keys[target + right] = imagPart;
+    values[target + left] = raw[source + left];
+    values[target + right] = raw[source + right];
+  }
+}

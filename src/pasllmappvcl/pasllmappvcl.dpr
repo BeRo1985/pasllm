@@ -3,7 +3,8 @@ program pasllmappvcl;
 uses
   Vcl.Forms,
   UnitFormMain in 'UnitFormMain.pas' {FormMain},
-  PasLLM in '..\PasLLM.pas';
+  PasLLM in '..\PasLLM.pas',
+  PasLLM.Application in '..\PasLLM.Application.pas';
 
 {$R *.res}
 

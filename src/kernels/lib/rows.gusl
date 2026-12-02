@@ -1,0 +1,10 @@
+// Rows of the tensors of the graph: a tensor has its innermost dimension in each row and counts its rows over the
+// three dimensions above, the first one running fastest, with a stride for each of them.
+
+// The offset of a row in elements of its buffer
+uint rowOffset(uint row, uint count1, uint count2, uint stride1, uint stride2, uint stride3) {
+  uint row1 = row % count1;
+  uint row2 = (row / count1) % count2;
+  uint row3 = row / (count1 * count2);
+  return (row1 * stride1) + (row2 * stride2) + (row3 * stride3);
+}

@@ -1,0 +1,13 @@
+// Low parts of rounded IEEE single-precision sums and products (TwoSum and split multiplication).
+float sumError(float left, float right, float rounded) {
+  float added = rounded - left;
+  return (left - (rounded - added)) + (right - added);
+}
+
+float productError(float left, float right, float rounded) {
+  float leftHigh = uintBitsToFloat(floatBitsToUint(left) & 0xfffff000u);
+  float rightHigh = uintBitsToFloat(floatBitsToUint(right) & 0xfffff000u);
+  float leftLow = left - leftHigh;
+  float rightLow = right - rightHigh;
+  return (((leftHigh * rightHigh - rounded) + leftHigh * rightLow) + leftLow * rightHigh) + leftLow * rightLow;
+}

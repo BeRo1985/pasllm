@@ -1,0 +1,43 @@
+// Arrange each frame in bit-reversed order for the 4096-point radix-two transform.
+buffer readonly float source[];
+buffer readonly float tables[];
+buffer writeonly float target[];
+push uint frames;
+push uint samples;
+push uint inverse;
+
+kernel(256) void main() {
+  uint index = globalID.x;
+  uint frame = groupID.y;
+  uint channel = groupID.z;
+  uint reversed = 0u;
+  uint bits = index;
+  for (uint n = 0u; n < 12u; n++) {
+    reversed = (reversed << 1) | (bits & 1u);
+    bits >>= 1;
+  }
+  float re = 0.0;
+  float im = 0.0;
+  if (inverse == 0u) {
+    int sample = int((frame * 1024u) + index) - 1536;
+    if (sample < 0) {
+      sample = -sample;
+    } else if (sample >= int(samples)) {
+      sample = (int(samples) * 2) - 2 - sample;
+    }
+    re = source[(channel * samples) + uint(sample)] * tables[index];
+  } else if (index != 2048u) {
+    uint bin = min(index, 4096u - index);
+    uint offset = ((((channel * 4096u) + bin) * frames) + frame);
+    re = source[offset];
+    if (index != 0u) {
+      im = source[offset + (2048u * frames)];
+      if (index > 2048u) {
+        im = -im;
+      }
+    }
+  }
+  uint outputIndex = ((((channel * frames) + frame) * 4096u) + reversed) * 2u;
+  target[outputIndex] = re;
+  target[outputIndex + 1u] = im;
+}

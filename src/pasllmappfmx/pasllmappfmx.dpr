@@ -10,7 +10,8 @@ uses
   FMX.Forms,
   FMX.Skia,
   PasLLMApp.FormMain in 'PasLLMApp.FormMain.pas' {FormMain},
-  PasLLM in '..\PasLLM.pas';
+  PasLLM in '..\PasLLM.pas',
+  PasLLM.Application in '..\PasLLM.Application.pas';
 
 {$R *.res}
 

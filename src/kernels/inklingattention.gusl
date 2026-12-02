@@ -1,0 +1,107 @@
+// One workgroup evaluates 32 consecutive positions of a query head. Four lanes share each dot product.
+buffer readonly float inputs[];
+buffer readonly float keys[];
+buffer readonly float values[];
+buffer readonly float profiles[];
+buffer writeonly float tiles[];
+push uint heads;
+push uint kvHeads;
+push uint width;
+push uint relative;
+push uint extent;
+push uint lagStride;
+push uint featureStride;
+push uint first;
+push uint visible;
+push uint capacity;
+push uint kvGap;
+shared float partial[128];
+shared float probabilities[32];
+
+kernel(128) void main() {
+  uint head = groupID.x;
+  uint tile = groupID.y;
+  uint firstKey = tile * 32u;
+  uint count = min(32u, visible - firstKey);
+  uint key = localIndex / 4u;
+  uint lane = localIndex % 4u;
+  uint kvHead = head / (heads / kvHeads);
+  uint kvWidth = kvHeads * width;
+  uint queryWidth = heads * width;
+  uint relBase = queryWidth + kvGap;
+  uint gateBase = relBase + (heads * relative);
+  uint sinkBase = gateBase + queryWidth;
+  float score = 0.0;
+
+  // Local and full attention use the same physical ring layout. The relative bias ends at its trained extent.
+  if (key < count) {
+    uint index = firstKey + key;
+    uint slot = (first + index) % capacity;
+    uint keyBase = (slot * kvWidth) + (kvHead * width);
+    for (uint channel = lane; channel < width; channel += 4u) {
+      score += inputs[(head * width) + channel] * keys[keyBase + channel];
+    }
+    score /= sqrt(float(width));
+
+    uint lag = (visible - 1u) - index;
+    if (lag < extent) {
+      for (uint feature = lane; feature < relative; feature += 4u) {
+        score += inputs[(relBase + (head * relative)) + feature] * profiles[(lag * lagStride) + (feature * featureStride)];
+      }
+    }
+  }
+  partial[localIndex] = score;
+  barrier();
+
+  if ((lane == 0u) && (key < count)) {
+    probabilities[key] = (partial[localIndex] + partial[localIndex + 1u]) + (partial[localIndex + 2u] + partial[localIndex + 3u]);
+  }
+  barrier();
+
+  // Count the learned sink only in the first tile. It participates in normalization and has no value row.
+  uint tileBase = ((head * groupCount.y) + tile) * (width + 2u);
+  if (localIndex == 0u) {
+    float highest = probabilities[0];
+    if (tile == 0u) {
+      highest = max(highest, inputs[sinkBase + head]);
+    }
+    for (uint entry = 1u; entry < count; entry++) {
+      highest = max(highest, probabilities[entry]);
+    }
+    partial[0] = highest;
+    tiles[tileBase + width] = highest;
+  }
+  barrier();
+
+  if (localIndex < count) {
+    probabilities[localIndex] = exp(probabilities[localIndex] - partial[0]);
+  }
+  barrier();
+
+  if (localIndex == 0u) {
+    float total = 0.0;
+    if (tile == 0u) {
+      total = exp(inputs[sinkBase + head] - partial[0]);
+    }
+    for (uint entry = 0u; entry < count; entry++) {
+      total += probabilities[entry];
+    }
+    tiles[(tileBase + width) + 1u] = total;
+  }
+
+  // The output gate is constant across positions, so it scales each tile's partial value sum.
+  for (uint channel = localIndex; channel < width; channel += 128u) {
+    float sum = 0.0;
+    for (uint entry = 0u; entry < count; entry++) {
+      uint slot = ((first + firstKey) + entry) % capacity;
+      sum += probabilities[entry] * values[((slot * kvWidth) + (kvHead * width)) + channel];
+    }
+    float gate = inputs[(gateBase + (head * width)) + channel];
+    float factor = exp(-abs(gate));
+    if (gate < 0.0) {
+      tiles[tileBase + channel] = sum * (factor / (1.0 + factor));
+    } else {
+      tiles[tileBase + channel] = sum / (1.0 + factor);
+    }
+  }
+}

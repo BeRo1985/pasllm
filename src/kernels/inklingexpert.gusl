@@ -1,0 +1,36 @@
+// Apply the routed experts' outer scales, softcapped SwiGLU and ordered mixture.
+buffer readonly float values[];
+buffer readonly float parameters[];
+buffer writeonly float target[];
+push uint width;
+push uint parameterOffset;
+push uint experts;
+push float gateCap;
+push float upCap;
+spec bool mixExperts = false;
+
+kernel(256) void main() {
+  for (uint channel = globalID.x; channel < width; channel += groupCount.x * 256u) {
+    if (mixExperts) {
+      float sum = 0.0;
+      for (uint rank = 0u; rank < experts; rank++) {
+        uint offset = parameterOffset + (rank * 3u);
+        float branch = values[(rank * width) + channel] * parameters[offset + 1u];
+        sum += branch * parameters[offset + 2u];
+      }
+      target[channel] = sum;
+    } else {
+      uint rank = groupID.y;
+      uint first = (rank * 2u) * width;
+      float scale = parameters[parameterOffset + (rank * 3u)];
+      float gate = values[first + channel] * scale;
+      float up = values[first + width + channel] * scale;
+      float e = exp(-abs(gate));
+      float sigmoid = 1.0 / (1.0 + e);
+      if (gate < 0.0) {
+        sigmoid *= e;
+      }
+      target[first + channel] = ((gateCap * tanh(gate / gateCap)) * sigmoid) * (upCap * tanh(up / upCap));
+    }
+  }
+}

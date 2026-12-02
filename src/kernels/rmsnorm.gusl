@@ -1,0 +1,73 @@
+// RMS normalization of each row, one workgroup for each row: y = w * (x / sqrt(mean(x * x) + epsilon)), without w
+// when the spec constant says so
+import rows;
+import lanes;
+
+buffer readonly float x[];
+buffer readonly float w[];
+buffer writeonly float y[];
+push uint count;
+push uint rows;
+push uint xOffset;
+push uint xCount1;
+push uint xCount2;
+push uint xStride1;
+push uint xStride2;
+push uint xStride3;
+push uint yOffset;
+push uint yCount1;
+push uint yCount2;
+push uint yStride1;
+push uint yStride2;
+push uint yStride3;
+push uint wOffset;
+push float epsilon;
+spec uint hasWeights = 1;
+spec uint groupSize = 256;
+shared float partials[groupSize];
+
+kernel(groupSize) void main() {
+  for (uint row = groupID.x; row < rows; row += groupCount.x) {
+    uint xBase = xOffset + rowOffset(row, xCount1, xCount2, xStride1, xStride2, xStride3);
+    uint yBase = yOffset + rowOffset(row, yCount1, yCount2, yStride1, yStride2, yStride3);
+    float sum = 0.0;
+    for (uint i = localIndex; i < count; i += groupSize) {
+      float value = x[xBase + i];
+      sum += value * value;
+    }
+
+    // Combine the lane sums to obtain the squared norm of the row.
+    if (subgroupReduction) {
+      sum = laneSum(sum);
+      if (groupSize > rowWidth()) {
+        if (rowLane() == 0u) {
+          partials[rowSlot()] = sum;
+        }
+        barrier();
+        sum = 0.0;
+        for (uint i = 0u; i < (((groupSize - 1u) / rowWidth()) + 1u); i++) {
+          sum += partials[i];
+        }
+      }
+    } else {
+      partials[localIndex] = sum;
+      barrier();
+      for (uint stride = groupSize / 2u; stride > 0u; stride >>= 1) {
+        if (localIndex < stride) {
+          partials[localIndex] += partials[localIndex + stride];
+        }
+        barrier();
+      }
+      sum = partials[0];
+    }
+    float scale = 1.0 / sqrt((sum / float(count)) + epsilon);
+    for (uint i = localIndex; i < count; i += groupSize) {
+      if (hasWeights != 0u) {
+        y[yBase + i] = w[wOffset + i] * (scale * x[xBase + i]);
+      } else {
+        y[yBase + i] = scale * x[xBase + i];
+      }
+    }
+    barrier();
+  }
+}

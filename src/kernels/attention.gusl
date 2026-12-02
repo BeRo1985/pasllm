@@ -1,0 +1,250 @@
+// Attention of one query head of one column for each workgroup, over the keys and values that column sees. The scores
+// are dot products over the square root of the head size, capped softly when the cap is positive; the softmax runs
+// online over one workgroup of positions at a time. Gemma 4 uses unscaled scores and up to 512 values per head.
+//
+// Which positions a column sees: all up to its own one with the causal mask, otherwise all of the pass; a sliding
+// window layer narrows that by its window type (1 standard, 2 chunked, 3 symmetric, 4 independent acoustic windows).
+import lanes;
+buffer readonly float q[];
+buffer readonly float k[];
+buffer readonly float v[];
+buffer writeonly float y[];
+push uint headDim;
+push uint queryHeads;
+push uint keyValueHeads;
+push uint position;
+push uint maximumSequenceLength;
+push uint sliding;
+push uint windowType;
+push uint slidingWindow;
+push uint chunkSize;
+push uint causal;
+push uint columns;
+push uint firstColumn;
+push uint qOffset;
+push uint qStride;
+push uint kOffset;
+push uint kStride;
+push uint vOffset;
+push uint vStride;
+push uint yOffset;
+push uint yStride;
+push float softcap;
+spec uint groupSize = 256;
+spec uint tiled = 0;
+spec uint unscaled = 0;
+shared float queries[512];
+shared float probabilities[groupSize];
+shared float reduction[groupSize];
+
+// Reduce one position per invocation, leaving the scratch array free for the next chunk
+float reduceScores(float value, bool maximum) {
+  if (subgroupReduction) {
+    if (maximum) {
+      value = laneMax(value);
+    } else {
+      value = laneSum(value);
+    }
+    if (rowLane() == 0u) {
+      reduction[rowSlot()] = value;
+    }
+    barrier();
+    value = reduction[0];
+    for (uint i = 1u; i < (((groupSize - 1u) / rowWidth()) + 1u); i++) {
+      if (maximum) {
+        value = max(value, reduction[i]);
+      } else {
+        value += reduction[i];
+      }
+    }
+  } else {
+    reduction[localIndex] = value;
+    barrier();
+    for (uint stride = groupSize / 2u; stride > 0u; stride >>= 1) {
+      if (localIndex < stride) {
+        if (maximum) {
+          reduction[localIndex] = max(reduction[localIndex], reduction[localIndex + stride]);
+        } else {
+          reduction[localIndex] += reduction[localIndex + stride];
+        }
+      }
+      barrier();
+    }
+    value = reduction[0];
+  }
+  barrier();
+  return value;
+}
+
+// Each tile holds 32 keys. Wide heads retain the reference order because their scores amplify rounding.
+void writeTile(uint head, uint length_, uint kBase, uint vBase, float inverseScale) {
+  uint first = groupID.z * 32u;
+  uint count = 0u;
+  if (first < length_) {
+    count = min(32u, length_ - first);
+  }
+  uint firstKey = rowSlot();
+  uint keyStep = 4u;
+  uint firstChannel = rowLane();
+  uint channelStep = 32u;
+  if ((headDim >= 256u) && (unscaled == 0u)) {
+    firstKey = localIndex;
+    keyStep = groupSize;
+    firstChannel = 0u;
+    channelStep = 1u;
+  }
+
+  // Distribute the dot products for this tile across the assigned lanes.
+  for (uint key = firstKey; key < 32u; key += keyStep) {
+    float product = 0.0;
+    if (key < count) {
+      uint keyRow = kBase + ((first + key) * kStride);
+      for (uint i = firstChannel; i < headDim; i += channelStep) {
+        product += queries[i] * k[keyRow + i];
+      }
+    }
+    if (channelStep != 1u) {
+      product = laneSum(product);
+    }
+
+    // Scale the completed dot product and mask positions outside the attention window.
+    if ((channelStep == 1u) || (rowLane() == 0u)) {
+      float score = -3.0e38;
+      if (key < count) {
+        score = product * inverseScale;
+        if (softcap > 0.0) {
+          score = tanh(score / softcap) * softcap;
+        }
+      }
+      reduction[key] = score;
+    }
+  }
+  barrier();
+  float score = reduction[rowLane()];
+  float maximum = laneMax(score);
+  float probability = 0.0;
+  if (rowLane() < count) {
+    probability = exp(score - maximum);
+  }
+  float total = laneSum(probability);
+  if (rowSlot() == 0u) {
+    probabilities[rowLane()] = probability;
+  }
+  barrier();
+
+  uint base = ((((groupID.y * queryHeads) + head) * groupCount.z) + groupID.z) * (headDim + 2u);
+  if (localIndex == 0u) {
+    y[base + headDim] = maximum;
+    y[base + headDim + 1u] = total;
+  }
+
+  // Accumulate weighted values for the output channels.
+  for (uint channel = localIndex; channel < headDim; channel += groupSize) {
+    float sum = 0.0;
+    for (uint key = 0u; key < count; key++) {
+      sum += probabilities[key] * v[vBase + ((first + key) * vStride) + channel];
+    }
+    y[base + channel] = sum;
+  }
+}
+
+kernel(groupSize) void main() {
+  uint head = groupID.x;
+  uint keyValueHead = head / (queryHeads / keyValueHeads);
+  uint channel = (groupID.z * groupSize) + localIndex;
+  float inverseScale = 1.0 / sqrt(float(headDim));
+  if (unscaled != 0u) {
+    inverseScale = 1.0;
+  }
+  for (uint column = firstColumn + groupID.y; column < columns; column += groupCount.y) {
+
+    // The positions this column sees
+    uint visible = 0u;
+    if (causal == 0u) {
+      visible = min(position + columns, maximumSequenceLength);
+    } else if ((position + column) >= maximumSequenceLength) {
+      visible = maximumSequenceLength;
+    } else {
+      visible = position + column + 1u;
+    }
+    uint start = 0u;
+    uint length_ = visible;
+    if (sliding != 0u) {
+      uint last = visible - 1u;
+      if (windowType == 1u) {
+        if (visible > slidingWindow) {
+          start = visible - slidingWindow;
+          length_ = slidingWindow;
+        }
+      } else if (windowType == 2u) {
+        start = (last / chunkSize) * chunkSize;
+        length_ = min(chunkSize, visible - start);
+      } else if (windowType == 3u) {
+        uint halfWindow = slidingWindow / 2u;
+        uint left = 0u;
+        if (last > halfWindow) {
+          left = last - halfWindow;
+        }
+        uint right = min(last + halfWindow, visible - 1u);
+        start = left;
+        length_ = (right - left) + 1u;
+      } else if (windowType == 4u) {
+        start = (column / chunkSize) * chunkSize;
+        length_ = min(chunkSize, visible - start);
+      }
+    }
+
+    uint qBase = qOffset + (column * qStride) + (head * headDim);
+    uint kBase = kOffset + (start * kStride) + (keyValueHead * headDim);
+    uint vBase = vOffset + (start * vStride) + (keyValueHead * headDim);
+    for (uint i = localIndex; i < headDim; i += groupSize) {
+      queries[i] = q[qBase + i];
+    }
+    barrier();
+
+    if (tiled != 0u) {
+      writeTile(head, length_, kBase, vBase, inverseScale);
+      return;
+    }
+    float runningMaximum = -3.0e38;
+    float runningSum = 0.0;
+    float accumulator = 0.0;
+    for (uint chunk = 0u; chunk < length_; chunk += groupSize) {
+      uint t = chunk + localIndex;
+      float score = -3.0e38;
+      if (t < length_) {
+        uint keyRow = kBase + (t * kStride);
+        float dotProduct = 0.0;
+        for (uint i = 0u; i < headDim; i++) {
+          dotProduct += queries[i] * k[keyRow + i];
+        }
+        score = dotProduct * inverseScale;
+        if (softcap > 0.0) {
+          score = tanh(score / softcap) * softcap;
+        }
+      }
+      float newMaximum = max(runningMaximum, reduceScores(score, true));
+      float probability = 0.0;
+      if (t < length_) {
+        probability = exp(score - newMaximum);
+      }
+      probabilities[localIndex] = probability;
+      float correction = exp(runningMaximum - newMaximum);
+      runningSum = (runningSum * correction) + reduceScores(probability, false);
+      if (channel < headDim) {
+        float sum = accumulator * correction;
+        uint count = min(groupSize, length_ - chunk);
+        for (uint j = 0u; j < count; j++) {
+          sum += probabilities[j] * v[vBase + ((chunk + j) * vStride) + channel];
+        }
+        accumulator = sum;
+      }
+      runningMaximum = newMaximum;
+      barrier();
+    }
+    if (channel < headDim) {
+      y[yOffset + (column * yStride) + (head * headDim) + channel] = accumulator / runningSum;
+    }
+    barrier();
+  }
+}

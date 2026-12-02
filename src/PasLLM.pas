@@ -62,251 +62,7 @@
  *                                                                            *
  ******************************************************************************)
 unit PasLLM;
-{$ifdef fpc}
- {$mode delphi}
- {$ifdef cpui386}
-  {$define cpu386}
- {$endif}
- {$ifdef cpu386}
-  {$asmmode intel}
- {$endif}
- {$ifdef cpuamd64}
-  {$asmmode intel}
- {$endif}
- {$ifdef FPC_LITTLE_ENDIAN}
-  {$define LITTLE_ENDIAN}
- {$else}
-  {$ifdef FPC_BIG_ENDIAN}
-   {$define BIG_ENDIAN}
-  {$endif}
- {$endif}
- {-$pic off}
- {$ifdef fpc_has_internal_sar}
-  {$define HasSAR}
- {$endif}
- {$ifdef FPC_HAS_TYPE_EXTENDED}
-  {$define HAS_TYPE_EXTENDED}
- {$else}
-  {$undef HAS_TYPE_EXTENDED}
- {$endif}
- {$ifdef FPC_HAS_TYPE_DOUBLE}
-  {$define HAS_TYPE_DOUBLE}
- {$else}
-  {$undef HAS_TYPE_DOUBLE}
- {$endif}
- {$ifdef FPC_HAS_TYPE_SINGLE}
-  {$define HAS_TYPE_SINGLE}
- {$else}
-  {$undef HAS_TYPE_SINGLE}
- {$endif}
- {$define CAN_INLINE}
- {$define HAS_ADVANCED_RECORDS}
-{$else}
- {$realcompatibility off}
- {$localsymbols on}
- {$define LITTLE_ENDIAN}
- {$ifndef cpu64}
-  {$define cpu32}
- {$endif}
- {$define HAS_TYPE_EXTENDED}
- {$define HAS_TYPE_DOUBLE}
- {$define HAS_TYPE_SINGLE}
- {$undef CAN_INLINE}
- {$undef HAS_ADVANCED_RECORDS}
- {$ifndef BCB}
-  {$ifdef ver120}
-   {$define Delphi4or5}
-  {$endif}
-  {$ifdef ver130}
-   {$define Delphi4or5}
-  {$endif}
-  {$ifdef ver140}
-   {$define Delphi6}
-  {$endif}
-  {$ifdef ver150}
-   {$define Delphi7}
-  {$endif}
-  {$ifdef ver170}
-   {$define Delphi2005}
-  {$endif}
- {$else}
-  {$ifdef ver120}
-   {$define Delphi4or5}
-   {$define BCB4}
-  {$endif}
-  {$ifdef ver130}
-   {$define Delphi4or5}
-  {$endif}
- {$endif}
- {$ifdef conditionalexpressions}
-  {$if CompilerVersion>=24.0}
-   {$legacyifend on}
-  {$ifend}
-  {$if CompilerVersion>=14.0}
-   {$if CompilerVersion=14.0}
-    {$define Delphi6}
-   {$ifend}
-   {$define Delphi6AndUp}
-  {$ifend}
-  {$if CompilerVersion>=15.0}
-   {$if CompilerVersion=15.0}
-    {$define Delphi7}
-   {$ifend}
-   {$define Delphi7AndUp}
-  {$ifend}
-  {$if CompilerVersion>=17.0}
-   {$if CompilerVersion=17.0}
-    {$define Delphi2005}
-   {$ifend}
-   {$define Delphi2005AndUp}
-  {$ifend}
-  {$if CompilerVersion>=18.0}
-   {$if CompilerVersion=18.0}
-    {$define BDS2006}
-    {$define Delphi2006}
-   {$ifend}
-   {$define Delphi2006AndUp}
-   {$define CAN_INLINE}
-   {$define HAS_ADVANCED_RECORDS}
-  {$ifend}
-  {$if CompilerVersion>=18.5}
-   {$if CompilerVersion=18.5}
-    {$define Delphi2007}
-   {$ifend}
-   {$define Delphi2007AndUp}
-  {$ifend}
-  {$if CompilerVersion=19.0}
-   {$define Delphi2007Net}
-  {$ifend}
-  {$if CompilerVersion>=20.0}
-   {$if CompilerVersion=20.0}
-    {$define Delphi2009}
-   {$ifend}
-   {$define Delphi2009AndUp}
-  {$ifend}
-  {$if CompilerVersion>=21.0}
-   {$if CompilerVersion=21.0}
-    {$define Delphi2010}
-   {$ifend}
-   {$define Delphi2010AndUp}
-  {$ifend}
-  {$if CompilerVersion>=22.0}
-   {$if CompilerVersion=22.0}
-    {$define DelphiXE}
-   {$ifend}
-   {$define DelphiXEAndUp}
-  {$ifend}
-  {$if CompilerVersion>=23.0}
-   {$if CompilerVersion=23.0}
-    {$define DelphiXE2}
-   {$ifend}
-   {$define DelphiXE2AndUp}
-  {$ifend}
-  {$if CompilerVersion>=24.0}
-   {$legacyifend on}
-   {$if CompilerVersion=24.0}
-    {$define DelphiXE3}
-   {$ifend}
-   {$define DelphiXE3AndUp}
-  {$ifend}
-  {$if CompilerVersion>=25.0}
-   {$if CompilerVersion=25.0}
-    {$define DelphiXE4}
-   {$ifend}
-   {$define DelphiXE4AndUp}
-  {$ifend}
-  {$if CompilerVersion>=26.0}
-   {$if CompilerVersion=26.0}
-    {$define DelphiXE5}
-   {$ifend}
-   {$define DelphiXE5AndUp}
-  {$ifend}
-  {$if CompilerVersion>=27.0}
-   {$if CompilerVersion=27.0}
-    {$define DelphiXE6}
-   {$ifend}
-   {$define DelphiXE6AndUp}
-  {$ifend}
-  {$if CompilerVersion>=28.0}
-   {$if CompilerVersion=28.0}
-    {$define DelphiXE7}
-   {$ifend}
-   {$define DelphiXE7AndUp}
-  {$ifend}
-  {$if CompilerVersion>=29.0}
-   {$if CompilerVersion=29.0}
-    {$define DelphiXE8}
-   {$ifend}
-   {$define DelphiXE8AndUp}
-  {$ifend}
-  {$if CompilerVersion>=30.0}
-   {$if CompilerVersion=30.0}
-    {$define Delphi10Seattle}
-   {$ifend}
-   {$define Delphi10SeattleAndUp}
-  {$ifend}
-  {$if CompilerVersion>=31.0}
-   {$if CompilerVersion=31.0}
-    {$define Delphi10Berlin}
-   {$ifend}
-   {$define Delphi10BerlinAndUp}
-  {$ifend}
- {$endif}
- {$ifndef Delphi4or5}
-  {$ifndef BCB}
-   {$define Delphi6AndUp}
-  {$endif}
-   {$ifndef Delphi6}
-    {$define BCB6OrDelphi7AndUp}
-    {$ifndef BCB}
-     {$define Delphi7AndUp}
-    {$endif}
-    {$ifndef BCB}
-     {$ifndef Delphi7}
-      {$ifndef Delphi2005}
-       {$define BDS2006AndUp}
-      {$endif}
-     {$endif}
-    {$endif}
-   {$endif}
- {$endif}
- {$ifdef Delphi6AndUp}
-  {$warn symbol_platform off}
-  {$warn symbol_deprecated off}
- {$endif}
- {$if defined(cpux86_64) or defined(cpux64)}
-  {$define cpuamd64}
- {$ifend}
-{$endif}
-{$if defined(Win32) or defined(Win64)}
- {$define Windows}
-{$ifend}
-{$rangechecks off}
-{$extendedsyntax on}
-{$writeableconst on}
-{$hints off}
-{$booleval off}
-{$typedaddress off}
-{$stackframes off}
-{$varstringchecks on}
-{$typeinfo on}
-{$overflowchecks off}
-{$longstrings on}
-{$openstrings on}
-{$ifndef HAS_TYPE_SINGLE}
- {$error No single floating point precision}
-{$endif}
-{$ifndef HAS_TYPE_DOUBLE}
- {$error No double floating point precision}
-{$endif}
-{$scopedenums on}
-{$ifndef fpc}
- {$ifdef conditionalexpressions}
-  {$if CompilerVersion>=24.0}
-   {$legacyifend on}
-  {$ifend}
- {$endif}
-{$endif}
+{$i PasLLM.inc}
 
 {$undef LoadModelIntoMemory}
 
@@ -329,6 +85,16 @@ uses {$ifdef Unix}
      Math,
      PasMP,
      PasJSON,
+     PasLLM.Types,
+     PasLLM.Collections,
+     PasLLM.Tensor,
+     PasLLM.Graph,
+     PasLLM.Backend,
+     PasLLM.Backend.CPU,
+     PasLLM.Arch.Language,
+     PasLLM.Loader.Language,
+     PasLLM.Language.Session,
+     PasLLM.Language.Tokenizer,
 {$ifdef UseMCP}
      httpsend,
      ssl_openssl3,
@@ -344,181 +110,181 @@ const fmCreateTemporary=4;
 
       DefaultViewSize=0; // 0 = whole file, otherwise the size of the view in bytes
 
-type PPPasLLMInt8=^PPasLLMInt8;
-     PPasLLMInt8=^TPasLLMInt8;
-     TPasLLMInt8={$ifdef fpc}Int8{$else}shortint{$endif};
+// Aliases of the base types from PasLLM.Types, so that code using only this unit keeps compiling
+type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
+     PPasLLMInt8=PasLLM.Types.PPasLLMInt8;
+     TPasLLMInt8=PasLLM.Types.TPasLLMInt8;
 
-     PPPasLLMInt8Array=^PPasLLMInt8Array;
-     PPasLLMInt8Array=^TPasLLMInt8Array;
-     TPasLLMInt8Array=array[0..65535] of TPasLLMInt8;
+     PPPasLLMInt8Array=PasLLM.Types.PPPasLLMInt8Array;
+     PPasLLMInt8Array=PasLLM.Types.PPasLLMInt8Array;
+     TPasLLMInt8Array=PasLLM.Types.TPasLLMInt8Array;
 
-     PPPasLLMUInt8=^PPasLLMUInt8;
-     PPasLLMUInt8=^TPasLLMUInt8;
-     TPasLLMUInt8={$ifdef fpc}UInt8{$else}byte{$endif};
+     PPPasLLMUInt8=PasLLM.Types.PPPasLLMUInt8;
+     PPasLLMUInt8=PasLLM.Types.PPasLLMUInt8;
+     TPasLLMUInt8=PasLLM.Types.TPasLLMUInt8;
 
-     PPPasLLMUInt8Array=^PPasLLMUInt8Array;
-     PPasLLMUInt8Array=^TPasLLMUInt8Array;
-     TPasLLMUInt8Array=array[0..65535] of TPasLLMUInt8;
+     PPPasLLMUInt8Array=PasLLM.Types.PPPasLLMUInt8Array;
+     PPasLLMUInt8Array=PasLLM.Types.PPasLLMUInt8Array;
+     TPasLLMUInt8Array=PasLLM.Types.TPasLLMUInt8Array;
 
-     TPasLLMUInt8DynamicArray=array of TPasLLMUInt8;
+     TPasLLMUInt8DynamicArray=PasLLM.Types.TPasLLMUInt8DynamicArray;
 
-     PPPasLLMInt16=^PPasLLMInt16;
-     PPasLLMInt16=^TPasLLMInt16;
-     TPasLLMInt16={$ifdef fpc}Int16{$else}smallint{$endif};
+     PPPasLLMInt16=PasLLM.Types.PPPasLLMInt16;
+     PPasLLMInt16=PasLLM.Types.PPasLLMInt16;
+     TPasLLMInt16=PasLLM.Types.TPasLLMInt16;
 
-     PPPasLLMUInt16=^PPasLLMUInt16;
-     PPasLLMUInt16=^TPasLLMUInt16;
-     TPasLLMUInt16={$ifdef fpc}UInt16{$else}word{$endif};
+     PPPasLLMUInt16=PasLLM.Types.PPPasLLMUInt16;
+     PPasLLMUInt16=PasLLM.Types.PPasLLMUInt16;
+     TPasLLMUInt16=PasLLM.Types.TPasLLMUInt16;
 
-     PPPasLLMUInt16Array=^PPasLLMUInt16Array;
-     PPasLLMUInt16Array=^TPasLLMUInt16Array;
-     TPasLLMUInt16Array=array[0..65535] of TPasLLMUInt16;
+     PPPasLLMUInt16Array=PasLLM.Types.PPPasLLMUInt16Array;
+     PPasLLMUInt16Array=PasLLM.Types.PPasLLMUInt16Array;
+     TPasLLMUInt16Array=PasLLM.Types.TPasLLMUInt16Array;
 
-     PPPasLLMInt32=^PPasLLMInt32;
-     PPasLLMInt32=^TPasLLMInt32;
-     TPasLLMInt32={$ifdef fpc}Int32{$else}longint{$endif};
+     PPPasLLMInt32=PasLLM.Types.PPPasLLMInt32;
+     PPasLLMInt32=PasLLM.Types.PPasLLMInt32;
+     TPasLLMInt32=PasLLM.Types.TPasLLMInt32;
 
-     TPasLLMInt32Array=array[0..65535] of TPasLLMInt32;
-     PPasLLMInt32Array=^TPasLLMInt32Array;
-     PPPasLLMInt32Array=^PPasLLMInt32Array;
+     TPasLLMInt32Array=PasLLM.Types.TPasLLMInt32Array;
+     PPasLLMInt32Array=PasLLM.Types.PPasLLMInt32Array;
+     PPPasLLMInt32Array=PasLLM.Types.PPPasLLMInt32Array;
 
-     TPasLLMInt32DynamicArray=array of TPasLLMInt32;
+     TPasLLMInt32DynamicArray=PasLLM.Types.TPasLLMInt32DynamicArray;
 
-     PPPasLLMUInt32=^PPasLLMUInt32;
-     PPasLLMUInt32=^TPasLLMUInt32;
-     TPasLLMUInt32={$ifdef fpc}UInt32{$else}longword{$endif};
+     PPPasLLMUInt32=PasLLM.Types.PPPasLLMUInt32;
+     PPasLLMUInt32=PasLLM.Types.PPasLLMUInt32;
+     TPasLLMUInt32=PasLLM.Types.TPasLLMUInt32;
 
-     PPPasLLMUInt32Array=^PPasLLMUInt32Array;
-     PPasLLMUInt32Array=^TPasLLMUInt32Array;
-     TPasLLMUInt32Array=array[0..65535] of TPasLLMUInt32;
+     PPPasLLMUInt32Array=PasLLM.Types.PPPasLLMUInt32Array;
+     PPasLLMUInt32Array=PasLLM.Types.PPasLLMUInt32Array;
+     TPasLLMUInt32Array=PasLLM.Types.TPasLLMUInt32Array;
 
-     TPasLLMUInt32DynamicArray=array of TPasLLMUInt32;
+     TPasLLMUInt32DynamicArray=PasLLM.Types.TPasLLMUInt32DynamicArray;
 
-     PPPasLLMInt64=^PPasLLMInt64;
-     PPasLLMInt64=^TPasLLMInt64;
-     TPasLLMInt64=Int64;
+     PPPasLLMInt64=PasLLM.Types.PPPasLLMInt64;
+     PPasLLMInt64=PasLLM.Types.PPasLLMInt64;
+     TPasLLMInt64=PasLLM.Types.TPasLLMInt64;
 
-     PPPasLLMUInt64=^PPasLLMUInt64;
-     PPasLLMUInt64=^TPasLLMUInt64;
-     TPasLLMUInt64=UInt64;
+     PPPasLLMUInt64=PasLLM.Types.PPPasLLMUInt64;
+     PPasLLMUInt64=PasLLM.Types.PPasLLMUInt64;
+     TPasLLMUInt64=PasLLM.Types.TPasLLMUInt64;
 
-     PPPasLLMUInt64Array=^PPasLLMUInt64Array;
-     PPasLLMUInt64Array=^TPasLLMUInt64Array;
-     TPasLLMUInt64Array=array[0..65535] of TPasLLMUInt64;
+     PPPasLLMUInt64Array=PasLLM.Types.PPPasLLMUInt64Array;
+     PPasLLMUInt64Array=PasLLM.Types.PPasLLMUInt64Array;
+     TPasLLMUInt64Array=PasLLM.Types.TPasLLMUInt64Array;
 
-     TPasLLMUInt64DynamicArray=array of TPasLLMUInt64;
+     TPasLLMUInt64DynamicArray=PasLLM.Types.TPasLLMUInt64DynamicArray;
 
-     PPPasLLMChar=^PAnsiChar;
-     PPasLLMChar=PAnsiChar;
-     TPasLLMChar=AnsiChar;
+     PPPasLLMChar=PasLLM.Types.PPPasLLMChar;
+     PPasLLMChar=PasLLM.Types.PPasLLMChar;
+     TPasLLMChar=PasLLM.Types.TPasLLMChar;
 
-     PPPasLLMRawByteChar=^PAnsiChar;
-     PPasLLMRawByteChar=PAnsiChar;
-     TPasLLMRawByteChar=AnsiChar;
+     PPPasLLMRawByteChar=PasLLM.Types.PPPasLLMRawByteChar;
+     PPasLLMRawByteChar=PasLLM.Types.PPasLLMRawByteChar;
+     TPasLLMRawByteChar=PasLLM.Types.TPasLLMRawByteChar;
 
-     PPPasLLMUTF16Char=^PWideChar;
-     PPasLLMUTF16Char=PWideChar;
-     TPasLLMUTF16Char=WideChar;
+     PPPasLLMUTF16Char=PasLLM.Types.PPPasLLMUTF16Char;
+     PPasLLMUTF16Char=PasLLM.Types.PPasLLMUTF16Char;
+     TPasLLMUTF16Char=PasLLM.Types.TPasLLMUTF16Char;
 
-     PPPasLLMPointer=^PPasLLMPointer;
-     PPasLLMPointer=^TPasLLMPointer;
-     TPasLLMPointer=Pointer;
+     PPPasLLMPointer=PasLLM.Types.PPPasLLMPointer;
+     PPasLLMPointer=PasLLM.Types.PPasLLMPointer;
+     TPasLLMPointer=PasLLM.Types.TPasLLMPointer;
 
-     PPPasLLMPointers=^PPasLLMPointers;
-     PPasLLMPointers=^TPasLLMPointers;
-     TPasLLMPointers=array[0..65535] of TPasLLMPointer;
+     PPPasLLMPointers=PasLLM.Types.PPPasLLMPointers;
+     PPasLLMPointers=PasLLM.Types.PPasLLMPointers;
+     TPasLLMPointers=PasLLM.Types.TPasLLMPointers;
 
-     PPPasLLMVoid=^PPasLLMVoid;
-     PPasLLMVoid=TPasLLMPointer;
+     PPPasLLMVoid=PasLLM.Types.PPPasLLMVoid;
+     PPasLLMVoid=PasLLM.Types.PPasLLMVoid;
 
-     PPPasLLMFloat=^PPasLLMFloat;
-     PPasLLMFloat=^TPasLLMFloat;
-     TPasLLMFloat=Single;
+     PPPasLLMFloat=PasLLM.Types.PPPasLLMFloat;
+     PPasLLMFloat=PasLLM.Types.PPasLLMFloat;
+     TPasLLMFloat=PasLLM.Types.TPasLLMFloat;
 
-     PPPasLLMFloatArray=^PPasLLMFloatArray;
-     PPasLLMFloatArray=^TPasLLMFloatArray;
-     TPasLLMFloatArray=array[0..65535] of TPasLLMFloat;
+     PPPasLLMFloatArray=PasLLM.Types.PPPasLLMFloatArray;
+     PPasLLMFloatArray=PasLLM.Types.PPasLLMFloatArray;
+     TPasLLMFloatArray=PasLLM.Types.TPasLLMFloatArray;
 
-     TPasLLMFloatDynamicArray=array of TPasLLMFloat;
+     TPasLLMFloatDynamicArray=PasLLM.Types.TPasLLMFloatDynamicArray;
 
-     TPasLLMFloatDynamicArrayDynamicArray=array of TPasLLMFloatDynamicArray;
+     TPasLLMFloatDynamicArrayDynamicArray=PasLLM.Types.TPasLLMFloatDynamicArrayDynamicArray;
 
-     TPPasLLMFloatArrayDynamicArray=array of PPasLLMFloatArray;
+     TPPasLLMFloatArrayDynamicArray=PasLLM.Types.TPPasLLMFloatArrayDynamicArray;
 
-     TPasLLMFloats=array of TPasLLMFloat;
+     TPasLLMFloats=PasLLM.Types.TPasLLMFloats;
 
-     PPPasLLMDouble=^PPasLLMDouble;
-     PPasLLMDouble=^TPasLLMDouble;
-     TPasLLMDouble=Double;
+     PPPasLLMDouble=PasLLM.Types.PPPasLLMDouble;
+     PPasLLMDouble=PasLLM.Types.PPasLLMDouble;
+     TPasLLMDouble=PasLLM.Types.TPasLLMDouble;
 
-     PPPasLLMPtrUInt=^PPasLLMPtrUInt;
-     PPPasLLMPtrInt=^PPasLLMPtrInt;
-     PPasLLMPtrUInt=^TPasLLMPtrUInt;
-     PPasLLMPtrInt=^TPasLLMPtrInt;
-{$ifdef fpc}
-     TPasLLMPtrUInt=PtrUInt;
-     TPasLLMPtrInt=PtrInt;
- {$undef OldDelphi}
-{$else}
- {$ifdef conditionalexpressions}
-  {$if CompilerVersion>=23.0}
-   {$undef OldDelphi}
-     TPasLLMPtrUInt=NativeUInt;
-     TPasLLMPtrInt=NativeInt;
-  {$else}
-   {$define OldDelphi}
-  {$ifend}
- {$else}
-  {$define OldDelphi}
- {$endif}
-{$endif}
-{$ifdef OldDelphi}
-{$ifdef cpu64}
-     TPasLLMPtrUInt=uint64;
-     TPasLLMPtrInt=int64;
-{$else}
-     TPasLLMPtrUInt=longword;
-     TPasLLMPtrInt=longint;
-{$endif}
-{$endif}
+     PPPasLLMPtrUInt=PasLLM.Types.PPPasLLMPtrUInt;
+     PPPasLLMPtrInt=PasLLM.Types.PPPasLLMPtrInt;
+     PPasLLMPtrUInt=PasLLM.Types.PPasLLMPtrUInt;
+     PPasLLMPtrInt=PasLLM.Types.PPasLLMPtrInt;
+     TPasLLMPtrUInt=PasLLM.Types.TPasLLMPtrUInt;
+     TPasLLMPtrInt=PasLLM.Types.TPasLLMPtrInt;
 
-     PPPasLLMSizeUInt=^PPasLLMSizeUInt;
-     PPasLLMSizeUInt=^TPasLLMSizeUInt;
-     TPasLLMSizeUInt=TPasLLMPtrUInt;
+     PPPasLLMSizeUInt=PasLLM.Types.PPPasLLMSizeUInt;
+     PPasLLMSizeUInt=PasLLM.Types.PPasLLMSizeUInt;
+     TPasLLMSizeUInt=PasLLM.Types.TPasLLMSizeUInt;
 
-     PPPasLLMSizeInt=^PPasLLMSizeInt;
-     PPasLLMSizeInt=^TPasLLMSizeInt;
-     TPasLLMSizeInt=TPasLLMPtrInt;
+     PPPasLLMSizeInt=PasLLM.Types.PPPasLLMSizeInt;
+     PPasLLMSizeInt=PasLLM.Types.PPasLLMSizeInt;
+     TPasLLMSizeInt=PasLLM.Types.TPasLLMSizeInt;
 
-     PPPasLLMNativeUInt=^PPasLLMNativeUInt;
-     PPasLLMNativeUInt=^TPasLLMNativeUInt;
-     TPasLLMNativeUInt=TPasLLMPtrUInt;
+     PPPasLLMNativeUInt=PasLLM.Types.PPPasLLMNativeUInt;
+     PPasLLMNativeUInt=PasLLM.Types.PPasLLMNativeUInt;
+     TPasLLMNativeUInt=PasLLM.Types.TPasLLMNativeUInt;
 
-     PPPasLLMNativeInt=^PPasLLMNativeInt;
-     PPasLLMNativeInt=^TPasLLMNativeInt;
-     TPasLLMNativeInt=TPasLLMPtrInt;
+     PPPasLLMNativeInt=PasLLM.Types.PPPasLLMNativeInt;
+     PPasLLMNativeInt=PasLLM.Types.PPasLLMNativeInt;
+     TPasLLMNativeInt=PasLLM.Types.TPasLLMNativeInt;
 
-     PPPasLLMSize=^PPasLLMSizeUInt;
-     PPasLLMSize=^TPasLLMSizeUInt;
-     TPasLLMSize=TPasLLMPtrUInt;
+     PPPasLLMSize=PasLLM.Types.PPPasLLMSize;
+     PPasLLMSize=PasLLM.Types.PPasLLMSize;
+     TPasLLMSize=PasLLM.Types.TPasLLMSize;
 
-     PPPasLLMPtrDiff=^PPasLLMPtrDiff;
-     PPasLLMPtrDiff=^TPasLLMPtrDiff;
-     TPasLLMPtrDiff=TPasLLMPtrInt;
+     PPPasLLMPtrDiff=PasLLM.Types.PPPasLLMPtrDiff;
+     PPasLLMPtrDiff=PasLLM.Types.PPasLLMPtrDiff;
+     TPasLLMPtrDiff=PasLLM.Types.TPasLLMPtrDiff;
 
-     PPPasLLMRawByteString=^PPasLLMRawByteString;
-     PPasLLMRawByteString=^TPasLLMRawByteString;
-     TPasLLMRawByteString={$if declared(RawByteString)}RawByteString{$else}AnsiString{$ifend};
+     PPPasLLMRawByteString=PasLLM.Types.PPPasLLMRawByteString;
+     PPasLLMRawByteString=PasLLM.Types.PPasLLMRawByteString;
+     TPasLLMRawByteString=PasLLM.Types.TPasLLMRawByteString;
 
-     PPPasLLMUTF8String=^PPasLLMUTF8String;
-     PPasLLMUTF8String=^TPasLLMUTF8String;
-     TPasLLMUTF8String={$if declared(UTF8String)}UTF8String{$else}AnsiString{$ifend};
+     PPPasLLMUTF8String=PasLLM.Types.PPPasLLMUTF8String;
+     PPasLLMUTF8String=PasLLM.Types.PPasLLMUTF8String;
+     TPasLLMUTF8String=PasLLM.Types.TPasLLMUTF8String;
+     TPasLLMLanguageImage=PasLLM.Arch.Language.TPasLLMLanguageImage;
+     TPasLLMLanguageAudio=PasLLM.Arch.Language.TPasLLMLanguageAudio;
+     TPasLLMLanguagePlacement=PasLLM.Arch.Language.TPasLLMLanguagePlacement;
+     TPasLLMLanguagePlacementStats=PasLLM.Arch.Language.TPasLLMLanguagePlacementStats;
 
-     TPasLLMUTF8StringDynamicArray=array of TPasLLMUTF8String;
+     TPasLLMUTF8StringDynamicArray=PasLLM.Types.TPasLLMUTF8StringDynamicArray;
 
-     PPPasLLMUTF16String=^PPasLLMUTF16String;
-     PPasLLMUTF16String=^TPasLLMUTF16String;
-     TPasLLMUTF16String={$if declared(UnicodeString)}UnicodeString{$else}WideString{$ifend};
+     PPPasLLMUTF16String=PasLLM.Types.PPPasLLMUTF16String;
+     PPasLLMUTF16String=PasLLM.Types.PPasLLMUTF16String;
+     TPasLLMUTF16String=PasLLM.Types.TPasLLMUTF16String;
+
+     // Aliases of the tensor types from PasLLM.Tensor, for the same reason
+     TPasLLMBaseDataType=PasLLM.Tensor.TPasLLMBaseDataType;
+
+     TPasLLMTensorDataType=PasLLM.Tensor.TPasLLMTensorDataType;
+
+     TPasLLMDataTypeData=PasLLM.Tensor.TPasLLMDataTypeData;
+     PPasLLMDataTypeData=PasLLM.Tensor.PPasLLMDataTypeData;
+
+     TPasLLMTensor=PasLLM.Tensor.TPasLLMTensor;
+
+     TPasLLMTensors=PasLLM.Tensor.TPasLLMTensors;
+
+     TPasLLMExpertTensors=PasLLM.Tensor.TPasLLMExpertTensors;
+
+     TPasLLMAttentionType=PasLLM.Tensor.TPasLLMAttentionType;
+     TPasLLMAttentionTypes=PasLLM.Tensor.TPasLLMAttentionTypes;
+
+     TPasLLMSWAType=PasLLM.Tensor.TPasLLMSWAType;
 
      EPasLLMFileMappedStream=class(Exception);
 
@@ -667,41 +433,6 @@ type PPPasLLMInt8=^PPasLLMInt8;
 
      TPasLLMSampler=class;
 
-     TPasLLMBaseDataType=
-      (
-       F32,
-       F16,
-       BF16,
-       F8_E5M2,
-       F8_E4M3,
-       I64,
-       I32,
-       I16,
-       I8,
-       U8
-      );
-
-     TPasLLMTensorDataType=
-      (
-       Unknown,
-       I8,
-       U8,
-       Q3F8,
-       Q6F16,
-       Q7F8,
-       Q40,
-       Q40NL,
-       Q41NL,
-       Q42NL,
-       Q43NL,
-       Q80,
-       F8_E4M3,
-       F8_E5M2,
-       BF16,
-       F16,
-       F32
-      );
-
      TPasLLMModelTemplate=
       (
        LLAMA,
@@ -714,16 +445,6 @@ type PPPasLLMInt8=^PPasLLMInt8;
        MINICPM,
        K2
       );
-
-     { TPasLLMDataTypeData }
-     TPasLLMDataTypeData=record
-      Name:TPasLLMUTF8String; // Name of the data type
-      Size:TPasLLMSizeInt; // Size in bytes of the data type
-      Bits:TPasLLMSizeInt; // Number of bits of the data type
-      GroupSize:TPasLLMSizeInt; // Number of bits of the data type
-      GroupBytes:TPasLLMSizeInt; // Number of bits of the data type
-     end;
-     PPasLLMDataTypeData=^TPasLLMDataTypeData;
 
      TPasLLMNormalizationType=
       (
@@ -793,11 +514,6 @@ type PPPasLLMInt8=^PPasLLMInt8;
       public
        class function Process(const aKey:pointer;const aLength:TPasLLMSizeUInt;aSeed:TPasLLMUInt64=RapidSeed):TMessageDigest; static;
      end;                     
-
-     TPasLLMAttentionType=(None,Full,SlidingWindow);
-     TPasLLMAttentionTypes=array of TPasLLMAttentionType;
-
-     TPasLLMSWAType=(None,Standard,Chunked,Symmetric);
 
      { TPasLLMConfiguration }
      TPasLLMConfiguration=class
@@ -912,32 +628,6 @@ type PPPasLLMInt8=^PPasLLMInt8;
        property PenaltyPresence:TPasLLMFloat read fPenaltyPresence write fPenaltyPresence; // Penalty value for presence of tokens
      end;
 
-     { TPasLLMTensor }
-     TPasLLMTensor=class
-      private
-       fDataType:TPasLLMTensorDataType;
-       fAllocated:Boolean; // True if the quantized tensor was allocated or memory mapped
-       fDataSize:TPasLLMSizeInt;
-       fSize:TPasLLMSizeInt; // Size in items (not bytes) of the quantized tensor
-       fValues:Pointer; // Quantized or non-quantized values
-      public
-       constructor Create(const aDim:TPasLLMInt32;const aDataType:TPasLLMTensorDataType); reintroduce; overload; // Create a quantized tensor with the given dimension
-       constructor Create(const aQ:PPasLLMInt8Array;const aSize:TPasLLMSizeInt;const aDataType:TPasLLMTensorDataType); reintroduce; overload; // Create a quantized tensor with the given quantized values and scaling factors
-       constructor Create(const aRawPointer:Pointer;const aDataType:TPasLLMTensorDataType;const aDimensions:array of TPasLLMSizeInt); reintroduce; overload; // Create a quantized tensor
-       destructor Destroy; override;
-       procedure Reset;
-       procedure Dequantize(const aX:PPasLLMFloatArray;const aCount:TPasLLMSizeInt); // Dequantize the given quantized tensor into the given float array
-       procedure Quantize(const aX:PPasLLMFloatArray;const aCount:TPasLLMSizeInt); // Quantize the given float array into the quantized tensor
-      public
-       property DataType:TPasLLMTensorDataType read fDataType;
-       property Size:TPasLLMSizeInt read fSize; // Size in items (not bytes) of the quantized tensor
-       property Values:Pointer read fValues; // Quantized values
-     end;
-
-     TPasLLMTensors=array of TPasLLMTensor;
-
-     TPasLLMExpertTensors=array of TPasLLMTensors;
-
      { TPasLLMModelWeights }
      TPasLLMModelWeights=class
       private
@@ -1042,6 +732,9 @@ type PPPasLLMInt8=^PPasLLMInt8;
      { TPasLLMModel }
      TPasLLMModel=class
       private
+       fLanguageFile:TPasLLMLanguageFile;
+       fImageToken:integer;
+       fAudioToken:TPasLLMInt32;
        fPasLLM:TPasLLM; // reference to the PasLLM instance for memory mapping
        fModelFilePath:TPasLLMUTF8String;
        fTokenizer:TPasLLMTokenizer; // The tokenizer for the model
@@ -1053,6 +746,7 @@ type PPPasLLMInt8=^PPasLLMInt8;
        fTokenEmbeddingTableHash:TPasLLMUInt64;
        fHash:TPasLLMUInt64;
        fData:Pointer; // memory mapped data pointer
+       procedure InitializeLanguage(const aMaximumSequenceLength:integer);
       public
        constructor Create(const aPasLLM:TPasLLM;const aModelFilePath:TPasLLMUTF8String;const aMaximumSequenceLength:TPasLLMInt32=TPasLLMInt32($7fffffff)); overload;
        destructor Destroy; override;
@@ -1060,221 +754,16 @@ type PPPasLLMInt8=^PPasLLMInt8;
        property ModelFilePath:TPasLLMUTF8String read fModelFilePath;
        property Tokenizer:TPasLLMTokenizer read fTokenizer;
        property Configuration:TPasLLMConfiguration read fConfiguration;
+       property ImageToken:integer read fImageToken;
+       property AudioToken:TPasLLMInt32 read fAudioToken;
      end;
 
-     TPasLLMHashMapEntityIndices=array of TPasLLMInt32;
+     TPasLLMHashMapEntityIndices=PasLLM.Collections.TPasLLMHashMapEntityIndices;
+     TPasLLMHashMapUInt128=PasLLM.Collections.TPasLLMHashMapUInt128;
 
-     TPasLLMHashMapUInt128=array[0..1] of TPasLLMUInt64;
-
-     { TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue> }
-     TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>=class
-      public
-       type TEntity=record
-             public
-              const Empty=0;
-                    Deleted=1;
-                    Used=2;
-             public
-              State:TPasLLMUInt32;
-              Key:TPasLLMHashMapKey;
-              Value:TPasLLMHashMapValue;
-            end;
-            PEntity=^TEntity;
-            TEntities=array of TEntity;
-      private
-       type TEntityEnumerator=record
-             private
-              fHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>;
-              fIndex:TPasLLMSizeInt;
-              function GetCurrent:TEntity; inline;
-             public
-              constructor Create(const aHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-              function MoveNext:boolean; inline;
-              property Current:TEntity read GetCurrent;
-            end;
-            TKeyEnumerator=record
-             private
-              fHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>;
-              fIndex:TPasLLMSizeInt;
-              function GetCurrent:TPasLLMHashMapKey; inline;
-             public
-              constructor Create(const aHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-              function MoveNext:boolean; inline;
-              property Current:TPasLLMHashMapKey read GetCurrent;
-            end;
-            TPasLLMHashMapValueEnumerator=record
-             private
-              fHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>;
-              fIndex:TPasLLMSizeInt;
-              function GetCurrent:TPasLLMHashMapValue; inline;
-             public
-              constructor Create(const aHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-              function MoveNext:boolean; inline;
-              property Current:TPasLLMHashMapValue read GetCurrent;
-            end;
-            TEntitiesObject=class
-             private
-              fOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>;
-             public
-              constructor Create(const aOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-              function GetEnumerator:TEntityEnumerator;
-            end;
-            TKeysObject=class
-             private
-              fOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>;
-             public
-              constructor Create(const aOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-              function GetEnumerator:TKeyEnumerator;
-            end;
-            TValuesObject=class
-             private
-              fOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>;
-              function GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue; inline;
-              procedure SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue); inline;
-             public
-              constructor Create(const aOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-              function GetEnumerator:TPasLLMHashMapValueEnumerator;
-              property Values[const Key:TPasLLMHashMapKey]:TPasLLMHashMapValue read GetValue write SetValue; default;
-            end;
-      private
-       fSize:TPasLLMSizeUInt;
-       fLogSize:TPasLLMSizeUInt;
-       fCountNonEmptyEntites:TPasLLMSizeUInt;
-       fCountDeletedEntites:TPasLLMSizeUInt;
-       fEntities:TEntities;
-       fDefaultValue:TPasLLMHashMapValue;
-       fCanShrink:boolean;
-       fEntitiesObject:TEntitiesObject;
-       fKeysObject:TKeysObject;
-       fValuesObject:TValuesObject;
-       function HashData(const aData:TPasLLMPointer;const aDataLength:TPasLLMUInt32):TPasLLMUInt32;
-       function HashKey(const aKey:TPasLLMHashMapKey):TPasLLMUInt32;
-       function CompareKey(const aKeyA,aKeyB:TPasLLMHashMapKey):boolean;
-       function FindEntity(const aKey:TPasLLMHashMapKey):PEntity;
-       function FindEntityForAdd(const aKey:TPasLLMHashMapKey):PEntity;
-       procedure Resize;
-      protected
-       function GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue;
-       procedure SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue);
-      public
-       constructor Create(const aDefaultValue:TPasLLMHashMapValue);
-       destructor Destroy; override;
-       procedure Clear(const aCanFree:Boolean=true);
-       function Add(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue):PEntity;
-       function Get(const aKey:TPasLLMHashMapKey;const aCreateIfNotExist:boolean=false):PEntity;
-       function TryGet(const aKey:TPasLLMHashMapKey;out aValue:TPasLLMHashMapValue):boolean;
-       function ExistKey(const aKey:TPasLLMHashMapKey):boolean;
-       function Delete(const aKey:TPasLLMHashMapKey):boolean;
-       property EntityValues[const Key:TPasLLMHashMapKey]:TPasLLMHashMapValue read GetValue write SetValue; default;
-       property Entities:TEntitiesObject read fEntitiesObject;
-       property Keys:TKeysObject read fKeysObject;
-       property Values:TValuesObject read fValuesObject;
-       property CanShrink:boolean read fCanShrink write fCanShrink;
+     TPasLLMHashMap<TKey,TValue>=class(PasLLM.Collections.TPasLLMHashMap<TKey,TValue>)
      end;
-
-     { TPasLLMStringHashMap<TPasLLMHashMapValue> }
-     TPasLLMStringHashMap<TPasLLMHashMapValue>=class
-      private
-       type TPasLLMHashMapKey=TPasLLMRawByteString;
-            TEntity=record
-             public
-              const Empty=0;
-                    Deleted=1;
-                    Used=2;
-             public
-              State:TPasLLMUInt32;
-              Key:TPasLLMHashMapKey;
-              Value:TPasLLMHashMapValue;
-            end;
-            PEntity=^TEntity;
-            TEntities=array of TEntity;
-      private
-       type TEntityEnumerator=record
-             private
-              fHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>;
-              fIndex:TPasLLMSizeInt;
-              function GetCurrent:TEntity; inline;
-             public
-              constructor Create(const aHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-              function MoveNext:boolean; inline;
-              property Current:TEntity read GetCurrent;
-            end;
-            TKeyEnumerator=record
-             private
-              fHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>;
-              fIndex:TPasLLMSizeInt;
-              function GetCurrent:TPasLLMHashMapKey; inline;
-             public
-              constructor Create(const aHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-              function MoveNext:boolean; inline;
-              property Current:TPasLLMHashMapKey read GetCurrent;
-            end;
-            THashMapValueEnumerator=record
-             private
-              fHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>;
-              fIndex:TPasLLMSizeInt;
-              function GetCurrent:TPasLLMHashMapValue; inline;
-             public
-              constructor Create(const aHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-              function MoveNext:boolean; inline;
-              property Current:TPasLLMHashMapValue read GetCurrent;
-            end;
-            TEntitiesObject=class
-             private
-              fOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>;
-             public
-              constructor Create(const aOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-              function GetEnumerator:TEntityEnumerator;
-            end;
-            TKeysObject=class
-             private
-              fOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>;
-             public
-              constructor Create(const aOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-              function GetEnumerator:TKeyEnumerator;
-            end;
-            TValuesObject=class
-             private
-              fOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>;
-              function GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue; inline;
-              procedure SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue); inline;
-             public
-              constructor Create(const aOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-              function GetEnumerator:THashMapValueEnumerator;
-              property Values[const Key:TPasLLMHashMapKey]:TPasLLMHashMapValue read GetValue write SetValue; default;
-            end;
-      private
-       fSize:TPasLLMSizeUInt;
-       fLogSize:TPasLLMSizeUInt;
-       fCountNonEmptyEntites:TPasLLMSizeUInt;
-       fCountDeletedEntites:TPasLLMSizeUInt;
-       fEntities:TEntities;
-       fDefaultValue:TPasLLMHashMapValue;
-       fCanShrink:boolean;
-       fEntitiesObject:TEntitiesObject;
-       fKeysObject:TKeysObject;
-       fValuesObject:TValuesObject;
-       function HashKey(const aKey:TPasLLMHashMapKey):TPasLLMUInt32;
-       function FindEntity(const aKey:TPasLLMHashMapKey):PEntity;
-       function FindEntityForAdd(const aKey:TPasLLMHashMapKey):PEntity;
-       procedure Resize;
-      protected
-       function GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue;
-       procedure SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue);
-      public
-       constructor Create(const aDefaultValue:TPasLLMHashMapValue);
-       destructor Destroy; override;
-       procedure Clear(const aCanFree:Boolean=true);
-       function Add(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue):PEntity;
-       function Get(const aKey:TPasLLMHashMapKey;const aCreateIfNotExist:boolean=false):PEntity;
-       function TryGet(const aKey:TPasLLMHashMapKey;out aValue:TPasLLMHashMapValue):boolean;
-       function ExistKey(const aKey:TPasLLMHashMapKey):boolean;
-       function Delete(const aKey:TPasLLMHashMapKey):boolean;
-       property EntityValues[const Key:TPasLLMHashMapKey]:TPasLLMHashMapValue read GetValue write SetValue; default;
-       property Entities:TEntitiesObject read fEntitiesObject;
-       property Keys:TKeysObject read fKeysObject;
-       property Values:TValuesObject read fValuesObject;
-       property CanShrink:boolean read fCanShrink write fCanShrink;
+     TPasLLMStringHashMap<TValue>=class(PasLLM.Collections.TPasLLMStringHashMap<TValue>)
      end;
 
      TPasLLMStringTreeData=TPasLLMInt64;
@@ -1345,6 +834,7 @@ type PPPasLLMInt8=^PPasLLMInt8;
      { TPasLLMTokenizer }
      TPasLLMTokenizer=class
       private
+       fLanguageTokenizer:TPasLLMLanguageTokenizer;
        fModel:TPasLLMModel; // Reference to the PasLLM instance for memory mapping
        fVocab:TPasLLMTokenStrings; // The vocabulary of the tokenizer
        fVocabScores:TPasLLMFloatDynamicArray; // The scores for the vocabulary tokens
@@ -1390,6 +880,7 @@ type PPPasLLMInt8=^PPasLLMInt8;
        function Decode(const aPrevious:TPasLLMUTF8String;const aPreviousToken,aToken:TPasLLMInt32):TPasLLMUTF8String; // Decode the given token into a UTF-8 string, using the previous token for context
 
        procedure Encode(const aString:TPasLLMUTF8String;const aBOS,aEOS:Boolean;var aTokens:TPasLLMInt32DynamicArray;var aCountToken:TPasLLMSizeInt); // Encode the given string into tokens, optionally adding BOS and EOS tokens
+       function EncodeChat(const aMessages:TPasJSONItemArray):TPasLLMInt32DynamicArray;
 
       published
      end;
@@ -1434,6 +925,7 @@ type PPPasLLMInt8=^PPasLLMInt8;
        fTopP:TPasLLMFloat; // The top-p value for nucleus sampling, 1.0 = off. 0.9 works well, but slower
        procedure SetTemperature(const aValue:TPasLLMFloat);
        procedure SetTopP(const aValue:TPasLLMFloat);
+       function SampleWithLoopPenalty(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32):TPasLLMInt32;
        class function SampleArgMax(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt):TPasLLMInt32; static; // Sample the index with the highest probability
        class function SampleMulti(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;const aCoin:TPasLLMFloat):TPasLLMInt32; static; // Sample the index based on the probabilities and a coin flip
        class function Compare(const aA,aB:TPasLLMSamplerProbIndex):TPasLLMInt32; static; // Compare function for sorting the probability index
@@ -1462,6 +954,44 @@ type PPPasLLMInt8=^PPasLLMInt8;
 
      // Callback for checking if abort is requested, returns true if abort is requested
      TPasLLMModelInferenceInstanceOnCheckAbort=function(const aModelInferenceInstance:TPasLLMModelInferenceInstance):Boolean of object;
+
+     // Callback that may change the logits before each sampling, for example to mask out tokens with -Infinity
+     TPasLLMModelInferenceInstanceOnLogitMask=procedure(const aModelInferenceInstance:TPasLLMModelInferenceInstance;const aLogits:PPasLLMFloatArray;const aCount:TPasLLMInt32) of object;
+
+     // Results a forward pass over several tokens keeps
+     TPasLLMForwardOutput=
+      (
+       LastLogits,   // Logits of the last token, in the run state as after Forward
+       AllLogits,    // Logits of every token, in AllLogits
+       HiddenStates  // Hidden states after the final normalization of every token, in HiddenStates
+      );
+
+     TPasLLMForwardOutputs=set of TPasLLMForwardOutput;
+
+     // Where new inference instances compute their forward passes
+     TPasLLMBackendType=
+      (
+       CPU,   // PasMP threads with the assembler kernels of the CPU
+       Vulkan, // The Vulkan device of the TPasLLM instance; every operation of the model must be supported there
+       Metal   // The Apple GPU of the TPasLLM instance
+      );
+
+     { TPasLLMKeyValueState }
+
+     // Copy of the first positions of the key/value cache of all layers
+     TPasLLMKeyValueState=class
+      private
+       fLanguageModel:TPasLLMModel;
+       fLanguageInputs:TPasLLMLanguageInputs;
+       fCountPositions:TPasLLMInt32;
+       fKeys:TPasLLMFloatDynamicArray;
+       fValues:TPasLLMFloatDynamicArray;
+      public
+       constructor Create; reintroduce;
+       destructor Destroy; override;
+      public
+       property CountPositions:TPasLLMInt32 read fCountPositions;
+     end;
 
      TPasLLMModelInferenceInstanceParallelMatMulData=record
       Counter:TPasMPInt32;
@@ -1606,15 +1136,18 @@ type PPPasLLMInt8=^PPasLLMInt8;
                      type TArgument=class
                            private 
                             fName:TPasLLMUTF8String; // Name of the argument
-                            fValue:TPasLLMUTF8String; // Value of the argument
+                            fValue:TPasJSONItem;
+                            function GetValue:TPasLLMUTF8String;
+                            procedure SetValue(const aValue:TPasLLMUTF8String);
                            public
                             constructor Create(const aName:TPasLLMUTF8String='';const aValue:TPasLLMUTF8String=''); reintroduce; overload;
+                            constructor Create(const aName:TPasLLMUTF8String;const aValue:TPasJSONItem); reintroduce; overload;
                             constructor Create(const aJSON:TPasJSONItem); reintroduce; overload;
                             destructor Destroy; override;
                             function ToJSON:TPasJSONItemObject; // Convert to JSON object
                            public
                             property Name:TPasLLMUTF8String read fName write fName;
-                            property Value:TPasLLMUTF8String read fValue write fValue; 
+                            property Value:TPasLLMUTF8String read GetValue write SetValue;
                           end;
                           TArguments=TObjectList<TArgument>;
                     private
@@ -1664,8 +1197,9 @@ type PPPasLLMInt8=^PPasLLMInt8;
                             fName:TPasLLMUTF8String; // Name of the argument
                             fDescription:TPasLLMUTF8String; // Description of the argument
                             fExample:TPasLLMUTF8String; // Example value of the argument
+                            fRequired:boolean;
                            public
-                            constructor Create(const aName:TPasLLMUTF8String='';const aDescription:TPasLLMUTF8String='';const aExample:TPasLLMUTF8String=''); reintroduce;
+                            constructor Create(const aName:TPasLLMUTF8String='';const aDescription:TPasLLMUTF8String='';const aExample:TPasLLMUTF8String='';const aRequired:boolean=false); reintroduce;
                             destructor Destroy; override;
                            published
                             property Name:TPasLLMUTF8String read fName write fName;
@@ -1682,6 +1216,8 @@ type PPPasLLMInt8=^PPasLLMInt8;
                      fArguments:TArguments; // Arguments for the tool
                      fEnabled:Boolean; // Whether the tool is enabled
                      fMCPBinding:TMCPToolBinding;
+                     fInputSchema:TPasJSONItemObject;
+                     function ParameterSchema:TPasJSONItemObject;
                      procedure GenerateID;
                     public
                      constructor Create; reintroduce; overload;
@@ -1707,6 +1243,7 @@ type PPPasLLMInt8=^PPasLLMInt8;
                     private
                      fRole:TPasLLMUTF8String; // The role of the message, e.g. "user", "assistant", "system", "tool"
                      fContent:TPasLLMUTF8String; // The content of the message
+                     fReasoningContent:TPasLLMUTF8String;
                      fTimeStamp:TDateTime; // The timestamp of the message
                      fToolCalls:TToolCalls; // Tool calls in this message (for assistant messages)
                      fToolCallID:TPasLLMUTF8String; // Tool call ID (for tool response messages)
@@ -1718,9 +1255,11 @@ type PPPasLLMInt8=^PPasLLMInt8;
                      procedure FromJSON(const aJSON:TPasJSONItemObject); // Load from JSON object
                      procedure AddToolCall(const aToolCall:TToolCall); // Add a tool call to this message
                      function HasToolCalls:Boolean; // Check if message has tool calls
+                     function MarkdownContent:TPasLLMUTF8String;
                     published 
                      property Role:TPasLLMUTF8String read fRole write fRole;
                      property Content:TPasLLMUTF8String read fContent write fContent;
+                     property ReasoningContent:TPasLLMUTF8String read fReasoningContent write fReasoningContent;
                      property TimeStamp:TDateTime read fTimeStamp write fTimeStamp;
                      property ToolCalls:TToolCalls read fToolCalls;
                      property ToolCallID:TPasLLMUTF8String read fToolCallID write fToolCallID;
@@ -1764,11 +1303,20 @@ type PPPasLLMInt8=^PPasLLMInt8;
               fState:TState;
               fSystemPrompt:TPasLLMUTF8String;
               fCurrentPosition:TPasLLMInt32;
+              fUserTurnStart:TPasLLMInt32;
               fThinkMode:TPinjaChatTemplateThinkMode;
               fThinking:Boolean;
               fOutputThinking:Boolean;
               fInToolCall:Boolean;
+              fAvoidRepetitionLoops:Boolean;
+              fRepetitionStart:TPasLLMInt32;
+              fLoopEnd:TPasLLMInt32;
+              fLoopPeriod:TPasLLMInt32;
               fToolCallContent:TPasLLMUTF8String;
+              fToolCallStart:TPasLLMSizeInt;
+              fSeparateReasoning:Boolean;
+              fUseMarkdownThinkTags:boolean;
+              fGemmaThoughtHeaderLength:TPasLLMInt32;
               fLastSamplerOutput:Boolean;
               fMaxSteps:TPasLLMInt32;
               fCurrentStep:TPasLLMInt32;
@@ -1830,13 +1378,21 @@ type PPPasLLMInt8=^PPasLLMInt8;
               procedure SetState(const aNewState:TState); // Set state and fire change event
               procedure HandleSpecialCommands(var aUserPrompt:TPasLLMUTF8String); // Handle commands like /think, /quit etc.
               function RenderPromptWithTools(const aOnlyLastMessage:Boolean=false;const aMessageIndex:TPasLLMInt32=-1):TPasLLMUTF8String; // Render prompt including tool definitions
-              procedure AddToolCall(const aContent:TPasLLMUTF8String); // Parse and process tool calls from model output
+              function FinishToolCall:Boolean; // Queue complete model calls and record them in the assistant turn
+              function RepeatedContinuation(out aPenalty:TPasLLMInt32):TPasLLMInt32;
+              function GemmaThoughtDelta(const aToken:TPasLLMInt32;const aText:TPasLLMUTF8String):TPasLLMUTF8String;
+              procedure SetInklingThinking(const aThinking:boolean);
+              function FitWebSearchResult(const aContent:TPasLLMUTF8String;const aBudget:TPasLLMSizeInt):TPasLLMUTF8String;
               procedure AddToolResultMessage(const aToolResult:TToolResult); // Add tool result as message
               procedure PrepareSessionContinuation; // Prepare session for continuation after loading
+              procedure ProcessPromptTokens(const aTool:boolean);
 
               // Default tools
               function ToolOnGetGurrentDatetime(const aChatSession:TChatSession;const aToolCall:TToolCall;const aToolResult:TToolResult):Boolean;
               function ToolOnWebSearch(const aChatSession:TChatSession;const aToolCall:TPasLLMModelInferenceInstance.TChatSession.TToolCall;const aToolResult:TChatSession.TToolResult):Boolean;
+
+             protected
+              function ExecuteWebSearch(const aQuery:TPasLLMUTF8String;const aToolResult:TToolResult):boolean; virtual;
 
              public
               
@@ -1929,6 +1485,8 @@ type PPPasLLMInt8=^PPasLLMInt8;
               property SystemPrompt:TPasLLMUTF8String read fSystemPrompt write SetSystemPrompt;
               property CurrentPosition:TPasLLMInt32 read fCurrentPosition write fCurrentPosition;
               property ThinkMode:TPinjaChatTemplateThinkMode read fThinkMode write fThinkMode;
+              property UseMarkdownThinkTags:boolean read fUseMarkdownThinkTags write fUseMarkdownThinkTags;
+              property AvoidRepetitionLoops:Boolean read fAvoidRepetitionLoops write fAvoidRepetitionLoops;
               property Thinking:Boolean read fThinking write fThinking;
               property OutputThinking:Boolean read fOutputThinking write fOutputThinking;
               property InToolCall:Boolean read fInToolCall write fInToolCall;
@@ -2002,6 +1560,33 @@ type PPPasLLMInt8=^PPasLLMInt8;
 
        fChatInput:TPasLLMUTF8String;
        fChatOutput:TPasLLMUTF8String;
+
+       fGraph:TPasLLMGraph; // Graph of the forward pass, rebuilt for each call
+       fLanguage:TPasLLMLanguageSession;
+       fGraphBackend:TPasLLMBackend; // Backend computing the graph
+       fBackendType:TPasLLMBackendType;
+       fGraphHostBackend:TPasLLMBackendCPU;
+       fGraphExecutor:TPasLLMGraphExecutor; // Planner and executor of the graph
+       fGraphTokens:TPasLLMInt32DynamicArray; // Token ids of the current forward pass
+       fGraphExperts1:TPasLLMExpertTensors; // First FFN weights of all experts, per layer
+       fGraphExperts2:TPasLLMExpertTensors; // Second FFN weights of all experts, per layer
+       fGraphExperts3:TPasLLMExpertTensors; // Third FFN weights of all experts, per layer
+//     fUseGraph:Boolean; // True to compute the forward pass through the graph
+       fGraphReferenceBackend:TPasLLMBackendCPU; // Backend with the Pascal kernels for the compare mode, nil when off
+       fGraphCompareReport:TStringList; // First mismatching node of each forward pass in compare mode
+
+       fAllLogits:TPasLLMFloatDynamicArray; // Logits of every token of the last forward pass that asked for them
+       fHiddenStates:TPasLLMFloatDynamicArray; // Hidden states of every token of the last forward pass that asked for them
+       fCountHiddenStates:TPasLLMInt32; // Number of tokens in fHiddenStates
+       fCausalAttention:Boolean; // False lets every token of a forward pass see all tokens of it
+       fOnLogitMask:TPasLLMModelInferenceInstanceOnLogitMask; // Called with the logits before each sampling
+
+       procedure BuildForwardGraph(const aCountTokens,aPosition:TPasLLMInt32;const aOutputs:TPasLLMForwardOutputs);
+       function GetTokenEmbeddingTable:PPasLLMFloatArray;
+       function GetAllLogits:PPasLLMFloatArray;
+       function GetHiddenStates:PPasLLMFloatArray;
+       function PromptBatchCount(const aRemaining,aPosition:TPasLLMInt32):TPasLLMInt32;
+       procedure GraphCompareMismatch(const aTensor:TPasLLMGraphTensor;const aMaximumAbsoluteDifference,aRelativeRMS:TPasLLMDouble);
 
        function ChatOnInput(const aSender:TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String;
        procedure ChatOnOutput(const aSender:TChatSession;const aOutput:TPasLLMUTF8String);
@@ -2098,8 +1683,38 @@ type PPPasLLMInt8=^PPasLLMInt8;
        destructor Destroy; override;
 
        procedure Reset; // Reset the run state
+       procedure SelectBackend(const aBackendType:TPasLLMBackendType);
+       function LanguagePlacementStats:TPasLLMLanguagePlacementStats;
+       property BackendType:TPasLLMBackendType read fBackendType;
 
        function Forward(const aToken,aPosition:TPasLLMInt32;const aUpdateKVOnly:Boolean):Pointer; // Forward pass for the given token and position, returns the quantized tensor for the token embedding
+
+       // Forward pass over several tokens in one graph, positions aPosition onwards, within the context. Returns the
+       // logits of the last token when aOutputs contains LastLogits, otherwise nil
+       function ForwardTokens(const aTokens:array of TPasLLMInt32;const aPosition:TPasLLMInt32;const aOutputs:TPasLLMForwardOutputs):PPasLLMFloatArray;
+       function ForwardMultimodal(const aTokens:array of TPasLLMInt32;const aImages:array of TPasLLMLanguageImage;
+                                  const aPosition:TPasLLMInt32;out aNextPosition:TPasLLMInt32):PPasLLMFloatArray; overload;
+       function ForwardMultimodal(const aTokens:array of TPasLLMInt32;const aImages:array of TPasLLMLanguageImage;
+                                  const aAudio:array of TPasLLMLanguageAudio;const aPosition:TPasLLMInt32;
+                                  out aNextPosition:TPasLLMInt32):PPasLLMFloatArray; overload;
+
+       // Applies the logit mask and samples the next token from the given logits, which may be changed
+       function SampleToken(const aLogits:PPasLLMFloatArray):TPasLLMInt32;
+
+       // Row of the token embedding table
+       procedure GetTokenEmbedding(const aToken:TPasLLMInt32;const aDestination:PPasLLMFloatArray);
+
+       // Copies of the key/value cache: save the first positions, restore them later, or clear the cache from a position on
+       function SaveKeyValueState(const aCountPositions:TPasLLMInt32):TPasLLMKeyValueState;
+       procedure RestoreKeyValueState(const aState:TPasLLMKeyValueState);
+       procedure TruncateKeyValueState(const aCountPositions:TPasLLMInt32);
+
+       property TokenEmbeddingTable:PPasLLMFloatArray read GetTokenEmbeddingTable; // Vocabulary size rows of model dimension values
+       property AllLogits:PPasLLMFloatArray read GetAllLogits; // Vocabulary size values per token
+       property HiddenStates:PPasLLMFloatArray read GetHiddenStates; // Model dimension values per token
+       property CountHiddenStates:TPasLLMInt32 read fCountHiddenStates;
+       property CausalAttention:Boolean read fCausalAttention write fCausalAttention;
+       property OnLogitMask:TPasLLMModelInferenceInstanceOnLogitMask read fOnLogitMask write fOnLogitMask;
 
        procedure Generate(const aPrompt:TPasLLMUTF8String;const aSteps:TPasLLMInt32=0);
        function Chat(const aPrompt:TPasLLMUTF8String;const aSteps:TPasLLMInt32=0;const aSystemPrompt:TPasLLMUTF8String=''):TPasLLMUTF8String;
@@ -2108,6 +1723,13 @@ type PPPasLLMInt8=^PPasLLMInt8;
        
        // Chat session management
        function CreateChatSession:TChatSession; // Create a new chat session instance
+
+       // Compare mode of the graph: every node is recomputed with the Pascal kernels and the first node of each forward
+       // pass that differs by more than the tolerance is added to GraphCompareReport
+       procedure EnableGraphCompareMode(const aRelativeRMSTolerance:TPasLLMDouble=1e-4);
+       procedure DisableGraphCompareMode;
+       property GraphCompareReport:TStringList read fGraphCompareReport;
+       function GraphSegmentCount:TPasLLMInt32;
 
       published
 
@@ -2126,6 +1748,33 @@ type PPPasLLMInt8=^PPasLLMInt8;
        property OnCheckTerminated:TPasLLMModelInferenceInstanceOnCheckTerminated read fOnCheckTerminated write fOnCheckTerminated; // Callback for checking if termination is requested, returns true if termination is requested
        property OnCheckAbort:TPasLLMModelInferenceInstanceOnCheckAbort read fOnCheckAbort write fOnCheckAbort; // Callback for checking if abort is requested, returns true if abort is requested
 
+     end;
+
+     { TPasLLMClassifierFreeGuidance }
+
+     // Two sequences on one model, conditional and unconditional, with the combined logits
+     // unconditional + Scale * (conditional - unconditional)
+     TPasLLMClassifierFreeGuidance=class
+      private
+       fModel:TPasLLMModel;
+       fConditional:TPasLLMModelInferenceInstance;
+       fUnconditional:TPasLLMModelInferenceInstance;
+       fScale:TPasLLMFloat;
+       fLogits:TPasLLMFloatDynamicArray;
+       fConditionalPosition:TPasLLMInt32;
+       fUnconditionalPosition:TPasLLMInt32;
+       function Combine(const aConditional,aUnconditional:PPasLLMFloatArray):PPasLLMFloatArray;
+      public
+       constructor Create(const aModel:TPasLLMModel;const aScale:TPasLLMFloat); reintroduce;
+       destructor Destroy; override;
+       // Starts both sequences from their prompts and returns the combined logits of the last tokens
+       function Prefill(const aConditionalTokens,aUnconditionalTokens:array of TPasLLMInt32):PPasLLMFloatArray;
+       // Appends the same token to both sequences and returns the combined logits
+       function Step(const aToken:TPasLLMInt32):PPasLLMFloatArray;
+      public
+       property Conditional:TPasLLMModelInferenceInstance read fConditional;
+       property Unconditional:TPasLLMModelInferenceInstance read fUnconditional;
+       property Scale:TPasLLMFloat read fScale write fScale;
      end;
 
      TPasLLMJobManagerJobMethod=procedure(const aData:pointer) of object;
@@ -2183,162 +1832,70 @@ type PPPasLLMInt8=^PPasLLMInt8;
       private
        fPasMPInstance:TPasMP;
        fRandomState:TPasLLMUInt64; // The random state for the random number generator
+       fConversionDataType:TPasLLMTensorDataType; // Quantization of models converted while loading
+       fConversionDirectory:TPasLLMUTF8String; // Directory of converted models, empty to put them next to the source
+       fBackendType:TPasLLMBackendType; // Backend of new inference instances
+       fDeviceLayers:TPasLLMInt32;
+       fVisionProjector:string;
+       fLanguagePlacement:TPasLLMLanguagePlacement;
+       fExpertCacheMiB:TPasLLMInt32;
+       fDenseCacheMiB:TPasLLMInt32;
+       fCPUQ8KActivations:boolean;
+       fVulkanDevice:TPasLLMUTF8String; // Vulkan device by its index or a part of its name, empty for the best one
+       fVulkanValidation:Boolean; // Vulkan validation layer on
+       fVulkanContext:TObject; // The TPasLLMVulkanContext of PasLLM.Backend.Vulkan, created on first use
+       fMetalContext:TObject; // Shared across the models of this instance
+       fMetalContextLock:TPasMPCriticalSection;
        function GetRandomUInt32:TPasLLMUInt32; // Get a random unsigned 32-bit integer
        function GetRandomFloat:TPasLLMFloat; // Get a random float in the range
       public
        constructor Create(const aPasMPInstance:TPasMP=nil); reintroduce;
        destructor Destroy; override;
+       // Native model file for a path: native files as they are, Hugging Face model directories and GGUF files
+       // converted once into the native format and reused while the source is not newer
+       function PrepareModelFile(const aModelFilePath:TPasLLMUTF8String):TPasLLMUTF8String;
+       // The TPasLLMVulkanContext of PasLLM.Backend.Vulkan, the device opened on the first call
+       function VulkanContext:TObject;
+       function MetalContext:TObject;
+      public
+       property ConversionDataType:TPasLLMTensorDataType read fConversionDataType write fConversionDataType;
+       property ConversionDirectory:TPasLLMUTF8String read fConversionDirectory write fConversionDirectory;
+       property BackendType:TPasLLMBackendType read fBackendType write fBackendType;
+       property DeviceLayers:TPasLLMInt32 read fDeviceLayers write fDeviceLayers;
+       property VisionProjector:string read fVisionProjector write fVisionProjector;
+       property LanguagePlacement:TPasLLMLanguagePlacement read fLanguagePlacement write fLanguagePlacement;
+       property ExpertCacheMiB:TPasLLMInt32 read fExpertCacheMiB write fExpertCacheMiB;
+       property DenseCacheMiB:TPasLLMInt32 read fDenseCacheMiB write fDenseCacheMiB;
+       property CPUQ8KActivations:boolean read fCPUQ8KActivations write fCPUQ8KActivations;
+       property VulkanDevice:TPasLLMUTF8String read fVulkanDevice write fVulkanDevice;
+       property VulkanValidation:Boolean read fVulkanValidation write fVulkanValidation;
       published
        property PasMPInstance:TPasMP read fPasMPInstance;
      end;
-
-const PasLLMBaseDataTypes:array[TPasLLMBaseDataType] of TPasLLMDataTypeData=
-       (
-        (Name:'F32';Size:4;Bits:32;GroupSize:1;GroupBytes:4), // 32-bit float
-        (Name:'F16';Size:2;Bits:16;GroupSize:1;GroupBytes:2), // 16-bit float
-        (Name:'BF16';Size:2;Bits:16;GroupSize:1;GroupBytes:2), // 16-bit bfloat
-        (Name:'F8_E5M2';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit float E5M2
-        (Name:'F8_E4M3';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit float E4M3
-        (Name:'I64';Size:8;Bits:64;GroupSize:1;GroupBytes:8), // 64-bit signed integer
-        (Name:'I32';Size:4;Bits:32;GroupSize:1;GroupBytes:4), // 32-bit signed integer
-        (Name:'I16';Size:2;Bits:16;GroupSize:1;GroupBytes:2), // 16-bit signed integer
-        (Name:'I8';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit signed integer
-        (Name:'U8';Size:1;Bits:8;GroupSize:1;GroupBytes:1) // 8-bit unsigned integer
-       );
-
-      PasLLMTensorDataTypes:array[TPasLLMTensorDataType] of TPasLLMDataTypeData=
-       (
-        (Name:'Unknown';Size:0;Bits:0;GroupSize:0;GroupBytes:0),
-        (Name:'I8';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit signed integer
-        (Name:'U8';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit unsigned integer
-        (Name:'Q3F8';Size:0;Bits:4;GroupSize:8;GroupBytes:4), // 3-bit 8x values with fp8e5m2 scale
-        (Name:'Q6F16';Size:1;Bits:8;GroupSize:8;GroupBytes:8), // 6-bit 8x values with fp16 scale
-        (Name:'Q7F8';Size:1;Bits:8;GroupSize:8;GroupBytes:8), // 7-bit 8x values with fp8e5m2 scale
-        (Name:'Q40';Size:0;Bits:4;GroupSize:32;GroupBytes:18), // 4-bit quantized float
-        (Name:'Q40NL';Size:0;Bits:4;GroupSize:32;GroupBytes:18), // 4-bit quantized float (non-linear)
-        (Name:'Q41NL';Size:0;Bits:4;GroupSize:32;GroupBytes:18), // 4-bit quantized float (non-linear)
-        (Name:'Q42NL';Size:0;Bits:4;GroupSize:32;GroupBytes:18), // 4-bit quantized float (non-linear)
-        (Name:'Q43NL';Size:0;Bits:4;GroupSize:32;GroupBytes:19), // 4-bit quantized float (non-linear)
-        (Name:'Q80';Size:1;Bits:8;GroupSize:32;GroupBytes:34), // 8-bit quantized float
-        (Name:'F8_E4M3';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit float E4M3
-        (Name:'F8_E5M2';Size:1;Bits:8;GroupSize:1;GroupBytes:1), // 8-bit float E5M2
-        (Name:'BF16';Size:2;Bits:16;GroupSize:1;GroupBytes:2), // 16-bit bfloat
-        (Name:'F16';Size:2;Bits:16;GroupSize:1;GroupBytes:2), // 16-bit float
-        (Name:'F32';Size:4;Bits:32;GroupSize:1;GroupBytes:4) // 32-bit float
-       );
-
-{$if defined(cpu386) or defined(cpuamd64) or defined(cpux86_64) or defined(cpux64)}
-const PasLLMCPUFeatures_X86_F16C_Mask=1 shl 0;
-      PasLLMCPUFeatures_X86_SSE42_Mask=1 shl 1;
-      PasLLMCPUFeatures_X86_PCLMUL_Mask=1 shl 2;
-      PasLLMCPUFeatures_X86_AVX_Mask=1 shl 3;
-      PasLLMCPUFeatures_X86_AVX2_Mask=1 shl 4;
-      PasLLMCPUFeatures_X86_FMA3_Mask=1 shl 5;
-
-type TPasLLMCPUFeatures=TPasLLMUInt32;
-
-var PasLLMCPUFeatures:TPasLLMCPUFeatures=0;
-{$ifend}
-
-var FloatToHalfFloatBaseTable:array[0..511] of TPasLLMUInt16;
-    FloatToHalfFloatShiftTable:array[0..511] of TPasLLMUInt8;
-
-    HalfFloatToFloatMantissaTable:array[0..2047] of TPasLLMUInt32;
-    HalfFloatToFloatExponentTable:array[0..63] of TPasLLMUInt32;
-    HalfFloatToFloatOffsetTable:array[0..63] of TPasLLMUInt32;
-
-    // Tables for 8-bit floating point formats, just simple lookup tables, since 8-bit are just 256 values
-    FP8E5M2ToFloat32Table:array[0..255] of TPasLLMFloat; // Table for converting FP8 E5M2 and E4M3 to float32
-    FP8E4M3ToFloat32Table:array[0..255] of TPasLLMFloat; // Table for converting FP8 E5M2 and E4M3 to float32
-
-    // Tables for multiplying FP8 E5M2 and E4M3 with Q80 values, used for quantized matrix multiplication
-    FP8E5M2FP8E5M2MulTable:array[0..255,0..255] of TPasLLMFloat; // Table for multiplying FP8 E5M2 values
-    FP8E5M2Q80MulTable:array[0..255,0..255] of TPasLLMFloat; // Table for multiplying FP8 E5M2 with Q80 values
-    FP8E4M3Q80MulTable:array[0..255,0..255] of TPasLLMFloat; // Table for multiplying FP8 E4M3 with Q80 values
 
 function FlushNaNToZero(const aValue:TPasLLMFloat):TPasLLMFloat; inline;
 
 function UTF8Validate(const aString:TPasLLMUTF8String):boolean;
 function UTF8Correct(const aString:TPasLLMUTF8String):TPasLLMUTF8String;
 
-function ConvertBFloat16ToFloat32(const aValue:TPasLLMUInt16):TPasLLMFloat; inline;
-function ConvertFloat32ToBFloat16(const aValue:TPasLLMFloat):TPasLLMUInt16; inline;
-
-function ConvertFloat16ToFloat32(const aValue:TPasLLMUInt16):TPasLLMFloat; inline;
-function ConvertFloat32ToFloat16(const aValue:TPasLLMFloat):TPasLLMUInt16; inline;
-
-function ConvertFP8E5M2ToFloat32(const aValue:TPasLLMUInt8):TPasLLMFloat;
-function ConvertFloat32ToFP8E5M2(const aValue:TPasLLMFloat):TPasLLMUInt8;
-
-function ConvertFP8E4M3ToFloat32(const aValue:TPasLLMUInt8):TPasLLMFloat;
-function ConvertFloat32ToFP8E4M3(const aValue:TPasLLMFloat):TPasLLMUInt8;
-
-function ConvertQ3F8ToFloat32(const aValue,aIndex:TPasLLMUInt32):TPasLLMFloat;
-function ConvertFloat32ToQ3F8(const aValue0:TPasLLMFloat=0.0;
-                              const aValue1:TPasLLMFloat=0.0;
-                              const aValue2:TPasLLMFloat=0.0;
-                              const aValue3:TPasLLMFloat=0.0;
-                              const aValue4:TPasLLMFloat=0.0;
-                              const aValue5:TPasLLMFloat=0.0;
-                              const aValue6:TPasLLMFloat=0.0;
-                              const aValue7:TPasLLMFloat=0.0):TPasLLMUInt32;
-
-function ConvertQ6F16ToFloat32(const aValue:TPasLLMUInt64;const aIndex:TPasLLMUInt32):TPasLLMFloat;
-function ConvertFloat32ToQ6F16(const aValue0:TPasLLMFloat=0.0;
-                               const aValue1:TPasLLMFloat=0.0;
-                               const aValue2:TPasLLMFloat=0.0;
-                               const aValue3:TPasLLMFloat=0.0;
-                               const aValue4:TPasLLMFloat=0.0;
-                               const aValue5:TPasLLMFloat=0.0;
-                               const aValue6:TPasLLMFloat=0.0;
-                               const aValue7:TPasLLMFloat=0.0):TPasLLMUInt64;
-
-function ConvertQ7F8ToFloat32(const aValue:TPasLLMUInt64;const aIndex:TPasLLMUInt32):TPasLLMFloat;
-function ConvertFloat32ToQ7F8(const aValue0:TPasLLMFloat=0.0;
-                              const aValue1:TPasLLMFloat=0.0;
-                              const aValue2:TPasLLMFloat=0.0;
-                              const aValue3:TPasLLMFloat=0.0;
-                              const aValue4:TPasLLMFloat=0.0;
-                              const aValue5:TPasLLMFloat=0.0;
-                              const aValue6:TPasLLMFloat=0.0;
-                              const aValue7:TPasLLMFloat=0.0):TPasLLMUInt64;
-
 function IntLog2(x:TPasLLMUInt32):TPasLLMUInt32;
 function IntLog264(x:TPasLLMUInt64):TPasLLMUInt32;
-
-function DecodeQ40NLValue(const aValue:TPasLLMFloat):TPasLLMFloat; inline;
-function DecodeQ40NLValueNibble(const aValue:TPasLLMInt32):TPasLLMFloat; inline;
-function EncodeQ40NLValue(const aValue:TPasLLMFloat):TPasLLMFloat; inline;
-function EncodeQ40NLValueNibble(const aValue:TPasLLMFloat):TPasLLMInt32; inline;
-
-function DecodeQ41NLValue(const aValue:TPasLLMFloat):TPasLLMFloat; inline;
-function DecodeQ41NLValueNibble(const aValue:TPasLLMInt32):TPasLLMFloat; inline;
-function EncodeQ41NLValue(const aValue:TPasLLMFloat):TPasLLMFloat; inline;
-function EncodeQ41NLValueNibble(const aValue:TPasLLMFloat):TPasLLMInt32; inline;
-
-function DecodeQ42NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat; inline;
-function DecodeQ42NLValueNibble(const aValue:TPasLLMInt32;const aCurve:TPasLLMFloat):TPasLLMFloat; inline;
-function EncodeQ42NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat;
-function EncodeQ42NLValueNibble(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMInt32;
-
-function DecodeQ43NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat; inline;
-function DecodeQ43NLValueNibble(const aValue:TPasLLMInt32;const aCurve:TPasLLMFloat):TPasLLMFloat; inline;
-function EncodeQ43NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat;
-function EncodeQ43NLValueNibble(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMInt32;
 
 function TPinjaChatTemplateThinkModeToString(const aThinkMode:TPinjaChatTemplateThinkMode):TPasLLMUTF8String;
 function StringToTPinjaChatTemplateThinkMode(const aThinkModeString:TPasLLMUTF8String):TPinjaChatTemplateThinkMode;
 
 implementation
 
-uses Generics.Defaults;
+uses Generics.Defaults,
+     PasLLM.ChatTemplate,
+     PasLLM.Loader.Native,
+     PasLLM.Loader.SafeTensors,
+     PasLLM.Loader.GGUFConverter,
+     PasLLM.Backend.Vulkan,
+     PasLLM.Backend.GPU,
+     PasLLM.Backend.Metal;
 
-const Q40NLLookUpTable:array[0..15] of TPasLLMInt8=(-127,-127,-101,-78,-57,-39,-23,-10,0,10,23,39,57,78,101,127);
-      Q40NLInverseScale=1.0/127.0;
-
-      Q41NLLookUpTable:array[0..15] of TPasLLMInt8=(-127,-127,-93,-65,-41,-23,-10,-3,0,3,10,23,41,65,93,127);
-      Q41NLInverseScale=1.0/127.0;
-
+const
                                            //0 1 2 3 4 5 6 7 8 9 a b c d e f
      {UTF8CharSteps:array[AnsiChar] of TPasLLMUInt8=(1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,  // 0
                                                    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,  // 1
@@ -2621,2325 +2178,6 @@ begin
  end;
 end;
 
-// Generate the lookup tables for half-float conversion in both directions
-procedure GenerateHalfFloatLookUpTables;
-var i,e:TPasLLMInt32;
-    Mantissa,Exponent:TPasLLMUInt32;
-begin
- for i:=0 to 255 do begin
-  e:=i-127;
-  case e of
-   -127..-25:begin
-    // Very small numbers maps to zero
-    FloatToHalfFloatBaseTable[i or $000]:=$0000;
-    FloatToHalfFloatBaseTable[i or $100]:=$8000;
-    FloatToHalfFloatShiftTable[i or $000]:=24;
-    FloatToHalfFloatShiftTable[i or $100]:=24;
-   end;
-   -24..-15:begin
-    // Small numbers maps to denormals
-    FloatToHalfFloatBaseTable[i or $000]:=($0400 shr ((-e)-14)) or $0000;
-    FloatToHalfFloatBaseTable[i or $100]:=($0400 shr ((-e)-14)) or $8000;
-    FloatToHalfFloatShiftTable[i or $000]:=(-e)-1;
-    FloatToHalfFloatShiftTable[i or $100]:=(-e)-1;
-   end;
-   -14..15:begin
-    // Normal numbers just loses precision
-    FloatToHalfFloatBaseTable[i or $000]:=((e+15) shl 10) or $0000;
-    FloatToHalfFloatBaseTable[i or $100]:=((e+15) shl 10) or $8000;
-    FloatToHalfFloatShiftTable[i or $000]:=13;
-    FloatToHalfFloatShiftTable[i or $100]:=13;
-   end;
-   16..127:begin
-    // Large numbers maps to infinity
-    FloatToHalfFloatBaseTable[i or $000]:=$7c00;
-    FloatToHalfFloatBaseTable[i or $100]:=$fc00;
-    FloatToHalfFloatShiftTable[i or $000]:=24;
-    FloatToHalfFloatShiftTable[i or $100]:=24;
-   end;
-   else begin
-    // Infinity and NaN's stay infinity and NaN's
-    FloatToHalfFloatBaseTable[i or $000]:=$7c00;
-    FloatToHalfFloatBaseTable[i or $100]:=$fc00;
-    FloatToHalfFloatShiftTable[i or $000]:=13;
-    FloatToHalfFloatShiftTable[i or $100]:=13;
-   end;
-  end;
- end;
- begin
-  begin
-   HalfFloatToFloatMantissaTable[0]:=0;
-   for i:=1 to 1023 do begin
-    Mantissa:=i shl 13;
-    Exponent:=0;
-    while (Mantissa and $00800000)=0 do begin // While not normalized
-     dec(Exponent,$00800000);                 // Decrement exponent by 1 shl 23
-     Mantissa:=Mantissa shl 1;                // Shift mantissa
-    end;
-    Mantissa:=Mantissa and not $00800000;     // Clear leading 1 bit
-    inc(Exponent,$38800000);                  // Adjust bias by (127-14) shl 23
-    HalfFloatToFloatMantissaTable[i]:=Mantissa or Exponent;
-   end;
-   for i:=1024 to 2047 do begin
-    HalfFloatToFloatMantissaTable[i]:=TPasLLMUInt32($38000000)+TPasLLMUInt32(TPasLLMUInt32(i-1024) shl 13);
-   end;
-  end;
-  begin
-   HalfFloatToFloatExponentTable[0]:=0;
-   for i:=1 to 30 do begin
-    HalfFloatToFloatExponentTable[i]:=i shl 23;
-   end;
-   HalfFloatToFloatExponentTable[31]:=$47800000;
-   HalfFloatToFloatExponentTable[32]:=0;
-   for i:=33 to 62 do begin
-    HalfFloatToFloatExponentTable[i]:=TPasLLMUInt32(TPasLLMUInt32(i-32) shl 23) or TPasLLMUInt32($80000000);
-   end;
-   HalfFloatToFloatExponentTable[63]:=$c7800000;
-  end;
-  begin
-   HalfFloatToFloatOffsetTable[0]:=0;
-   for i:=1 to 31 do begin
-    HalfFloatToFloatOffsetTable[i]:=1024;
-   end;
-   HalfFloatToFloatOffsetTable[32]:=0;
-   for i:=33 to 63 do begin
-    HalfFloatToFloatOffsetTable[i]:=1024;
-   end;
-  end;
- end;
-end;
-
-// BFloat16 to Float32 conversion, bfloat16 is just a truncated float32, so we can just convert it by shifting the bits
-function ConvertBFloat16ToFloat32(const aValue:TPasLLMUInt16):TPasLLMFloat;
-var Casted:TPasLLMUInt32;
-begin
- Casted:=TPasLLMUInt32(aValue) shl 16;
- result:=TPasLLMFloat(Pointer(@Casted)^);
-end;
-
-// Float32 to BFloat16 conversion, bfloat16 is just a truncated float32, so we can just convert it by shifting the bits
-function ConvertFloat32ToBFloat16(const aValue:TPasLLMFloat):TPasLLMUInt16;
-var CastedValue:TPasLLMUInt32 absolute aValue;
-begin
- result:=TPasLLMUInt16(CastedValue shr 16);
-end;
-
-// Float16 to Float32 conversion, float16 is a half-precision floating point format, we need to convert it to float32
-// This is done by looking up the base and shift values for the exponent and mantissa
-// and combining them to form the float32 representation
-function ConvertFloat16ToFloat32(const aValue:TPasLLMUInt16):TPasLLMFloat;
-var f:TPasLLMUInt32;
-begin
- f:=HalfFloatToFloatMantissaTable[HalfFloatToFloatOffsetTable[aValue shr 10]+(aValue and $3ff)]+
-    HalfFloatToFloatExponentTable[aValue shr 10];
- result:=TPasLLMFloat(pointer(@f)^);
-end;
-
-// Float32 to Float16 conversion, float16 is a half-precision floating point format, we need to convert it from float32
-// This is done by looking up the base and shift values for the exponent and mantissa
-// and combining them to form the float16 representation
-function ConvertFloat32ToFloat16(const aValue:TPasLLMFloat):TPasLLMUInt16;
-var CastedValue:TPasLLMUInt32 absolute aValue;
-begin
- result:=FloatToHalfFloatBaseTable[CastedValue shr 23]+TPasLLMUInt16((CastedValue and $007fffff) shr FloatToHalfFloatShiftTable[CastedValue shr 23]);
-end;
-
-// Convert FP8E5M2 to Float32
-function ConvertFP8E5M2ToFloat32(const aValue:TPasLLMUInt8):TPasLLMFloat;
-var Sign,Exponent,Mantissa,Casted,Shift:TPasLLMUInt32;
-begin
- Sign:=TPasLLMUInt32(aValue) and $80;
- Exponent:=(TPasLLMUInt32(aValue) shr 2) and $1f;
- Mantissa:=TPasLLMUInt32(aValue) and $03;
- if Exponent=$1f then begin
-  if Mantissa<>0 then begin
-   // NaN
-   Casted:=TPasLLMUInt32($7fc00000) or TPasLLMUInt32(Sign shl 24);
-  end else begin
-   // Infinity
-   Casted:=TPasLLMUInt32($7f800000) or TPasLLMUInt32(Sign shl 24);
-  end;
- end else if Exponent=0 then begin
-  if Mantissa=0 then begin
-   // Zero
-   Casted:=TPasLLMUInt32(Sign shl 24);
-  end else begin
-   // Denormalized number
-   Shift:=3-((TPasMPMath.BitScanReverse(Mantissa)+1) and 3);
-   Casted:=TPasLLMUInt32(((113-Shift)) shl 23) or (TPasLLMUInt32((Mantissa shl Shift) and 3) shl 21) or TPasLLMUInt32(Sign shl 24);
-  end;
- end else begin
-  // Normalized number
-  Casted:=TPasLLMUInt32((Exponent+112) shl 23)+TPasLLMUInt32(Mantissa shl 21)+TPasLLMUInt32(Sign shl 24);
- end;
- result:=TPasLLMFloat(pointer(@Casted)^);
-end;
-
-// Convert Float32 to FP8E5M2
-function ConvertFloat32ToFP8E5M2(const aValue:TPasLLMFloat):TPasLLMUInt8;
-var CastedValue:TPasLLMUInt32 absolute aValue;
-    Sign,Mantissa,Offset:TPasLLMUInt32;
-    Exponent:TPasLLMInt32;
-    IsDenormal,RoundUp:Boolean;
-begin
- Sign:=(CastedValue shr 24) and $80;
- result:=Sign;
- if IsNaN(aValue) then begin
-  // NaN
-  result:=result or $7e;
- end else if abs(aValue)>=61440.0 then begin
-  // Infinity
-  result:=result or $7c;
- end else begin
-  Exponent:=((CastedValue shr 23) and $ff)-112; // Get the exponent and adjust it
-  if (CastedValue=0) or (Exponent<-2) then begin
-   // Zero or underflow
-   // Do nothing, result is already 0 with sign bit
-  end else begin
-   Mantissa:=CastedValue and $007fffff;
-   IsDenormal:=Exponent<=0;
-   RoundUp:=false;
-   if IsDenormal then begin
-    Offset:=1-Exponent;
-    RoundUp:=(Mantissa and ((1 shl Offset)-1))<>0;
-    Mantissa:=(Mantissa or $800000) shr Offset;
-   end;
-   RoundUp:=RoundUp or ((Mantissa and $2fffff)<>0);
-   if ((Mantissa and $100000)<>0) and RoundUp then begin
-    inc(Mantissa,$200000);
-    if (Mantissa and $800000)<>0 then begin
-     Mantissa:=0;
-     inc(Exponent);
-    end;
-   end;
-   if not IsDenormal then begin
-    result:=result or (Exponent shl 2);
-   end;
-   result:=result or (Mantissa shr 21);
-  end;
- end;
-end;
-
-// Convert FP8E4M3 to Float32
-function ConvertFP8E4M3ToFloat32(const aValue:TPasLLMUInt8):TPasLLMFloat;
-var Sign,Exponent,Mantissa,Casted,Shift:TPasLLMUInt32;
-begin
- Sign:=TPasLLMUInt32(aValue) and $80;
- Exponent:=(TPasLLMUInt32(aValue) shr 3) and $0f;
- Mantissa:=TPasLLMUInt32(aValue) and $07;
- if (Exponent=$0f) and (Mantissa=$7) then begin
-   // NaN
-   Casted:=TPasLLMUInt32($7fc00000) or TPasLLMUInt32(Sign shl 24);
- end else if Exponent=0 then begin
-  if Mantissa=0 then begin
-   Casted:=TPasLLMUInt32(Sign shl 24); // Zero
-  end else begin
-   // Denormalized number
-   Shift:=4-(TPasMPMath.BitScanReverse(Mantissa)+1);
-   Casted:=TPasLLMUInt32(((121-Shift)) shl 23) or (TPasLLMUInt32((Mantissa shl Shift) and 7) shl 20) or TPasLLMUInt32(Sign shl 24);
-  end;
- end else begin
-  // Normalized number
-  Casted:=TPasLLMUInt32((Exponent+120) shl 23) or (TPasLLMUInt32(Mantissa shl 20)) or TPasLLMUInt32(Sign shl 24);
- end;
- result:=TPasLLMFloat(pointer(@Casted)^);
-end;
-
-// Convert Float32 to FP8E4M3
-function ConvertFloat32ToFP8E4M3(const aValue:TPasLLMFloat):TPasLLMUInt8;
-var CastedValue:TPasLLMUInt32 absolute aValue;
-    Sign,Mantissa,Offset:TPasLLMUInt32;
-    Exponent:TPasLLMInt32;
-    IsDenormal,RoundUp:Boolean;
-begin
- Sign:=(CastedValue shr 24) and $80;
- if IsNaN(aValue) or (abs(aValue)>464.0) then begin
-  result:=Sign or $7f; // NaN. FP8E4M3 does not support infinity
- end else begin
-  Exponent:=((CastedValue shr 23) and $ff)-120; // Get the exponent and adjust it
-  Mantissa:=CastedValue and $007fffff;
-  result:=Sign;
-  if Exponent<-3 then begin
-   // Underflow, return zero
-   // Do nothing, result is already 0 with sign bit
-  end else begin
-   IsDenormal:=Exponent<=0;
-   RoundUp:=false;
-   if IsDenormal then begin
-    Offset:=1-Exponent;
-    RoundUp:=(Mantissa and ((1 shl Offset)-1))<>0;
-    Mantissa:=(Mantissa or $800000) shr Offset;
-   end;
-   RoundUp:=RoundUp or ((Mantissa and $17ffff)<>0);
-   if ((Mantissa and $080000)<>0) and RoundUp then begin
-    inc(Mantissa,$100000);
-    if (Mantissa and $800000)<>0 then begin
-     Mantissa:=0;
-     inc(Exponent);
-    end;
-   end;
-   if not IsDenormal then begin
-    result:=result or (Exponent shl 3);
-   end;
-   result:=result or (Mantissa shr 20);
-  end;
- end;
-end;
-
-// Convert Q3F8 to Float32
-// Q3F8 is a quantized format, where 8 values are quantized into 32 bits, 3-bit normalized signed integer per value plus one shared fp8e5m2 scale factor
-function ConvertQ3F8ToFloat32(const aValue,aIndex:TPasLLMUInt32):TPasLLMFloat;
-begin
- result:=(TPasLLMInt32(TPasLLMUInt32(TPasLLMUInt32(aValue shr (8+((aIndex and 7)*3))) and $07))-4)* // Get the 3-bit value
-         (FP8E5M2ToFloat32Table[aValue and $ff]*-0.25); // Scale it by the shared fp8e5m2 scale factor and by -0.25 (2 bits of precision excluding flipped sign bit)
-//       (ConvertFP8E5M2ToFloat32(aValue and $ff)*-0.25); // Scale it by the shared fp8e5m2 scale factor and by -0.25 (2 bits of precision excluding flipped sign bit)
-end;
-
-// Convert Float32 to Q3F8
-// Q3F8 is a quantized format, where 8 values are quantized into 32 bits, 3-bit normalized signed integer per value plus one shared fp8e5m2 scale factor
-function ConvertFloat32ToQ3F8(const aValue0:TPasLLMFloat;
-                             const aValue1:TPasLLMFloat;
-                             const aValue2:TPasLLMFloat;
-                             const aValue3:TPasLLMFloat;
-                             const aValue4:TPasLLMFloat;
-                             const aValue5:TPasLLMFloat;
-                             const aValue6:TPasLLMFloat;
-                             const aValue7:TPasLLMFloat):TPasLLMUInt32;
-var MaxValue,Value,Value0,Value1,Value2,Value3,Value4,Value5,Value6,Value7:TPasLLMFloat;
-begin
-
- // Find the maximum absolute value among the 8 values
- MaxValue:=abs(aValue0);
- Value:=abs(aValue1);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue2);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue3);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue4);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue5);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue6);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue7);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
-
- // Ensuring that the maximum value has the right rounded quantization range by converting it to FP8E5M2 and back to Float32
- MaxValue:=FP8E5M2ToFloat32Table[ConvertFloat32ToFP8E5M2(MaxValue) and $ff];
-
- // If the maximum value is zero, we return zero in order to avoid division by zero
- if IsZero(MaxValue) then begin
-
-  // Return zero
-  result:=0;
-
- end else begin
-
-  // Otherwise:
-
-  // Normalize the values by the maximum value
-  Value0:=aValue0/MaxValue;
-  Value1:=aValue1/MaxValue;
-  Value2:=aValue2/MaxValue;
-  Value3:=aValue3/MaxValue;
-  Value4:=aValue4/MaxValue;
-  Value5:=aValue5/MaxValue;
-  Value6:=aValue6/MaxValue;
-  Value7:=aValue7/MaxValue;
-
-  // Encode the Q3F8 32-bit value
-  result:=(TPasLLMUInt32(ConvertFloat32ToFP8E5M2(MaxValue)) and $ff) or // Store the scale factor in the lowest byte as fp8e5m2
-          ((TPasLLMUInt32(round(Min(Max(4.0-(Value0*4.0),0.0),7.0)) and $07) shl 8) or // Store the values as a 3-bit signed integers, quantized to the range -4 to 3
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value1*4.0),0.0),7.0)) and $07) shl 11) or
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value2*4.0),0.0),7.0)) and $07) shl 14) or
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value3*4.0),0.0),7.0)) and $07) shl 17) or
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value4*4.0),0.0),7.0)) and $07) shl 20) or
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value5*4.0),0.0),7.0)) and $07) shl 23) or
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value6*4.0),0.0),7.0)) and $07) shl 26) or
-           (TPasLLMUInt32(round(Min(Max(4.0-(Value7*4.0),0.0),7.0)) and $07) shl 29));
-
-  // Done
-
- end;
-
-end;
-
-// Convert Q6F16 to Float32
-// Q6F16 is a quantized format, where 8 values are quantized into 64 bits, 6-bit normalized signed integer per value plus one shared fp16 scale factor
-function ConvertQ6F16ToFloat32(const aValue:TPasLLMUInt64;const aIndex:TPasLLMUInt32):TPasLLMFloat;
-begin
- result:=(TPasLLMInt64(TPasLLMUInt64(TPasLLMUInt64(aValue shr (16+((aIndex and 7)*6))) and $3f))-32)* // Get the 6-bit value
-         (ConvertFloat16ToFloat32(aValue and $ffff)*-0.03125); // Scale it by the shared fp16 scale factor and by -0.03125 (5 bits of precision excluding flipped sign bit)
-end;
-
-// Convert Float32 to Q6F16
-// Q6F16 is a quantized format, where 8 values are quantized into 64 bits, 6-bit normalized signed integer per value plus one shared fp16 scale factor
-function ConvertFloat32ToQ6F16(const aValue0:TPasLLMFloat;
-                               const aValue1:TPasLLMFloat;
-                               const aValue2:TPasLLMFloat;
-                               const aValue3:TPasLLMFloat;
-                               const aValue4:TPasLLMFloat;
-                               const aValue5:TPasLLMFloat;
-                               const aValue6:TPasLLMFloat;
-                               const aValue7:TPasLLMFloat):TPasLLMUInt64;
-var MaxValue,Value,Value0,Value1,Value2,Value3,Value4,Value5,Value6,Value7:TPasLLMFloat;
-begin
-
- // Find the maximum absolute value among the 8 values
- MaxValue:=abs(aValue0);
- Value:=abs(aValue1);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue2);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue3);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue4);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue5);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue6);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue7);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
-
- // Ensuring that the maximum value has the right rounded quantization range by converting it to FP8E5M2 and back to Float32
- MaxValue:=ConvertFloat16ToFloat32(ConvertFloat32ToFloat16(MaxValue));
-
- // If the maximum value is zero, we return zero in order to avoid division by zero
- if IsZero(MaxValue) then begin
-
-  // Return zero
-  result:=0;
-
- end else begin
-
-  // Otherwise:
-
-  // Normalize the values by the maximum value
-  Value0:=aValue0/MaxValue;
-  Value1:=aValue1/MaxValue;
-  Value2:=aValue2/MaxValue;
-  Value3:=aValue3/MaxValue;
-  Value4:=aValue4/MaxValue;
-  Value5:=aValue5/MaxValue;
-  Value6:=aValue6/MaxValue;
-  Value7:=aValue7/MaxValue;
-
-  // Encode the Q6F16 32-bit value
-  result:=(TPasLLMUInt64(ConvertFloat32ToFloat16(MaxValue)) and $ffff) or // Store the scale factor in the lowest bytes as fp16
-          ((TPasLLMUInt64(round(Min(Max(32.0-(Value0*32.0),0.0),64.0)) and $3f) shl (16+(0*6))) or // Store the values as a 7-bit signed integers, quantized to the range -64 to 63
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value1*32.0),0.0),64.0)) and $3f) shl (16+(1*6))) or
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value2*32.0),0.0),64.0)) and $3f) shl (16+(2*6))) or
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value3*32.0),0.0),64.0)) and $3f) shl (16+(3*6))) or
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value4*32.0),0.0),64.0)) and $3f) shl (16+(4*6))) or
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value5*32.0),0.0),64.0)) and $3f) shl (16+(5*6))) or
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value6*32.0),0.0),64.0)) and $3f) shl (16+(6*6))) or
-           (TPasLLMUInt64(round(Min(Max(32.0-(Value7*32.0),0.0),64.0)) and $3f) shl (16+(7*6))));
-
-  // Done
-
- end;
-
-end;
-
-// Convert Q7F8 to Float32
-// Q7F8 is a quantized format, where 8 values are quantized into 64 bits, 7-bit normalized signed integer per value plus one shared fp8e5m2 scale factor
-function ConvertQ7F8ToFloat32(const aValue:TPasLLMUInt64;const aIndex:TPasLLMUInt32):TPasLLMFloat;
-begin
- result:=(TPasLLMInt64(TPasLLMUInt64(TPasLLMUInt64(aValue shr (8+((aIndex and 7)*7))) and $7f))-64)* // Get the 7-bit value
-         (FP8E5M2ToFloat32Table[aValue and $ff]*-0.015625); // Scale it by the shared fp8e5m2 scale factor and by -0.015625 (6 bits of precision excluding flipped sign bit)
-end;
-
-// Convert Float32 to Q7F8
-// Q7F8 is a quantized format, where 8 values are quantized into 64 bits, 7-bit normalized signed integer per value plus one shared fp8e5m2 scale factor
-function ConvertFloat32ToQ7F8(const aValue0:TPasLLMFloat;
-                              const aValue1:TPasLLMFloat;
-                              const aValue2:TPasLLMFloat;
-                              const aValue3:TPasLLMFloat;
-                              const aValue4:TPasLLMFloat;
-                              const aValue5:TPasLLMFloat;
-                              const aValue6:TPasLLMFloat;
-                              const aValue7:TPasLLMFloat):TPasLLMUInt64;
-var MaxValue,Value,Value0,Value1,Value2,Value3,Value4,Value5,Value6,Value7:TPasLLMFloat;
-begin
-
- // Find the maximum absolute value among the 8 values
- MaxValue:=abs(aValue0);
- Value:=abs(aValue1);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue2);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue3);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue4);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue5);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue6);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
- Value:=abs(aValue7);
- if MaxValue<Value then begin
-  MaxValue:=Value;
- end;
-
- // Ensuring that the maximum value has the right rounded quantization range by converting it to FP8E5M2 and back to Float32
- MaxValue:=FP8E5M2ToFloat32Table[ConvertFloat32ToFP8E5M2(MaxValue) and $ff];
-
- // If the maximum value is zero, we return zero in order to avoid division by zero
- if IsZero(MaxValue) then begin
-
-  // Return zero
-  result:=0;
-
- end else begin
-
-  // Otherwise:
-
-  // Normalize the values by the maximum value
-  Value0:=aValue0/MaxValue;
-  Value1:=aValue1/MaxValue;
-  Value2:=aValue2/MaxValue;
-  Value3:=aValue3/MaxValue;
-  Value4:=aValue4/MaxValue;
-  Value5:=aValue5/MaxValue;
-  Value6:=aValue6/MaxValue;
-  Value7:=aValue7/MaxValue;
-
-  // Encode the Q7F8 32-bit value
-  result:=(TPasLLMUInt64(ConvertFloat32ToFP8E5M2(MaxValue)) and $ff) or // Store the scale factor in the lowest byte as fp8e5m2
-          ((TPasLLMUInt64(round(Min(Max(64.0-(Value0*64.0),0.0),127.0)) and $7f) shl (8+(0*7))) or // Store the values as a 7-bit signed integers, quantized to the range -64 to 63
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value1*64.0),0.0),127.0)) and $7f) shl (8+(1*7))) or
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value2*64.0),0.0),127.0)) and $7f) shl (8+(2*7))) or
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value3*64.0),0.0),127.0)) and $7f) shl (8+(3*7))) or
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value4*64.0),0.0),127.0)) and $7f) shl (8+(4*7))) or
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value5*64.0),0.0),127.0)) and $7f) shl (8+(5*7))) or
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value6*64.0),0.0),127.0)) and $7f) shl (8+(6*7))) or
-           (TPasLLMUInt64(round(Min(Max(64.0-(Value7*64.0),0.0),127.0)) and $7f) shl (8+(7*7))));
-
-  // Done
-
- end;
-
-end;
-
-// Generate the lookup tables for FP8E5M2 and FP8E4M3 conversion
-procedure GenerateFP8ToFloat32LookUpTables;
-var Index,OtherIndex:TPasLLMInt32;
-begin
-
- // Generate the FP8* to Float32 conversion tables
- for Index:=0 to 255 do begin
-  FP8E5M2ToFloat32Table[Index]:=ConvertFP8E5M2ToFloat32(TPasLLMUInt8(Index));
-  FP8E4M3ToFloat32Table[Index]:=ConvertFP8E4M3ToFloat32(TPasLLMUInt8(Index));
- end;
-
- // Generate the FP8 multiplication tables
- for Index:=0 to 255 do begin // FP LUT index
-  for OtherIndex:=0 to 255 do begin // uint8 => signed int8 => signed int32
-   FP8E5M2FP8E5M2MulTable[Index,OtherIndex]:=FP8E5M2ToFloat32Table[TPasLLMUInt8(Index)]*FP8E5M2ToFloat32Table[TPasLLMUInt8(OtherIndex)];
-   FP8E5M2Q80MulTable[Index,OtherIndex]:=FP8E5M2ToFloat32Table[TPasLLMUInt8(Index)]*TPasLLMInt32(TPasLLMInt8(TPasLLMUInt8(OtherIndex)));
-   FP8E4M3Q80MulTable[Index,OtherIndex]:=FP8E4M3ToFloat32Table[TPasLLMUInt8(Index)]*TPasLLMInt32(TPasLLMInt8(TPasLLMUInt8(OtherIndex)));
-  end;
- end;
-
-end;
-
-function DecodeQ40NLValue(const aValue:TPasLLMFloat):TPasLLMFloat; 
-begin
- result:=((abs(aValue)*aValue)+aValue)*0.5;
-end;
-
-function DecodeQ40NLValueNibble(const aValue:TPasLLMInt32):TPasLLMFloat;
-{$ifdef fpc}
-const Inv7:TPasLLMFloat=1.0/7.0;
-begin
- result:=DecodeQ40NLValue(((aValue and $f)-8)*Inv7);
-end;
-{$else}
-begin
- result:=DecodeQ40NLValue(((aValue and $f)-8)*(1.0/7.0));
-end;
-{$endif}
-
-function EncodeQ40NLValue(const aValue:TPasLLMFloat):TPasLLMFloat;
-begin
- result:=(sqrt((8.0*abs(aValue))+1)-1)*0.5;
- if aValue<0.0 then begin
-  result:=-result; 
- end; 
-end;
-
-function EncodeQ40NLValueNibble(const aValue:TPasLLMFloat):TPasLLMInt32;
-begin
- result:=round(EncodeQ40NLValue(aValue)*7.0);
- if result<-7 then begin
-  result:=-7;
- end else if result>7 then begin
-  result:=7;
- end;
- inc(result,8);
-end;
-
-function DecodeQ41NLValue(const aValue:TPasLLMFloat):TPasLLMFloat; 
-begin
- result:=abs(aValue)*aValue;
-end;
-
-function DecodeQ41NLValueNibble(const aValue:TPasLLMInt32):TPasLLMFloat;
-{$ifdef fpc}
-const Inv7:TPasLLMFloat=1.0/7.0;
-begin
- result:=DecodeQ41NLValue(((aValue and $f)-8)*Inv7);
-end;
-{$else}
-begin
- result:=DecodeQ41NLValue(((aValue and $f)-8)*(1.0/7.0));
-end;
-{$endif}
-
-function EncodeQ41NLValue(const aValue:TPasLLMFloat):TPasLLMFloat;
-begin
- result:=sqrt(abs(aValue));
- if aValue<0.0 then begin
-  result:=-result; 
- end; 
-end;
-
-function EncodeQ41NLValueNibble(const aValue:TPasLLMFloat):TPasLLMInt32;
-begin
- result:=round(EncodeQ41NLValue(aValue)*7.0);
- if result<-7 then begin
-  result:=-7;
- end else if result>7 then begin
-  result:=7;
- end;
- inc(result,8);
-end;
-
-function DecodeQ42NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat;
-begin
- result:=(aValue*(1.0-aCurve))+((abs(aValue)*aValue)*aCurve);
-end;
-
-function DecodeQ42NLValueNibble(const aValue:TPasLLMInt32;const aCurve:TPasLLMFloat):TPasLLMFloat;
-{$ifdef fpc}
-const Inv7:TPasLLMFloat=1.0/7.0;
-begin
- result:=DecodeQ42NLValue(((aValue and $f)-8)*Inv7,aCurve);
-end;
-{$else}
-begin
- result:=DecodeQ42NLValue(((aValue and $f)-8)*(1.0/7.0),aCurve);
-end;
-{$endif}
-
-function EncodeQ42NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat;
-var AbsValue,Sign,Value,Discriminant,b:TPasLLMFloat;
-begin
- if abs(aCurve)<1e-6 then begin
-  result:=aValue;
- end else begin
-  if aValue<0.0 then begin
-   AbsValue:=-aValue;
-   Sign:=-1.0;
-  end else begin
-   AbsValue:=aValue;
-   Sign:=1.0;
-  end;
-  if aCurve>=1.0 then begin
-   // y = u^2
-   Value:=sqrt(AbsValue);
-  end else if aCurve<=-1.0 then begin
-   // y = 2u - u^2 => u = 1 - sqrt(1 - y)
-   Value:=1.0-sqrt(1.0-AbsValue);
-  end else begin
-   // Curve*Value^2 + (1-Curve)*Value - y = 0
-   b:=1.0-aCurve;
-   Discriminant:=(b*b)+(4.0*aCurve*AbsValue);
-   if Discriminant<0.0 then begin
-    Discriminant:=0.0; // guard tiny negatives
-   end;
-   Value:=(sqrt(Discriminant)-b)/(2.0*aCurve);
-   if Value<0.0 then begin
-    Value:=0.0;
-   end else if Value>1.0 then begin
-    Value:=1.0;
-   end;
-  end;
-  result:=Sign*Value;
- end;
-end;
-
-function EncodeQ42NLValueNibble(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMInt32;
-begin
- result:=round(EncodeQ42NLValue(aValue,aCurve)*7.0);
- if result<-7 then begin
-  result:=-7;
- end else if result>7 then begin
-  result:=7;
- end;
- inc(result,8);
-end;
-
-function DecodeQ43NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat;
-begin
- result:=(aValue*(1.0-aCurve))+((abs(aValue)*aValue)*aCurve);
-end;
-
-function DecodeQ43NLValueNibble(const aValue:TPasLLMInt32;const aCurve:TPasLLMFloat):TPasLLMFloat;
-{$ifdef fpc}
-const Inv7:TPasLLMFloat=1.0/7.0;
-begin
- result:=DecodeQ43NLValue(((aValue and $f)-8)*Inv7,aCurve);
-end;
-{$else}
-begin
- result:=DecodeQ43NLValue(((aValue and $f)-8)*(1.0/7.0),aCurve);
-end;
-{$endif}
-
-function EncodeQ43NLValue(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMFloat;
-var AbsValue,Sign,Value,Discriminant,b:TPasLLMFloat;
-begin
- if abs(aCurve)<1e-6 then begin
-  result:=aValue;
- end else begin
-  if aValue<0.0 then begin
-   AbsValue:=-aValue;
-   Sign:=-1.0;
-  end else begin
-   AbsValue:=aValue;
-   Sign:=1.0;
-  end;
-  if aCurve>=1.0 then begin
-   // y = u^2
-   Value:=sqrt(AbsValue);
-  end else if aCurve<=-1.0 then begin
-   // y = 2u - u^2 => u = 1 - sqrt(1 - y)
-   Value:=1.0-sqrt(1.0-AbsValue);
-  end else begin
-   // Curve*Value^2 + (1-Curve)*Value - y = 0
-   b:=1.0-aCurve;
-   Discriminant:=(b*b)+(4.0*aCurve*AbsValue);
-   if Discriminant<0.0 then begin
-    Discriminant:=0.0; // guard tiny negatives
-   end;
-   Value:=(sqrt(Discriminant)-b)/(2.0*aCurve);
-   if Value<0.0 then begin
-    Value:=0.0;
-   end else if Value>1.0 then begin
-    Value:=1.0;
-   end;
-  end;
-  result:=Sign*Value;
- end;
-end;
-
-function EncodeQ43NLValueNibble(const aValue:TPasLLMFloat;const aCurve:TPasLLMFloat):TPasLLMInt32;
-begin
- result:=round(EncodeQ43NLValue(aValue,aCurve)*7.0);
- if result<-7 then begin
-  result:=-7;
- end else if result>7 then begin
-  result:=7;
- end;
- inc(result,8);
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ3F8Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign4xUInt32=record
-      Values:array[0..3] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign8xUInt32=record
-      Values:array[0..7] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_4:TAlign16xUInt8=(Values:(128,0,128,4,128,8,128,12,0,0,0,0,0,0,0,0));
-      LCPI0_1:TAlign8xUInt32=(Values:(8,11,14,17,20,23,26,29));
-      LCPI0_2:TAlign8xUInt32=(Values:($3f800000,$3f400000,$3f000000,$3e800000,$80000000,$be800000,$bf000000,$bf400000));
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  sub rsp, 104
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  test r8d, r8d
-  jle @LBB0_1
-  mov eax, r8d
-  vpxor xmm0, xmm0, xmm0
-  xor r8d, r8d
-  vmovq xmm1, qword ptr [rip + LCPI0_4]
-  vmovdqu ymm2, yword ptr [rip + LCPI0_1]
-  vmovdqu ymm3, yword ptr [rip + LCPI0_2]
-  vxorps xmm4, xmm4, xmm4
-@LBB0_5:
-  vpmovsxbd ymm6, qword ptr [rdx]
-  vpmovsxbd ymm7, qword ptr [rdx + 8]
-  vpmovsxbd ymm8, qword ptr [rdx + 16]
-  vpmovsxbd ymm9, qword ptr [rdx + 24]
-  vpinsrw xmm5, xmm0, word ptr [rdx + 32], 0
-  vcvtph2ps xmm5, xmm5
-  vbroadcastss ymm5, xmm5
-  vcvtdq2ps ymm6, ymm6
-  vcvtdq2ps ymm7, ymm7
-  vcvtdq2ps ymm8, ymm8
-  vmovdqu xmm10, dqword ptr [rcx]
-  vpshufb xmm10, xmm10, xmm1
-  vcvtph2ps xmm10, xmm10
-  vpbroadcastd ymm11, dword ptr [rcx]
-  vcvtdq2ps ymm9, ymm9
-  vpsrlvd ymm11, ymm11, ymm2
-  vpermd ymm11, ymm11, ymm3
-  vmulps ymm6, ymm11, ymm6
-  vpbroadcastd ymm11, dword ptr [rcx + 4]
-  vpsrlvd ymm11, ymm11, ymm2
-  vpermd ymm11, ymm11, ymm3
-  vmulps ymm7, ymm11, ymm7
-  vpbroadcastd ymm11, dword ptr [rcx + 8]
-  vpsrlvd ymm11, ymm11, ymm2
-  vpermd ymm11, ymm11, ymm3
-  vmulps ymm8, ymm11, ymm8
-  vpbroadcastd ymm11, dword ptr [rcx + 12]
-  vpsrlvd ymm11, ymm11, ymm2
-  vpermd ymm11, ymm11, ymm3
-  vmulps ymm9, ymm11, ymm9
-  vbroadcastss ymm11, xmm10
-  vmulps ymm6, ymm11, ymm6
-  vmovshdup xmm11, xmm10
-  vbroadcastss ymm11, xmm11
-  vmulps ymm7, ymm11, ymm7
-  vshufpd xmm11, xmm10, xmm10, 1
-  vbroadcastss ymm11, xmm11
-  vfmadd213ps ymm11, ymm8, ymm6
-  vshufps xmm6, xmm10, xmm10, 255
-  vbroadcastss ymm6, xmm6
-  vfmadd213ps ymm6, ymm9, ymm7
-  vfmadd231ps ymm0, ymm5, ymm11
-  vfmadd231ps ymm4, ymm5, ymm6
-  add rdx, 34
-  add r8, 32
-  add rcx, 16
-  cmp r8, rax
-  jb @LBB0_5
-  vaddps ymm0, ymm0, ymm4
-  jmp @LBB0_3
-@LBB0_1:
-  vxorps xmm0, xmm0, xmm0
-@LBB0_3:
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vbroadcastss xmm1, dword ptr [rip + LCPI0_3]
-  vdpps xmm0, xmm0, xmm1, 241
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  add rsp, 104
-  vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ3F8Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var CountGroups,GroupIndex,GroupRelativeIndex,Q3F8GroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt32;
-    WGroup:PPasLLMUInt32;
-    XGroup:PPasLLMUInt8;
-    Sum:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt32(@PPasLLMUInt8Array(aW)^[GroupIndex*(GroupSize shr 1)]); // Pointer to the current group in w (Q3F8)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  Sum:=0.0; // Initialize the sum for this group
-  GroupRelativeIndex:=0;
-  while GroupRelativeIndex<GroupSize do begin
-   // Q3F8 is quantized in groups of 8, so we process 4 groups of 8 values at a time
-   for Q3F8GroupRelativeIndex:=0 to 3 do begin
-    // Calculate the dot product for the current group
-    WValue:=PPasLLMUInt32(WGroup)^; inc(WGroup);
-    Sum:=Sum+(
-     ((TPasLLMInt32((WValue shr (8+(0*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[0])))+
-     ((TPasLLMInt32((WValue shr (8+(1*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[1])))+
-     ((TPasLLMInt32((WValue shr (8+(2*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[2])))+
-     ((TPasLLMInt32((WValue shr (8+(3*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[3])))+
-     ((TPasLLMInt32((WValue shr (8+(4*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[4])))+
-     ((TPasLLMInt32((WValue shr (8+(5*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[5])))+
-     ((TPasLLMInt32((WValue shr (8+(6*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[6])))+
-     ((TPasLLMInt32((WValue shr (8+(7*3))) and $07)-4)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[7])))
-    )*(FP8E5M2ToFloat32Table[WValue and $ff]*-0.25);
-    inc(XGroup,8);
-   end;
-   inc(GroupRelativeIndex,32);
-  end;
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(XGroup))^)); // Scale the sum and add it to the result
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ3F8F8E5M2(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign4xUInt32=record
-      Values:array[0..3] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign8xUInt32=record
-      Values:array[0..7] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_4:TAlign16xUInt8=(Values:(128,0,128,4,128,8,128,12,0,0,0,0,0,0,0,0));
-      LCPI0_1:TAlign8xUInt32=(Values:(8,11,14,17,20,23,26,29));
-      LCPI0_2:TAlign8xUInt32=(Values:($3f800000,$3f400000,$3f000000,$3e800000,$80000000,$be800000,$bf000000,$bf400000));
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-{$if true}
-  sub rsp, 136
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  test r8d, r8d
-  jle @LBB0_1
-  mov eax, r8d
-  vxorps xmm0, xmm0, xmm0
-  xor r8d, r8d
-  vmovq xmm1, qword ptr [rip + LCPI0_4]
-  vmovdqu ymm2, yword ptr [rip + LCPI0_1]
-  vmovdqu ymm3, yword ptr [rip + LCPI0_2]
-  vxorps xmm4, xmm4, xmm4
-  vxorps xmm5, xmm5, xmm5
-  vxorps xmm6, xmm6, xmm6
-@LBB0_5:
-  vpmovzxbw ymm7, dqword ptr [rdx + r8]
-  vpmovzxbw ymm8, dqword ptr [rdx + r8 + 16]
-  vpsllw ymm9, ymm7, 8
-  vcvtph2ps ymm10, xmm9
-  vpsllw ymm7, ymm8, 8
-  vextracti128 xmm8, ymm9, 1
-  vcvtph2ps ymm11, xmm8
-  vcvtph2ps ymm8, xmm7
-  vmovdqu xmm9, dqword ptr [rcx]
-  vpshufb xmm9, xmm9, xmm1
-  vcvtph2ps xmm9, xmm9
-  vpbroadcastd ymm12, dword ptr [rcx]
-  vpsrlvd ymm12, ymm12, ymm2
-  vpermd ymm12, ymm12, ymm3
-  vbroadcastss ymm13, xmm9
-  vmulps ymm12, ymm13, ymm12
-  vfmadd231ps ymm0, ymm10, ymm12
-  vpbroadcastd ymm10, dword ptr [rcx + 4]
-  vpsrlvd ymm10, ymm10, ymm2
-  vpermd ymm10, ymm10, ymm3
-  vmovshdup xmm12, xmm9
-  vbroadcastss ymm12, xmm12
-  vmulps ymm10, ymm12, ymm10
-  vfmadd231ps ymm4, ymm11, ymm10
-  vpbroadcastd ymm10, dword ptr [rcx + 8]
-  vpsrlvd ymm10, ymm10, ymm2
-  vpermd ymm10, ymm10, ymm3
-  vshufpd xmm11, xmm9, xmm9, 1
-  vbroadcastss ymm11, xmm11
-  vmulps ymm10, ymm11, ymm10
-  vfmadd231ps ymm5, ymm8, ymm10
-  vpbroadcastd ymm8, dword ptr [rcx + 12]
-  vpsrlvd ymm8, ymm8, ymm2
-  vpermd ymm8, ymm8, ymm3
-  vshufps xmm9, xmm9, xmm9, 255
-  vbroadcastss ymm9, xmm9
-  vmulps ymm8, ymm9, ymm8
-  vextracti128 xmm7, ymm7, 1
-  vcvtph2ps ymm7, xmm7
-  vfmadd231ps ymm6, ymm7, ymm8
-  add r8, 32
-  add rcx, 16
-  cmp r8, rax
-  jb @LBB0_5
-  vaddps ymm1, ymm5, ymm6
-  vaddps ymm0, ymm4, ymm0
-  vaddps ymm0, ymm1, ymm0
-  jmp @LBB0_3
-@LBB0_1:
-  vxorps xmm0, xmm0, xmm0
-@LBB0_3:
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vbroadcastss xmm1, dword ptr [rip + LCPI0_3]
-  vdpps xmm0, xmm0, xmm1, 241
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  add rsp, 136
-  vzeroupper
- {$else} 
-  sub rsp, 104
-  vmovdqa dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  test r8d, r8d
-  jle @LBB0_1
-  mov eax, r8d
-  vxorps xmm2, xmm2, xmm2
-  xor r8d, r8d
-  vmovq xmm0, qword ptr [rip + LCPI0_4]
-  vmovdqu ymm1, yword ptr [rip + LCPI0_1]
-  vmovdqu ymm3, yword ptr [rip + LCPI0_2]
-  vxorps xmm4, xmm4, xmm4
-@LBB0_5:
-  vpmovzxbw ymm5, dqword ptr [rdx + r8]
-  vpmovzxbw ymm6, dqword ptr [rdx + r8 + 16]
-  vpsllw ymm5, ymm5, 8
-  vcvtph2ps ymm7, xmm5
-  vextracti128 xmm5, ymm5, 1
-  vcvtph2ps ymm5, xmm5
-  vpsllw ymm6, ymm6, 8
-  vcvtph2ps ymm8, xmm6
-  vextracti128 xmm6, ymm6, 1
-  vcvtph2ps ymm6, xmm6
-  vmovdqu xmm9, dqword ptr [rcx]
-  vpshufb xmm9, xmm9, xmm0
-  vcvtph2ps xmm9, xmm9
-  vpbroadcastd ymm10, dword ptr [rcx]
-  vpsrlvd ymm10, ymm10, ymm1
-  vpermd ymm10, ymm10, ymm3
-  vpbroadcastd ymm11, dword ptr [rcx + 4]
-  vmulps ymm7, ymm10, ymm7
-  vpsrlvd ymm10, ymm11, ymm1
-  vpermd ymm10, ymm10, ymm3
-  vmulps ymm5, ymm10, ymm5
-  vpbroadcastd ymm10, dword ptr [rcx + 8]
-  vpsrlvd ymm10, ymm10, ymm1
-  vpermd ymm10, ymm10, ymm3
-  vmulps ymm8, ymm10, ymm8
-  vpbroadcastd ymm10, dword ptr [rcx + 12]
-  vpsrlvd ymm10, ymm10, ymm1
-  vpermd ymm10, ymm10, ymm3
-  vmulps ymm6, ymm10, ymm6
-  vbroadcastss ymm10, xmm9
-  vfmadd213ps ymm10, ymm7, ymm2
-  vmovshdup xmm2, xmm9
-  vbroadcastss ymm7, xmm2
-  vfmadd213ps ymm7, ymm5, ymm4
-  vshufpd xmm2, xmm9, xmm9, 1
-  vbroadcastss ymm2, xmm2
-  vfmadd213ps ymm2, ymm8, ymm10
-  vshufps xmm4, xmm9, xmm9, 255
-  vbroadcastss ymm4, xmm4
-  vfmadd213ps ymm4, ymm6, ymm7
-  add r8, 32
-  add rcx, 16
-  cmp r8, rax
-  jb @LBB0_5
-  vaddps ymm0, ymm2, ymm4
-  jmp @LBB0_3
-@LBB0_1:
-  vxorps xmm0, xmm0, xmm0
-@LBB0_3:
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vbroadcastss xmm1, dword ptr [rip + LCPI0_3]
-  vdpps xmm0, xmm0, xmm1, 241
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  add rsp, 104
-  vzeroupper
-{$ifend}
-end;
-{$endif}
-
-function PascalDotProductQ3F8F8E5M2(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var CountGroups,GroupIndex,GroupRelativeIndex,Q3F8GroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt32;
-    WGroup:PPasLLMUInt32;
-    XGroup:PPasLLMUInt8;
-    Sum:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt32(@PPasLLMUInt8Array(aW)^[GroupIndex*(GroupSize shr 1)]); // Pointer to the current group in w (Q3F8)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*GroupSize]); // Pointer to the current group in x (F8E5M2)
-  Sum:=0.0; // Initialize the sum for this group
-  GroupRelativeIndex:=0;
-  while GroupRelativeIndex<GroupSize do begin
-   // Q3F8 is quantized in groups of 8, so we process 4 groups of 8 values at a time
-   for Q3F8GroupRelativeIndex:=0 to 3 do begin
-    // Calculate the dot product for the current group
-    WValue:=PPasLLMUInt32(WGroup)^; inc(WGroup);
-    Sum:=Sum+(
-     ((TPasLLMInt32((WValue shr (8+(0*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[0]])+
-     ((TPasLLMInt32((WValue shr (8+(1*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[1]])+
-     ((TPasLLMInt32((WValue shr (8+(2*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[2]])+
-     ((TPasLLMInt32((WValue shr (8+(3*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[3]])+
-     ((TPasLLMInt32((WValue shr (8+(4*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[4]])+
-     ((TPasLLMInt32((WValue shr (8+(5*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[5]])+
-     ((TPasLLMInt32((WValue shr (8+(6*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[6]])+
-     ((TPasLLMInt32((WValue shr (8+(7*3))) and $07)-4)*FP8E5M2ToFloat32Table[PPasLLMInt8Array(Pointer(XGroup))^[7]])
-    )*(FP8E5M2ToFloat32Table[WValue and $ff]*-0.25);
-    inc(XGroup,8);
-   end;
-   inc(GroupRelativeIndex,32);
-  end;
-  result:=result+Sum;
- end;
-end;
-
-function PascalDotProductQ6F16Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var CountGroups,GroupIndex,GroupRelativeIndex,Q6F16GroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt64;
-    WGroup:PPasLLMUInt64;
-    XGroup:PPasLLMUInt8;
-    Sum:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt64(@PPasLLMUInt8Array(aW)^[GroupIndex*GroupSize]); // Pointer to the current group in w (Q6F16)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  Sum:=0.0; // Initialize the sum for this group
-  GroupRelativeIndex:=0;
-  while GroupRelativeIndex<GroupSize do begin
-   // Q6F16 is quantized in groups of 8, so we process 4 groups of 8 values at a time
-   for Q6F16GroupRelativeIndex:=0 to 3 do begin
-    // Calculate the dot product for the current group
-    WValue:=PPasLLMUInt64(WGroup)^; inc(WGroup);
-    Sum:=Sum+(
-     ((TPasLLMInt32((WValue shr (16+(0*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[0])))+
-     ((TPasLLMInt32((WValue shr (16+(1*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[1])))+
-     ((TPasLLMInt32((WValue shr (16+(2*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[2])))+
-     ((TPasLLMInt32((WValue shr (16+(3*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[3])))+
-     ((TPasLLMInt32((WValue shr (16+(4*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[4])))+
-     ((TPasLLMInt32((WValue shr (16+(5*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[5])))+
-     ((TPasLLMInt32((WValue shr (16+(6*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[6])))+
-     ((TPasLLMInt32((WValue shr (16+(7*6))) and $3f)-32)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[7])))
-    )*(ConvertFloat16ToFloat32(WValue and $ffff)*-0.03125);
-    inc(XGroup,8);
-   end;
-   inc(GroupRelativeIndex,32);
-  end;
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(XGroup))^)); // Scale the sum and add it to the result
- end;
-end;
-
-function PascalDotProductQ7F8Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var CountGroups,GroupIndex,GroupRelativeIndex,Q7F8GroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt64;
-    WGroup:PPasLLMUInt64;
-    XGroup:PPasLLMUInt8;
-    Sum:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt64(@PPasLLMUInt8Array(aW)^[GroupIndex*GroupSize]); // Pointer to the current group in w (Q7F8)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  Sum:=0.0; // Initialize the sum for this group
-  GroupRelativeIndex:=0;
-  while GroupRelativeIndex<GroupSize do begin
-   // Q7F8 is quantized in groups of 8, so we process 4 groups of 8 values at a time
-   for Q7F8GroupRelativeIndex:=0 to 3 do begin
-    // Calculate the dot product for the current group
-    WValue:=PPasLLMUInt64(WGroup)^; inc(WGroup);
-    Sum:=Sum+(
-     ((TPasLLMInt32((WValue shr (8+(0*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[0])))+
-     ((TPasLLMInt32((WValue shr (8+(1*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[1])))+
-     ((TPasLLMInt32((WValue shr (8+(2*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[2])))+
-     ((TPasLLMInt32((WValue shr (8+(3*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[3])))+
-     ((TPasLLMInt32((WValue shr (8+(4*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[4])))+
-     ((TPasLLMInt32((WValue shr (8+(5*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[5])))+
-     ((TPasLLMInt32((WValue shr (8+(6*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[6])))+
-     ((TPasLLMInt32((WValue shr (8+(7*7))) and $7f)-64)*TPasLLMInt32(TPasLLMInt8(PPasLLMInt8Array(Pointer(XGroup))^[7])))
-    )*(FP8E5M2ToFloat32Table[WValue and $ff]*-0.015625);
-    inc(XGroup,8);
-   end;
-   inc(GroupRelativeIndex,32);
-  end;
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(XGroup))^)); // Scale the sum and add it to the result
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ40Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const NibbleMask:TPasLLMUInt8=TPasLLMUInt8($0f);                  // Nibble mask, keep lower nibbles
-      Q4SignBias:TPasLLMUInt8=TPasLLMUInt8($f8);                 // 0..15 => −8..7 for sign/abs
-      PairwiseWordSumOnes:TPasLLMUInt16=TPasLLMUInt16($0001);    // x*1 + y*1 pairwise sum
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- lea eax,[r8+31]
- test r8d,r8d
- cmovns eax,r8d
- vpxor xmm0,xmm0, xmm0
- cmp r8d,32
- jl @EarlyExit
- sub rsp,40
- vmovdqa dqword ptr [rsp+16],xmm7
- vmovdqa dqword ptr [rsp],xmm6
- sar eax,5
- vpxor xmm0,xmm0,xmm0 
- vpbroadcastb ymm1,byte ptr [rip+NibbleMask]
- vpbroadcastb ymm2,byte ptr [rip+Q4SignBias]
- vpbroadcastw ymm3,word ptr [rip+PairwiseWordSumOnes]
-@Loop:
- vmovdqu xmm4,dqword ptr [rcx]
- vpsrlw xmm5,xmm4,4
- vpunpckhbw xmm6,xmm4,xmm5
- vpunpcklbw xmm4,xmm4,xmm5
- vinserti128 ymm4,ymm4,xmm6,1
- vpand ymm4,ymm4,ymm1
- vpaddb ymm4,ymm4,ymm2
- vpinsrw xmm5,xmm0,word ptr [rcx+16],0
- vcvtph2ps xmm5,xmm5
- vpinsrw xmm6,xmm0,word ptr [rdx+32],0
- vcvtph2ps xmm6,xmm6
- vmovdqu ymm7,yword ptr [rdx]
- vmulss xmm5,xmm6,xmm5
- vbroadcastss ymm5,xmm5
- vpsignb ymm6,ymm4,ymm4
- vpsignb ymm4,ymm7,ymm4
- vpmaddubsw ymm4,ymm6,ymm4
- vpmaddwd ymm4,ymm4,ymm3
- vcvtdq2ps ymm4,ymm4
- vfmadd231ps ymm0,ymm5,ymm4
- add rcx,18
- add rdx,34
- dec eax
- jne @Loop
- vmovaps xmm6,dqword ptr [rsp]
- vmovaps xmm7,dqword ptr [rsp+16]
- add rsp,40
-@EarlyExit:
- vextracti128 xmm1,ymm0,1
- vaddps xmm0,xmm1,xmm0
- vshufpd xmm1,xmm0,xmm0,1
- vaddps xmm0,xmm1,xmm0
- vmovshdup xmm1,xmm0
- vaddss xmm0,xmm0,xmm1
- vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ40Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-      HalfGroupSize=GroupSize shr 1;
-var CountGroups,GroupIndex,HalfGroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt8;
-    WGroup,XGroup:PPasLLMUInt8;
-    Scale:TPasLLMFloat;
-    Sum:TPasLLMInt32;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aW)^[GroupIndex*(HalfGroupSize+2)]); // Pointer to the current group in w (Q40)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  Sum:=0; // Initialize the sum for this group
-  for HalfGroupRelativeIndex:=0 to HalfGroupSize-1 do begin
-   // Calculate the dot product for the current group
-   WValue:=WGroup^; inc(WGroup);
-   inc(Sum,((TPasLLMInt32(WValue and $0f)-8)*TPasLLMInt32(PPasLLMInt8(Pointer(XGroup))^))); inc(XGroup);
-   inc(Sum,((TPasLLMInt32(WValue shr 4)-8)*TPasLLMInt32(PPasLLMInt8(Pointer(XGroup))^))); inc(XGroup);
-  end;
-  // Get the scale factors from the end of the groups
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(WGroup))^)*
-         ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(XGroup))^);
-  // Scale the sum and add it to the result
-  result:=result+(Sum*Scale);
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ40NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign32xUInt8=record
-      Values:array[0..31] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_1:TAlign32xUInt8=(Values:(129,129,155,178,199,217,233,246,0,10,23,39,57,78,101,127,
-                                      129,129,155,178,199,217,233,246,0,10,23,39,57,78,101,127));
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_4:TPasLLMUInt8=TPasLLMUInt8($0f); 
-      LCPI0_5:TPasLLMUInt16=TPasLLMUInt16($0001);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  lea eax, [r8 + 31]
-  test r8d, r8d
-  cmovns eax, r8d
-  vpxor xmm0, xmm0, xmm0
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 56
-  vmovdqa dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovdqa dqword ptr [rsp], xmm6
-  sar eax, 5
-  vpxor xmm0, xmm0, xmm0
-  vpbroadcastb ymm1, byte ptr [rip + LCPI0_4]
-  vmovdqu ymm2, yword ptr [rip + LCPI0_1]
-  vmovss xmm3, dword ptr [rip + LCPI0_2]
-  vpbroadcastw ymm4, word ptr [rip + LCPI0_5]
-@LBB0_2:
-  vmovdqu xmm5, dqword ptr [rcx]
-  vpsrlw xmm6, xmm5, 4
-  vpunpckhbw xmm7, xmm5, xmm6
-  vpunpcklbw xmm5, xmm5, xmm6
-  vinserti128 ymm5, ymm5, xmm7, 1
-  vpand ymm5, ymm5, ymm1
-  vpshufb ymm5, ymm2, ymm5
-  vmovdqu ymm6, yword ptr [rdx]
-  vpinsrw xmm7, xmm0, word ptr [rcx + 16], 0
-  vcvtph2ps xmm7, xmm7
-  vpinsrw xmm8, xmm0, word ptr [rdx + 32], 0
-  vcvtph2ps xmm8, xmm8
-  vmulss xmm7, xmm8, xmm7
-  vmulss xmm7, xmm7, xmm3
-  vbroadcastss ymm7, xmm7
-  vpsignb ymm8, ymm5, ymm5
-  vpsignb ymm5, ymm6, ymm5
-  vpmaddubsw ymm5, ymm8, ymm5
-  vpmaddwd ymm5, ymm5, ymm4
-  vcvtdq2ps ymm5, ymm5
-  vfmadd231ps ymm0, ymm7, ymm5
-  add rcx, 18
-  add rdx, 34
-  dec eax
-  jne @LBB0_2
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  add rsp, 56
-@LBB0_4:
-  vextracti128 xmm1, ymm0, 1
-  vaddps xmm0, xmm1, xmm0
-  vshufpd xmm1, xmm0, xmm0, 1
-  vaddps xmm0, xmm1, xmm0
-  vmovshdup xmm1, xmm0
-  vaddss xmm0, xmm0, xmm1
-  vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ40NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-      HalfGroupSize=GroupSize shr 1;
-var CountGroups,GroupIndex,HalfGroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt8;
-    WGroup,XGroup:PPasLLMUInt8;
-    Scale:TPasLLMFloat;
-    Sum:TPasLLMInt32;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aW)^[GroupIndex*(HalfGroupSize+2)]); // Pointer to the current group in w (Q40)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  Sum:=0; // Initialize the sum for this group
-  for HalfGroupRelativeIndex:=0 to HalfGroupSize-1 do begin
-   // Calculate the dot product for the current group
-   WValue:=WGroup^; inc(WGroup);
-   inc(Sum,Q40NLLookUpTable[WValue and $0f]*TPasLLMInt32(PPasLLMInt8(Pointer(XGroup))^)); inc(XGroup);
-   inc(Sum,Q40NLLookUpTable[WValue shr 4]*TPasLLMInt32(PPasLLMInt8(Pointer(XGroup))^)); inc(XGroup);
-  end;
-  // Get the scale factors from the end of the groups
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(WGroup))^)*
-         ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(XGroup))^)*
-         Q40NLInverseScale;
-  // Scale the sum and add it to the result
-  result:=result+(Sum*Scale);
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ41NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign32xUInt8=record
-      Values:array[0..31] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_1:TAlign32xUInt8=(Values:(129,129,163,191,215,233,246,253,0,3,10,23,41,65,93,127,
-                                      129,129,163,191,215,233,246,253,0,3,10,23,41,65,93,127));
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_4:TPasLLMUInt8=TPasLLMUInt8($0f); 
-      LCPI0_5:TPasLLMUInt16=TPasLLMUInt16($0001);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  lea eax, [r8 + 31]
-  test r8d, r8d
-  cmovns eax, r8d
-  vpxor xmm0, xmm0, xmm0
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 56
-  vmovdqa dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovdqa dqword ptr [rsp], xmm6
-  sar eax, 5
-  vpxor xmm0, xmm0, xmm0
-  vpbroadcastb ymm1, byte ptr [rip + LCPI0_4]
-  vmovdqu ymm2, yword ptr [rip + LCPI0_1]
-  vmovss xmm3, dword ptr [rip + LCPI0_2]
-  vpbroadcastw ymm4, word ptr [rip + LCPI0_5]
-@LBB0_2:
-  vmovdqu xmm5, dqword ptr [rcx]
-  vpsrlw xmm6, xmm5, 4
-  vpunpckhbw xmm7, xmm5, xmm6
-  vpunpcklbw xmm5, xmm5, xmm6
-  vinserti128 ymm5, ymm5, xmm7, 1
-  vpand ymm5, ymm5, ymm1
-  vpshufb ymm5, ymm2, ymm5
-  vmovdqu ymm6, yword ptr [rdx]
-  vpinsrw xmm7, xmm0, word ptr [rcx + 16], 0
-  vcvtph2ps xmm7, xmm7
-  vpinsrw xmm8, xmm0, word ptr [rdx + 32], 0
-  vcvtph2ps xmm8, xmm8
-  vmulss xmm7, xmm8, xmm7
-  vmulss xmm7, xmm7, xmm3
-  vbroadcastss ymm7, xmm7
-  vpsignb ymm8, ymm5, ymm5
-  vpsignb ymm5, ymm6, ymm5
-  vpmaddubsw ymm5, ymm8, ymm5
-  vpmaddwd ymm5, ymm5, ymm4
-  vcvtdq2ps ymm5, ymm5
-  vfmadd231ps ymm0, ymm7, ymm5
-  add rcx, 18
-  add rdx, 34
-  dec eax
-  jne @LBB0_2
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  add rsp, 56
-@LBB0_4:
-  vextracti128 xmm1, ymm0, 1
-  vaddps xmm0, xmm1, xmm0
-  vshufpd xmm1, xmm0, xmm0, 1
-  vaddps xmm0, xmm1, xmm0
-  vmovshdup xmm1, xmm0
-  vaddss xmm0, xmm0, xmm1
-  vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ41NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-      HalfGroupSize=GroupSize shr 1;
-var CountGroups,GroupIndex,HalfGroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt8;
-    WGroup,XGroup:PPasLLMUInt8;
-    Scale:TPasLLMFloat;
-    Sum:TPasLLMInt32;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aW)^[GroupIndex*(HalfGroupSize+2)]); // Pointer to the current group in w (Q40)
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  Sum:=0; // Initialize the sum for this group
-  for HalfGroupRelativeIndex:=0 to HalfGroupSize-1 do begin
-   // Calculate the dot product for the current group
-   WValue:=WGroup^; inc(WGroup);
-   inc(Sum,Q41NLLookUpTable[WValue and $0f]*TPasLLMInt32(PPasLLMInt8(Pointer(XGroup))^)); inc(XGroup);
-   inc(Sum,Q41NLLookUpTable[WValue shr 4]*TPasLLMInt32(PPasLLMInt8(Pointer(XGroup))^)); inc(XGroup);
-  end;
-  // Get the scale factors from the end of the groups
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(WGroup))^)*
-         ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(XGroup))^)*
-         Q41NLInverseScale;
-  // Scale the sum and add it to the result
-  result:=result+(Sum*Scale);
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ42NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_2:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_3:TAlign16xUInt8=(Values:(248,248,248,248,248,248,248,248,248,248,248,248,248,248,248,248));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  vxorps xmm0, xmm0, xmm0
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 168
-  vmovdqa dqword ptr [rsp + 144], xmm15
-  vmovaps dqword ptr [rsp + 128], xmm14
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovdqa dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  add rdx, 32
-  shr r8d, 4
-  and r8d, -2
-  lea rax, [r8 + 8*r8]
-  vxorps xmm0, xmm0, xmm0
-  xor r8d, r8d
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_5]
-  vmovdqu xmm6, dqword ptr [rip + LCPI0_3]
-  vxorps xmm7, xmm7, xmm7
-  vxorps xmm8, xmm8, xmm8
-  vxorps xmm9, xmm9, xmm9
-@LBB0_2:
-  movsx r9d, byte ptr [rcx + r8 + 17]
-  vxorps xmm15, xmm15, xmm15
-  vcvtsi2ss xmm10, xmm15, r9d
-  movzx r9d, byte ptr [rcx + r8 + 16]
-  vmulss xmm10, xmm10, dword ptr [rip + LCPI0_0]
-  vbroadcastss ymm11, xmm10
-  vmovss xmm1, dword ptr [rip + LCPI0_1]
-  vsubss xmm10, xmm1, xmm10
-  vbroadcastss ymm10, xmm10
-  vmovdqu xmm12, dqword ptr [rcx + r8]
-  vpsrlw xmm13, xmm12, 4
-  vmovdqu xmm1, dqword ptr [rip + LCPI0_2]
-  vpand xmm12, xmm12, xmm1
-  vpand xmm13, xmm13, xmm1
-  vpunpcklbw xmm14, xmm12, xmm13
-  vpunpckhbw xmm12, xmm12, xmm13
-  vpaddb xmm13, xmm14, xmm6
-  vpaddb xmm15, xmm12, xmm6
-  vpshufd xmm12, xmm13, 238
-  vpmovsxbd ymm13, xmm13
-  vcvtdq2ps ymm13, ymm13
-  vpmovsxbd ymm12, xmm12
-  vcvtdq2ps ymm12, ymm12
-  vpmovsxbd ymm14, xmm15
-  vcvtdq2ps ymm14, ymm14
-  vmulps ymm1, ymm13, ymm4
-  vmulps ymm2, ymm12, ymm4
-  vmulps ymm3, ymm14, ymm4
-  vandps ymm12, ymm1, ymm5
-  vmulps ymm13, ymm11, ymm1
-  vmulps ymm13, ymm13, ymm12
-  vandps ymm12, ymm2, ymm5
-  vfmadd231ps ymm13, ymm10, ymm1
-  vmulps ymm1, ymm11, ymm2
-  vmulps ymm12, ymm12, ymm1
-  vandps ymm1, ymm3, ymm5
-  vfmadd231ps ymm12, ymm10, ymm2
-  vmulps ymm2, ymm11, ymm3
-  vmulps ymm14, ymm2, ymm1
-  vmovd xmm1, r9d
-  vpslld xmm1, xmm1, 8
-  vcvtph2ps xmm1, xmm1
-  vpshufd xmm2, xmm15, 238
-  vpmovsxbd ymm2, xmm2
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm2, ymm2, ymm4
-  vfmadd231ps ymm14, ymm10, ymm3
-  vandps ymm3, ymm2, ymm5
-  vmulps ymm11, ymm11, ymm2
-  vmulps ymm3, ymm11, ymm3
-  vpinsrw xmm11, xmm0, word ptr [rdx], 0
-  vfmadd231ps ymm3, ymm10, ymm2
-  vcvtph2ps xmm2, xmm11
-  vmulss xmm1, xmm1, xmm2
-  vpmovsxbd ymm2, qword ptr [rdx - 32]
-  vcvtdq2ps ymm2, ymm2
-  vbroadcastss ymm1, xmm1
-  vmulps ymm2, ymm1, ymm2
-  vfmadd231ps ymm0, ymm13, ymm2
-  vpmovsxbd ymm2, qword ptr [rdx - 24]
-  vpmovsxbd ymm10, qword ptr [rdx - 16]
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm2, ymm1, ymm2
-  vfmadd231ps ymm7, ymm12, ymm2
-  vcvtdq2ps ymm2, ymm10
-  vmulps ymm2, ymm1, ymm2
-  vfmadd231ps ymm8, ymm14, ymm2
-  vpmovsxbd ymm2, qword ptr [rdx - 8]
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm1, ymm1, ymm2
-  vfmadd231ps ymm9, ymm3, ymm1
-  add rdx, 34
-  add r8, 18
-  cmp rax, r8
-  jne @LBB0_2
-  vaddps ymm1, ymm8, ymm9
-  vaddps ymm0, ymm7, ymm0
-  vaddps ymm0, ymm1, ymm0
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  vmovaps xmm14, dqword ptr [rsp + 128]
-  vmovaps xmm15, dqword ptr [rsp + 144]
-  add rsp, 168
-@LBB0_4:
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ42NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-      HalfGroupSize=GroupSize shr 1;
-      OneOver127=1.0/127.0;
-var CountGroups,GroupIndex,HalfGroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt8;
-    WGroup,XGroup:PPasLLMUInt8;
-    WScale,WCurve,XScale,Sum:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aW)^[GroupIndex*(HalfGroupSize+2)]); // Pointer to the current group in w (Q42NL)
-  WScale:=FP8E5M2ToFloat32Table[PPasLLMUInt8(Pointer(@PPasLLMUInt8Array(WGroup)^[HalfGroupSize]))^]; // Get the scale factor from the end of the group in w (Q42NL)
-  WCurve:=PPasLLMInt8(@PPasLLMUInt8Array(WGroup)^[HalfGroupSize+1])^*OneOver127; // Get the WCurve factor from the end of the group
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  XScale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^); // Get the scale factor from the end of the group in x (Q80)
-  Sum:=0.0; // Initialize the sum for this group
-  for HalfGroupRelativeIndex:=0 to HalfGroupSize-1 do begin
-   // Calculate the dot product for the current group
-   WValue:=WGroup^; inc(WGroup);
-   Sum:=Sum+((DecodeQ42NLValueNibble(WValue and $0f,WCurve)*WScale)*(PPasLLMInt8(Pointer(XGroup))^*XScale)); inc(XGroup);
-   Sum:=Sum+((DecodeQ42NLValueNibble(WValue shr 4,WCurve)*WScale)*(PPasLLMInt8(Pointer(XGroup))^*XScale)); inc(XGroup);
-  end;
-  // Add sum to the result
-  result:=result+Sum;
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ43NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_2:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_3:TAlign16xUInt8=(Values:(248,248,248,248,248,248,248,248,248,248,248,248,248,248,248,248));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  vxorps xmm0, xmm0, xmm0
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 168
-  vmovdqa dqword ptr [rsp + 144], xmm15
-  vmovaps dqword ptr [rsp + 128], xmm14
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovdqa dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  shr r8d, 5
-  add rdx, 32
-  lea rax, [r8 + 8*r8]
-  lea rax, [r8 + 2*rax]
-  vxorps xmm0, xmm0, xmm0
-  xor r8d, r8d
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_5]
-  vmovdqu xmm6, dqword ptr [rip + LCPI0_3]
-  vxorps xmm7, xmm7, xmm7
-  vxorps xmm8, xmm8, xmm8
-  vxorps xmm9, xmm9, xmm9
-@LBB0_2:
-  movsx r9d, byte ptr [rcx + r8 + 18]
-  vxorps xmm15, xmm15, xmm15
-  vcvtsi2ss xmm10, xmm15, r9d
-  vmulss xmm10, xmm10, dword ptr [rip + LCPI0_0]
-  vbroadcastss ymm11, xmm10
-  vmovss xmm1, dword ptr [rip + LCPI0_1]
-  vsubss xmm10, xmm1, xmm10
-  vbroadcastss ymm10, xmm10
-  vmovdqu xmm12, dqword ptr [rcx + r8]
-  vpsrlw xmm13, xmm12, 4
-  vmovdqu xmm1, dqword ptr [rip + LCPI0_2]
-  vpand xmm12, xmm12, xmm1
-  vpand xmm13, xmm13, xmm1
-  vpunpcklbw xmm14, xmm12, xmm13
-  vpunpckhbw xmm12, xmm12, xmm13
-  vpaddb xmm13, xmm14, xmm6
-  vpaddb xmm15, xmm12, xmm6
-  vpshufd xmm12, xmm13, 238
-  vpmovsxbd ymm13, xmm13
-  vcvtdq2ps ymm13, ymm13
-  vpmovsxbd ymm12, xmm12
-  vcvtdq2ps ymm12, ymm12
-  vpmovsxbd ymm14, xmm15
-  vcvtdq2ps ymm14, ymm14
-  vmulps ymm1, ymm13, ymm4
-  vmulps ymm2, ymm12, ymm4
-  vmulps ymm3, ymm14, ymm4
-  vandps ymm12, ymm1, ymm5
-  vmulps ymm13, ymm11, ymm1
-  vmulps ymm13, ymm13, ymm12
-  vandps ymm12, ymm2, ymm5
-  vfmadd231ps ymm13, ymm10, ymm1
-  vmulps ymm1, ymm11, ymm2
-  vmulps ymm12, ymm12, ymm1
-  vandps ymm1, ymm3, ymm5
-  vfmadd231ps ymm12, ymm10, ymm2
-  vmulps ymm2, ymm11, ymm3
-  vmulps ymm14, ymm2, ymm1
-  vpinsrw xmm1, xmm0, word ptr [rcx + r8 + 16], 0
-  vcvtph2ps xmm1, xmm1
-  vpshufd xmm2, xmm15, 238
-  vpmovsxbd ymm2, xmm2
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm2, ymm2, ymm4
-  vfmadd231ps ymm14, ymm10, ymm3
-  vandps ymm3, ymm2, ymm5
-  vmulps ymm11, ymm11, ymm2
-  vmulps ymm3, ymm11, ymm3
-  vpinsrw xmm11, xmm0, word ptr [rdx], 0
-  vfmadd231ps ymm3, ymm10, ymm2
-  vcvtph2ps xmm2, xmm11
-  vmulss xmm1, xmm2, xmm1
-  vpmovsxbd ymm2, qword ptr [rdx - 32]
-  vcvtdq2ps ymm2, ymm2
-  vbroadcastss ymm1, xmm1
-  vmulps ymm2, ymm1, ymm2
-  vfmadd231ps ymm0, ymm13, ymm2
-  vpmovsxbd ymm2, qword ptr [rdx - 24]
-  vpmovsxbd ymm10, qword ptr [rdx - 16]
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm2, ymm1, ymm2
-  vfmadd231ps ymm7, ymm12, ymm2
-  vcvtdq2ps ymm2, ymm10
-  vmulps ymm2, ymm1, ymm2
-  vfmadd231ps ymm8, ymm14, ymm2
-  vpmovsxbd ymm2, qword ptr [rdx - 8]
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm1, ymm1, ymm2
-  vfmadd231ps ymm9, ymm3, ymm1
-  add rdx, 34
-  add r8, 19
-  cmp rax, r8
-  jne @LBB0_2
-  vaddps ymm1, ymm8, ymm9
-  vaddps ymm0, ymm7, ymm0
-  vaddps ymm0, ymm1, ymm0
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  vmovaps xmm14, dqword ptr [rsp + 128]
-  vmovaps xmm15, dqword ptr [rsp + 144]
-  add rsp, 168
-@LBB0_4:
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ43NLQ80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-      HalfGroupSize=GroupSize shr 1;
-      OneOver127=1.0/127.0;
-var CountGroups,GroupIndex,HalfGroupRelativeIndex:TPasLLMInt32;
-    WValue:TPasLLMUInt8;
-    WGroup,XGroup:PPasLLMUInt8;
-    WScale,WCurve,XScale,Sum:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to CountGroups-1 do begin
-  WGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aW)^[GroupIndex*(HalfGroupSize+3)]); // Pointer to the current group in w (Q42NL)
-  WScale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@PPasLLMUInt8Array(WGroup)^[HalfGroupSize]))^); // Get the scale factor from the end of the group in w (Q43NL)
-  WCurve:=PPasLLMInt8(@PPasLLMUInt8Array(WGroup)^[HalfGroupSize+2])^*OneOver127; // Get the WCurve factor from the end of the group
-  XGroup:=PPasLLMUInt8(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x (Q80)
-  XScale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^); // Get the scale factor from the end of the group in x (Q80)
-  Sum:=0.0; // Initialize the sum for this group
-  for HalfGroupRelativeIndex:=0 to HalfGroupSize-1 do begin
-   // Calculate the dot product for the current group
-   WValue:=WGroup^; inc(WGroup);
-   Sum:=Sum+((DecodeQ43NLValueNibble(WValue and $0f,WCurve)*WScale)*(PPasLLMInt8(Pointer(XGroup))^*XScale)); inc(XGroup);
-   Sum:=Sum+((DecodeQ43NLValueNibble(WValue shr 4,WCurve)*WScale)*(PPasLLMInt8(Pointer(XGroup))^*XScale)); inc(XGroup);
-  end;
-  // Add sum to the result
-  result:=result+Sum;
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductQ80Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const One:TPasLLMUInt16=1;
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- test r8d,r8d
- jle @EarlyExit
- xor eax,eax
- vpxor xmm0,xmm0,xmm0
- vpbroadcastw ymm1,word ptr [rip+One]
- xor r9d,r9d
-@Loop:
- vmovdqu ymm2,yword ptr [rdx + rax]
- vmovdqu ymm3,yword ptr [rcx + rax]
- vpsignb ymm4,ymm2,ymm2
- vpsignb ymm2,ymm3,ymm2
- vpmaddubsw ymm2,ymm4,ymm2
- vpmaddwd ymm2,ymm2,ymm1
- vcvtdq2ps ymm2,ymm2
- vpinsrw xmm3,xmm0,word ptr [rdx+rax+32],0
- vcvtph2ps xmm3,xmm3
- vpinsrw xmm4,xmm0,word ptr [rcx+rax+32],0
- vcvtph2ps xmm4,xmm4
- vmulss xmm3,xmm4,xmm3
- vbroadcastss ymm3,xmm3
- vfmadd231ps ymm0,ymm2,ymm3
- add r9d,32
- add rax,34
- cmp r9d,r8d
- jl @Loop
- jmp @Done
-@EarlyExit:
- vpxor xmm0,xmm0,xmm0
-@Done:
- vextracti128 xmm1,ymm0,1
- vaddps xmm0,xmm0,xmm1
- vhaddps xmm0,xmm0,xmm0
- vhaddps xmm0,xmm0,xmm0
- vzeroupper
-end;
-{$endif}
-
-function PascalDotProductQ80Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var GroupCount,GroupIndex,GroupBaseIndex,GroupRelativeIndex:TPasLLMInt32;
-    WGroup,XGroup:PPasLLMInt8Array;
-    Scale:TPasLLMFloat;
-    Sum:TPasLLMInt32;
-begin
- GroupCount:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to GroupCount-1 do begin
-  GroupBaseIndex:=GroupIndex*(GroupSize+2); // Calculate the offset for the current group
-  WGroup:=Pointer(@PPasLLMUInt8Array(aW)^[GroupBaseIndex]); // Pointer to the current group in w
-  XGroup:=Pointer(@PPasLLMUInt8Array(aX)^[GroupBaseIndex]); // Pointer to the current group in x
-  Sum:=0; // Initialize the sum for this group
-  for GroupRelativeIndex:=0 to GroupSize-1 do begin
-   // Calculate the dot product for the current group
-   inc(Sum,TPasLLMInt32(TPasLLMInt8(WGroup^[GroupRelativeIndex]))*TPasLLMInt32(TPasLLMInt8(XGroup^[GroupRelativeIndex])));
-  end;
-  // Get the scale factors from the end of the groups
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@PPasLLMUInt8Array(WGroup)^[GroupSize]))^)*
-         ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^);
-  // Scale the sum and add it to the result
-  result:=result+(Sum*Scale);
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductF8E5M2Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- cmp r8d,31
- jle @EarlyExit
- vxorps xmm3,xmm3,xmm3
- sar r8d,5
- xor r10d,r10d
- vxorps xmm4,xmm4,xmm4
-@Loop:
- xor r9d,r9d
- vxorps xmm2,xmm2,xmm2
-@InnerLoop:
- movsx eax,byte ptr [rdx+r9]
- vpxor xmm5,xmm5,xmm5
- vcvtsi2ss xmm0,xmm3,eax
- movzx eax,byte ptr [rcx+r9]
- add r9,1
- sal eax,8
- vmovaps xmm1,xmm0
- vpinsrw xmm0,xmm5,eax,0
- vcvtph2ps xmm0,xmm0
- vmulss xmm0,xmm1,xmm0
- vaddss xmm2,xmm2,xmm0
- cmp r9,32
- jne @InnerLoop
- vpinsrw xmm0,xmm5,word ptr [rdx+32],0
- add r10,1
- add rdx,34
- add rcx,32
- vcvtph2ps xmm0,xmm0
- vmulss xmm2,xmm2,xmm0
- vaddss xmm4,xmm4,xmm2
- cmp r8d,r10d
- jg @Loop
- vmovaps xmm0,xmm4
- jmp @Exit
-@EarlyExit:
- vxorps xmm4,xmm4,xmm4
- vmovaps xmm0,xmm4
-@Exit:
-end;
-{$endif}
-
-function PascalDotProductF8E5M2Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var GroupCount,GroupIndex,GroupRelativeIndex:TPasLLMInt32;
-    WGroup:PPasLLMUInt8Array;
-    XGroup:PPasLLMInt8Array;
-    Sum:TPasLLMFloat;
-begin
- GroupCount:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to GroupCount-1 do begin
-  WGroup:=Pointer(@PPasLLMUInt8Array(aW)^[GroupIndex*GroupSize]); // Pointer to the current group in w
-  XGroup:=Pointer(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x
-  Sum:=0.0; // Initialize the sum for this group
-  for GroupRelativeIndex:=0 to GroupSize-1 do begin
-   // Calculate the dot product for the current group
-   Sum:=Sum+(FP8E5M2Q80MulTable[WGroup^[GroupRelativeIndex],TPasLLMUInt8(XGroup^[GroupRelativeIndex])]);
-  end;
-  // Scale the sum and add it to the result
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^));
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductF8E5M2F8E5M2(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3f800000); // 1.0 in IEEE 754 single-precision format
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  sub rsp, 88
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovdqa dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  vxorps xmm0, xmm0, xmm0
-  test r8d, r8d
-  jle @LBB0_4
-  xor eax, eax
-  vxorps xmm1, xmm1, xmm1
-  vxorps xmm2, xmm2, xmm2
-  vxorps xmm3, xmm3, xmm3
-@LBB0_2:
-  vpmovzxbw ymm4, dqword ptr [rdx + rax]
-  vpmovzxbw ymm5, dqword ptr [rdx + rax + 16]
-  vpsllw ymm4, ymm4, 8
-  vcvtph2ps ymm6, xmm4
-  vextracti128 xmm4, ymm4, 1
-  vcvtph2ps ymm4, xmm4
-  vpsllw ymm5, ymm5, 8
-  vcvtph2ps ymm7, xmm5
-  vextracti128 xmm5, ymm5, 1
-  vcvtph2ps ymm5, xmm5
-  vpmovzxbw ymm8, dqword ptr [rcx + rax]
-  vpmovzxbw ymm9, dqword ptr [rcx + rax + 16]
-  vpsllw ymm8, ymm8, 8
-  vpsllw ymm9, ymm9, 8
-  vcvtph2ps ymm10, xmm8
-  vfmadd231ps ymm0, ymm6, ymm10
-  vextracti128 xmm6, ymm8, 1
-  vcvtph2ps ymm6, xmm6
-  vcvtph2ps ymm8, xmm9
-  vfmadd231ps ymm1, ymm4, ymm6
-  vextracti128 xmm4, ymm9, 1
-  vcvtph2ps ymm4, xmm4
-  vfmadd231ps ymm2, ymm7, ymm8
-  vfmadd231ps ymm3, ymm5, ymm4
-  add rax, 32
-  cmp eax, r8d
-  jl @LBB0_2
-  vaddps ymm2, ymm2, ymm3
-  vaddps ymm0, ymm1, ymm0
-  vaddps ymm0, ymm2, ymm0
-@LBB0_4:
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vbroadcastss xmm1, dword ptr [rip + LCPI0_0]
-  vdpps xmm0, xmm0, xmm1, 241
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  add rsp, 88
-end;
-{$endif}
-
-function PascalDotProductF8E5M2F8E5M2(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var GroupCount,GroupIndex,GroupBaseIndex,GroupRelativeIndex:TPasLLMInt32;
-    WGroup,XGroup:PPasLLMUInt8Array;
-    Sum:TPasLLMFloat;
-begin
- GroupCount:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to GroupCount-1 do begin
-  GroupBaseIndex:=GroupIndex*GroupSize; // Calculate the offset for the current group
-  WGroup:=Pointer(@PPasLLMUInt8Array(aW)^[GroupBaseIndex]); // Pointer to the current group in w
-  XGroup:=Pointer(@PPasLLMUInt8Array(aX)^[GroupBaseIndex]); // Pointer to the current group in x
-  Sum:=0.0; // Initialize the sum for this group
-  for GroupRelativeIndex:=0 to GroupSize-1 do begin
-   // Calculate the dot product for the current group
-   Sum:=Sum+(FP8E5M2FP8E5M2MulTable[WGroup^[GroupRelativeIndex],XGroup^[GroupRelativeIndex]]);
-  end;
-  // Scale the sum and add it to the result
-  result:=result+Sum;
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductBF16Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- cmp r8d,31
- jle @EarlyExit
- push rbp
- sar r8d,5
- xor eax,eax
- vxorps xmm2,xmm2,xmm2
- mov rbp,rsp
- sub rsp,16
- and rsp,-32
- vmovaps dqword ptr [rsp],xmm6
-@Loop:
-  vmovdqu ymm4,yword ptr [rcx]
-  vmovdqu ymm0,yword ptr [rdx]
-  add eax,1
-  add rcx,64
-  vmovdqu ymm3,yword ptr [rcx-32]
-  add rdx,34
-  vpmovsxbw ymm1,xmm0
-  vpmovzxwd ymm6,xmm4
-  vextracti128 xmm4,ymm4,1
-  vpmovsxwd ymm5,xmm1
-  vpslld ymm6,ymm6,16
-  vpmovzxwd ymm4,xmm4
-  vextracti128 xmm1,ymm1,1
-  vpslld ymm4,ymm4,16
-  vextracti128 xmm0,ymm0,1
-  vcvtdq2ps ymm5,ymm5
-  vpmovsxwd ymm1,xmm1
-  vpmovsxbw ymm0,xmm0
-  vcvtdq2ps ymm1,ymm1
-  vmulps ymm1,ymm1,ymm4
-  vfmadd132ps ymm5,ymm1,ymm6
-  vpxor xmm6,xmm6,xmm6
-  vpinsrw xmm4,xmm6,word ptr [rdx-2],0
-  vpmovzxwd ymm6,xmm3
-  vextracti128 xmm3,ymm3,1
-  vpmovsxwd ymm1,xmm0
-  vpmovzxwd ymm3,xmm3
-  vextracti128 xmm0,ymm0,1
-  vcvtdq2ps ymm1,ymm1
-  vcvtph2ps xmm4,xmm4
-  vpslld ymm3,ymm3,16
-  vpslld ymm6,ymm6,16
-  vpmovsxwd ymm0,xmm0
-  vcvtdq2ps ymm0,ymm0
-  vmulps ymm0,ymm0,ymm3
-  vfmadd231ps ymm0,ymm1,ymm6
-  vaddps ymm0,ymm0,ymm5
-  vextractf128 xmm1,ymm0,1
-  vaddps xmm0,xmm1,xmm0
-  vmovhlps xmm1,xmm0,xmm0
-  vaddps xmm1,xmm1,xmm0
-  vshufps xmm0,xmm1,xmm1,85
-  vaddps xmm0,xmm0,xmm1
-  vfmadd231ss xmm2,xmm0,xmm4
- cmp r8d,eax
- jg @Loop
- vzeroupper
- vmovaps xmm6,dqword ptr [rsp]
- vmovaps xmm0,xmm2
- leave
- jmp @Exit
-@EarlyExit:
- vxorps xmm2,xmm2,xmm2
- vmovaps xmm0,xmm2
-@Exit:
-end;
-{$endif}
-
-function PascalDotProductBF16Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var GroupCount,GroupIndex,GroupRelativeIndex:TPasLLMInt32;
-    WGroup:PPasLLMUInt16Array;
-    XGroup:PPasLLMInt8Array;
-    Sum:TPasLLMFloat;
-begin
- GroupCount:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to GroupCount-1 do begin
-  WGroup:=Pointer(@PPasLLMUInt8Array(aW)^[GroupIndex*(GroupSize*2)]); // Pointer to the current group in w
-  XGroup:=Pointer(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x
-  Sum:=0.0; // Initialize the sum for this group
-  for GroupRelativeIndex:=0 to GroupSize-1 do begin
-   // Calculate the dot product for the current group
-   Sum:=Sum+(ConvertBFloat16ToFloat32(WGroup^[GroupRelativeIndex])*TPasLLMInt32(TPasLLMInt8(XGroup^[GroupRelativeIndex])));
-  end;
-  // Scale the sum and add it to the result
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt64(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^));
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductF16Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- cmp r8d,31
- jle @EarlyExit
- vxorps xmm3,xmm3,xmm3
- sar r8d,5
- xor r10d,r10d
- vxorps xmm4,xmm4,xmm4
-@Loop:
- xor eax,eax
- vxorps xmm2,xmm2,xmm2
-@InnerLoop:
- movsx r9d,byte ptr [rdx+rax]
- vpxor xmm5,xmm5,xmm5
- vpinsrw xmm1,xmm5,word ptr [rcx+rax*2],0
- add rax,1
- vcvtsi2ss xmm0,xmm3,r9d
- vcvtph2ps xmm1,xmm1
- vmulss xmm0,xmm0,xmm1
- vaddss xmm2,xmm2,xmm0
- cmp rax,32
- jne @InnerLoop
- vpinsrw xmm0,xmm5,word ptr [rdx+32],0
- add r10,1
- add rdx,34
- add rcx,64
- vcvtph2ps xmm0,xmm0
- vmulss xmm2,xmm2,xmm0
- vaddss xmm4,xmm4,xmm2
- cmp r8d,r10d
- jg @Loop
- vmovaps xmm0,xmm4
- jmp @Exit
-@EarlyExit:
- vxorps xmm4,xmm4,xmm4
- vmovaps xmm0,xmm4
-@Exit:
-end;
-{$endif}
-
-function PascalDotProductF16Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var GroupCount,GroupIndex,GroupRelativeIndex:TPasLLMInt32;
-    WGroup:PPasLLMUInt16Array;
-    XGroup:PPasLLMInt8Array;
-    Sum:TPasLLMFloat;
-begin
- GroupCount:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to GroupCount-1 do begin
-  WGroup:=Pointer(@PPasLLMUInt8Array(aW)^[GroupIndex*(GroupSize*2)]); // Pointer to the current group in w
-  XGroup:=Pointer(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x
-  Sum:=0.0; // Initialize the sum for this group
-  for GroupRelativeIndex:=0 to GroupSize-1 do begin
-   // Calculate the dot product for the current group
-   Sum:=Sum+(ConvertFloat16ToFloat32(WGroup^[GroupRelativeIndex])*TPasLLMInt32(TPasLLMInt8(XGroup^[GroupRelativeIndex])));
-  end;
-  // Scale the sum and add it to the result
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt64(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^));
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64DotProductF32Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d,31
-  jle @EarlyExit
-  sar r8d,5
-  xor eax,eax
-  vxorps xmm2,xmm2,xmm2
-@Loop:
-  vmovdqu ymm0,yword ptr [rdx]
-  vpxor xmm5,xmm5,xmm5
-  add eax,1
-  sub rcx,-128
-  vpinsrw xmm4,xmm5,word ptr [rdx+32],0
-  add rdx,34
-  vpmovsxbw ymm1,xmm0
-  vextracti128 xmm0,ymm0,1
-  vpmovsxwd ymm3,xmm1
-  vextracti128 xmm1,ymm1,1
-  vpmovsxbw ymm0,xmm0
-  vcvtph2ps xmm4,xmm4
-  vpmovsxwd ymm1,xmm1
-  vcvtdq2ps ymm3,ymm3
-  vcvtdq2ps ymm1,ymm1
-  vmulps ymm1,ymm1,yword ptr [rcx-96]
-  vfmadd132ps ymm3,ymm1,yword ptr [rcx-128]
-  vpmovsxwd ymm1,xmm0
-  vextracti128 xmm0,ymm0,1
-  vpmovsxwd ymm0,xmm0
-  vcvtdq2ps ymm1,ymm1
-  vcvtdq2ps ymm0,ymm0
-  vmulps ymm0,ymm0,yword ptr [rcx-32]
-  vfmadd231ps ymm0,ymm1,yword ptr [rcx-64]
-  vaddps ymm0,ymm0,ymm3
-  vextractf128 xmm1,ymm0,1
-  vaddps xmm0,xmm1,xmm0
-  vmovhlps xmm1,xmm0,xmm0
-  vaddps xmm1,xmm1,xmm0
-  vshufps xmm0,xmm1,xmm1,85
-  vaddps xmm0,xmm0,xmm1
-  vfmadd231ss xmm2,xmm0,xmm4
- cmp r8d,eax
- jg @Loop
- vzeroupper
- vmovaps xmm0,xmm2
- jmp @Exit
-@EarlyExit:
- vxorps xmm2,xmm2,xmm2
- vmovaps xmm0,xmm2
-@Exit:
-end;
-{$endif}
-
-function PascalDotProductF32Q80(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
-const GroupSize=32;
-var GroupCount,GroupIndex,GroupRelativeIndex:TPasLLMInt32;
-    WGroup:PPasLLMFloatArray;
-    XGroup:PPasLLMInt8Array;
-    Sum:TPasLLMFloat;
-begin
- GroupCount:=Count div GroupSize; // Number of groups
- result:=0.0; // Initialize the result to zero
- for GroupIndex:=0 to GroupCount-1 do begin
-  WGroup:=Pointer(@PPasLLMUInt8Array(aW)^[GroupIndex*(GroupSize*2)]); // Pointer to the current group in w
-  XGroup:=Pointer(@PPasLLMUInt8Array(aX)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in x
-  Sum:=0.0; // Initialize the sum for this group
-  for GroupRelativeIndex:=0 to GroupSize-1 do begin
-   // Calculate the dot product for the current group
-   Sum:=Sum+(WGroup^[GroupRelativeIndex]*TPasLLMInt32(TPasLLMInt8(XGroup^[GroupRelativeIndex])));
-  end;
-  // Scale the sum and add it to the result
-  result:=result+(Sum*ConvertFloat16ToFloat32(PPasLLMUInt64(Pointer(@PPasLLMUInt8Array(XGroup)^[GroupSize]))^));
- end;
-end;
-
 procedure LoadRawFromFile(const aFileName:String;const aDest:Pointer);
 var Stream:TStream;
     Size:TPasLLMInt64;
@@ -5012,105 +2250,15 @@ end;
 {$ifend}
 {$ifend}
 
-function IntLog2(x:TPasLLMUInt32):TPasLLMUInt32; {$if defined(fpc)}
+function IntLog2(x:TPasLLMUInt32):TPasLLMUInt32;
 begin
- if x<>0 then begin
-  result:=BSRDWord(x);
- end else begin
-  result:=0;
- end;
+ result:=PasLLM.Collections.IntLog2(x);
 end;
-{$elseif defined(cpu386)}
-asm
- test eax,eax
- jz @Done
- bsr eax,eax
- @Done:
-end;
-{$elseif defined(cpux86_64)}
-asm
-{$ifndef fpc}
- .NOFRAME
-{$endif}
-{$ifdef Windows}
- bsr eax,ecx
-{$else}
- bsr eax,edi
-{$endif}
- jnz @Done
- xor eax,eax
-@Done:
-end;
-{$else}
-begin
- x:=x or (x shr 1);
- x:=x or (x shr 2);
- x:=x or (x shr 4);
- x:=x or (x shr 8);
- x:=x or (x shr 16);
- x:=x shr 1;
- dec(x,(x shr 1) and $55555555);
- x:=((x shr 2) and $33333333)+(x and $33333333);
- x:=((x shr 4)+x) and $0f0f0f0f;
- inc(x,x shr 8);
- inc(x,x shr 16);
- result:=x and $3f;
-end;
-{$ifend}
 
-function IntLog264(x:TPasLLMUInt64):TPasLLMUInt32; {$if defined(fpc)}
+function IntLog264(x:TPasLLMUInt64):TPasLLMUInt32;
 begin
- if x<>0 then begin
-  result:=BSRQWord(x);
- end else begin
-  result:=0;
- end;
+ result:=PasLLM.Collections.IntLog264(x);
 end;
-{$elseif defined(cpu386)}
-asm
- bsr eax,dword ptr [x+4]
- jz @LowPart
- add eax,32
- jmp @Done
-@LowPart:
- xor ecx,ecx
- bsr eax,dword ptr [x+0]
- jnz @Done
- xor eax,eax
-@Done:
-end;
-{$elseif defined(cpux86_64)}
-asm
-{$ifndef fpc}
- .NOFRAME
-{$endif}
-{$ifdef Windows}
- bsr rax,rcx
-{$else}
- bsr rax,rdi
-{$endif}
- jnz @Done
- xor eax,eax
-@Done:
-end;
-{$else}
-begin
- x:=x or (x shr 1);
- x:=x or (x shr 2);
- x:=x or (x shr 4);
- x:=x or (x shr 8);
- x:=x or (x shr 16);
- x:=x or (x shr 32);
- x:=x shr 1;
- dec(x,(x shr 1) and $5555555555555555);
- x:=((x shr 2) and $3333333333333333)+(x and $3333333333333333);
- x:=((x shr 4)+x) and $0f0f0f0f0f0f0f0f;
- inc(x,x shr 8);
- inc(x,x shr 16);
- inc(x,x shr 32);
- result:=x and $7f;
-end;
-{$ifend}
 
 function ConvertScale(const aValue,aFromScale,aToScale:TPasLLMUInt64):TPasLLMUInt64;
 var FromScaleRemainder:TPasLLMUInt64;
@@ -5146,13 +2294,11 @@ var KERNEL32LibHandle:HMODULE=HMODULE(0);
 {$if defined(fpc) and defined(Unix)}
 {$if not declared(clock_gettime)}
 
-const CLOCK_REALTIME=0;
-      CLOCK_MONOTONIC=1;
-      CLOCK_PROCESS_CPUTIME_ID=2;
-      CLOCK_THREAD_CPUTIME_ID=3;
-      CLOCK_MONOTONIC_RAW=4;
-      CLOCK_REALTIME_COARSE=5;
-      CLOCK_MONOTONIC_COARSE=6;
+{$ifdef darwin}
+const CLOCK_MONOTONIC=6;
+{$else}
+const CLOCK_MONOTONIC=1;
+{$endif}
 
 function clock_gettime(clk_id:TPasLLMInt32;tp:ptimespec):cint; cdecl; external 'c' name 'clock_gettime';
 {$ifend}
@@ -5160,7 +2306,11 @@ function clock_gettime(clk_id:TPasLLMInt32;tp:ptimespec):cint; cdecl; external '
 function GetCurrentTime:TPasLLMUInt64;
 var Now:TTimeSpec;
 begin
- clock_gettime(CLOCK_MONOTONIC,@Now);
+ if clock_gettime(CLOCK_MONOTONIC,@Now)<>0 then begin
+  result:=ConvertScale(GetTickCount64,1000,CLOCK_FREQUENCY);
+  exit;
+ end;
+
 {$if CLOCK_FREQUENCY=10000000}
  result:=(TPasLLMUInt64(Now.tv_sec)*10000000)+(TPasLLMUInt64(Now.tv_nsec) div TPasLLMUInt64(100));
 {$elseif CLOCK_FREQUENCY=1000000}
@@ -5179,7 +2329,11 @@ end;
 function GetCurrentFrequencyTime(const aFrequency:TPasLLMUInt64):TPasLLMUInt64;
 var Now:TTimeSpec;
 begin
- clock_gettime(CLOCK_MONOTONIC,@Now);
+ if clock_gettime(CLOCK_MONOTONIC,@Now)<>0 then begin
+  result:=ConvertScale(GetTickCount64,1000,aFrequency);
+  exit;
+ end;
+
  result:=(TPasLLMUInt64(Now.tv_sec)*aFrequency)+((TPasLLMUInt64(Now.tv_nsec)*aFrequency) div TPasLLMUInt64(1000000000));
 end;
 
@@ -6212,1126 +3366,6 @@ begin
  end;
 end;
 
-{ TPasLLMHashMap }
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TEntityEnumerator.Create(const aHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-begin
- fHashMap:=aHashMap;
- fIndex:=-1;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TEntityEnumerator.GetCurrent:TEntity;
-begin
- result:=fHashMap.fEntities[fIndex];
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TEntityEnumerator.MoveNext:boolean;
-begin
- repeat
-  inc(fIndex);
-  if fIndex<fHashMap.fSize then begin
-   if fHashMap.fEntities[fIndex].State=TEntity.Used then begin
-    result:=true;
-    exit;
-   end;
-  end else begin
-   break;
-  end;
- until false;
- result:=false;
-end;
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TKeyEnumerator.Create(const aHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-begin
- fHashMap:=aHashMap;
- fIndex:=-1;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TKeyEnumerator.GetCurrent:TPasLLMHashMapKey;
-begin
- result:=fHashMap.fEntities[fIndex].Key;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TKeyEnumerator.MoveNext:boolean;
-begin
- repeat
-  inc(fIndex);
-  if fIndex<fHashMap.fSize then begin
-   if fHashMap.fEntities[fIndex].State=TEntity.Used then begin
-    result:=true;
-    exit;
-   end;
-  end else begin
-   break;
-  end;
- until false;
- result:=false;
-end;
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TPasLLMHashMapValueEnumerator.Create(const aHashMap:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-begin
- fHashMap:=aHashMap;
- fIndex:=-1;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TPasLLMHashMapValueEnumerator.GetCurrent:TPasLLMHashMapValue;
-begin
- result:=fHashMap.fEntities[fIndex].Value;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TPasLLMHashMapValueEnumerator.MoveNext:boolean;
-begin
- repeat
-  inc(fIndex);
-  if fIndex<fHashMap.fSize then begin
-   if fHashMap.fEntities[fIndex].State=TEntity.Used then begin
-    result:=true;
-    exit;
-   end;
-  end else begin
-   break;
-  end;
- until false;
- result:=false;
-end;
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TEntitiesObject.Create(const aOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-begin
- inherited Create;
- fOwner:=aOwner;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TEntitiesObject.GetEnumerator:TEntityEnumerator;
-begin
- result:=TEntityEnumerator.Create(fOwner);
-end;
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TKeysObject.Create(const aOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-begin
- inherited Create;
- fOwner:=aOwner;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TKeysObject.GetEnumerator:TKeyEnumerator;
-begin
- result:=TKeyEnumerator.Create(fOwner);
-end;
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TValuesObject.Create(const aOwner:TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>);
-begin
- inherited Create;
- fOwner:=aOwner;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TValuesObject.GetEnumerator:TPasLLMHashMapValueEnumerator;
-begin
- result:=TPasLLMHashMapValueEnumerator.Create(fOwner);
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TValuesObject.GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue;
-begin
- result:=fOwner.GetValue(aKey);
-end;
-
-procedure TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TValuesObject.SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue);
-begin
- fOwner.SetValue(aKey,aValue);
-end;
-
-constructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Create(const aDefaultValue:TPasLLMHashMapValue);
-begin
- inherited Create;
- fSize:=0;
- fLogSize:=0;
- fCountNonEmptyEntites:=0;
- fCountDeletedEntites:=0;
- fEntities:=nil;
- fDefaultValue:=aDefaultValue;
- fCanShrink:=true;
- fEntitiesObject:=TEntitiesObject.Create(self);
- fKeysObject:=TKeysObject.Create(self);
- fValuesObject:=TValuesObject.Create(self);
- Resize;
-end;
-
-destructor TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Destroy;
-var Index:TPasLLMSizeInt;
-begin
- Clear;
- for Index:=0 to length(fEntities)-1 do begin
-  Finalize(fEntities[Index].Key);
-  Finalize(fEntities[Index].Value);
- end;
- fEntities:=nil;
- FreeAndNil(fEntitiesObject);
- FreeAndNil(fKeysObject);
- FreeAndNil(fValuesObject);
- inherited Destroy;
-end;
-
-procedure TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Clear(const aCanFree:Boolean);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to length(fEntities)-1 do begin
-  Finalize(fEntities[Index].Key);
-  Finalize(fEntities[Index].Value);
- end;
- fCountNonEmptyEntites:=0;
- fCountDeletedEntites:=0;
- if fCanShrink and aCanFree then begin
-  fSize:=0;
-  fLogSize:=0;
-  fEntities:=nil;
-  Resize;
- end else begin
-  for Index:=0 to length(fEntities)-1 do begin
-   fEntities[Index].State:=TEntity.Empty;
-  end;
- end;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.HashData(const aData:TPasLLMPointer;const aDataLength:TPasLLMUInt32):TPasLLMUInt32;
-// xxHash32
-const PRIME32_1=TPasLLMUInt32(2654435761);
-      PRIME32_2=TPasLLMUInt32(2246822519);
-      PRIME32_3=TPasLLMUInt32(3266489917);
-      PRIME32_4=TPasLLMUInt32(668265263);
-      PRIME32_5=TPasLLMUInt32(374761393);
-      Seed=TPasLLMUInt32($1337c0d3);
-      v1Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(PRIME32_1)+TPasLLMUInt64(PRIME32_2)));
-      v2Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(PRIME32_2)));
-      v3Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(0)));
-      v4Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMInt64(TPasLLMInt64(Seed)-TPasLLMInt64(PRIME32_1))));
-      HashInitialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(PRIME32_5)));
-var v1,v2,v3,v4:TPasLLMUInt32;
-    p,e,Limit:PPasLLMUInt8;
-begin
- p:=aData;
- if aDataLength>=16 then begin
-  v1:=v1Initialization;
-  v2:=v2Initialization;
-  v3:=v3Initialization;
-  v4:=v4Initialization;
-  e:=@PPasLLMUInt8Array(aData)^[aDataLength-16];
-  repeat
-{$if defined(fpc) or declared(ROLDWord)}
-   v1:=ROLDWord(v1+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v1,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v1:=((v1 shl 13) or (v1 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-{$if defined(fpc) or declared(ROLDWord)}
-   v2:=ROLDWord(v2+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v2,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v2:=((v2 shl 13) or (v2 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-{$if defined(fpc) or declared(ROLDWord)}
-   v3:=ROLDWord(v3+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v3,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v3:=((v3 shl 13) or (v3 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-{$if defined(fpc) or declared(ROLDWord)}
-   v4:=ROLDWord(v4+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v4,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v4:=((v4 shl 13) or (v4 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-  until {%H-}TPasLLMPtrUInt(p)>{%H-}TPasLLMPtrUInt(e);
-{$if defined(fpc) or declared(ROLDWord)}
-  result:=ROLDWord(v1,1)+ROLDWord(v2,7)+ROLDWord(v3,12)+ROLDWord(v4,18);
-{$else}
-  result:=((v1 shl 1) or (v1 shr 31))+
-          ((v2 shl 7) or (v2 shr 25))+
-          ((v3 shl 12) or (v3 shr 20))+
-          ((v4 shl 18) or (v4 shr 14));
-{$ifend}
- end else begin
-  result:=HashInitialization;
- end;
- inc(result,aDataLength);
- e:=@PPasLLMUInt8Array(aData)^[aDataLength];
- while ({%H-}TPasLLMPtrUInt(p)+SizeOf(TPasLLMUInt32))<={%H-}TPasLLMPtrUInt(e) do begin
-{$if defined(fpc) or declared(ROLDWord)}
-  result:=ROLDWord(result+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_3)),17)*TPasLLMUInt32(PRIME32_4);
-{$else}
-  inc(result,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_3));
-  result:=((result shl 17) or (result shr 15))*TPasLLMUInt32(PRIME32_4);
-{$ifend}
-  inc(p,SizeOf(TPasLLMUInt32));
- end;
- while {%H-}TPasLLMPtrUInt(p)<{%H-}TPasLLMPtrUInt(e) do begin
-{$if defined(fpc) or declared(ROLDWord)}
-  result:=ROLDWord(result+(TPasLLMUInt8(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_5)),11)*TPasLLMUInt32(PRIME32_1);
-{$else}
-  inc(result,TPasLLMUInt8(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_5));
-  result:=((result shl 11) or (result shr 21))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-  inc(p,SizeOf(TPasLLMUInt8));
- end;
- result:=(result xor (result shr 15))*TPasLLMUInt32(PRIME32_2);
- result:=(result xor (result shr 13))*TPasLLMUInt32(PRIME32_3);
- result:=result xor (result shr 16);
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.HashKey(const aKey:TPasLLMHashMapKey):TPasLLMUInt32;
-var p:TPasLLMUInt64;
-begin
- // We're hoping here that the compiler is here so smart, so that the compiler optimizes the
- // unused if-branches away
-{$ifndef ExtraStringHashMap}
- if (SizeOf(TPasLLMHashMapKey)=SizeOf(AnsiString)) and
-    (TypeInfo(TPasLLMHashMapKey)=TypeInfo(AnsiString)) then begin
-  result:=HashData(PPasLLMUInt8(@AnsiString(TPasLLMPointer(@aKey)^)[1]),length(AnsiString(TPasLLMPointer(@aKey)^))*SizeOf(AnsiChar));
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(UTF8String)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(UTF8String)) then begin
-  result:=HashData(PPasLLMUInt8(@UTF8String(TPasLLMPointer(@aKey)^)[1]),length(UTF8String(TPasLLMPointer(@aKey)^))*SizeOf(AnsiChar));
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(RawByteString)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(RawByteString)) then begin
-  result:=HashData(PPasLLMUInt8(@RawByteString(TPasLLMPointer(@aKey)^)[1]),length(RawByteString(TPasLLMPointer(@aKey)^))*SizeOf(AnsiChar));
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(WideString)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(WideString)) then begin
-  result:=HashData(PPasLLMUInt8(@WideString(TPasLLMPointer(@aKey)^)[1]),length(WideString(TPasLLMPointer(@aKey)^))*SizeOf(WideChar));
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(UnicodeString)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(UnicodeString)) then begin
-  result:=HashData(PPasLLMUInt8(@UnicodeString(TPasLLMPointer(@aKey)^)[1]),length(UnicodeString(TPasLLMPointer(@aKey)^))*SizeOf(WideChar));
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(String)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(String)) then begin
-  result:=HashData(PPasLLMUInt8(@String(TPasLLMPointer(@aKey)^)[1]),length(String(TPasLLMPointer(@aKey)^))*SizeOf(Char));
-{end else if TypeInfo(TPasLLMHashMapKey)=TypeInfo(TPasLLMUUID) then begin
-  result:=(TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[0]*73856093) xor
-          (TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[1]*19349669) xor
-          (TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[2]*83492791) xor
-          (TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[3]*50331653);}
- end else{$endif}begin
-  case SizeOf(TPasLLMHashMapKey) of
-   SizeOf(UInt16):begin
-    // 16-bit big => use 16-bit integer-rehashing
-    result:=TPasLLMUInt16(TPasLLMPointer(@aKey)^);
-    result:=(result or (((not result) and $ffff) shl 16));
-    dec(result,result shl 6);
-    result:=result xor (result shr 17);
-    dec(result,result shl 9);
-    result:=result xor (result shl 4);
-    dec(result,result shl 3);
-    result:=result xor (result shl 10);
-    result:=result xor (result shr 15);
-   end;
-   SizeOf(TPasLLMUInt32):begin
-    // 32-bit big => use 32-bit integer-rehashing
-    result:=TPasLLMUInt32(TPasLLMPointer(@aKey)^);
-    dec(result,result shl 6);
-    result:=result xor (result shr 17);
-    dec(result,result shl 9);
-    result:=result xor (result shl 4);
-    dec(result,result shl 3);
-    result:=result xor (result shl 10);
-    result:=result xor (result shr 15);
-   end;
-   SizeOf(TPasLLMUInt64):begin
-    // 64-bit big => use 64-bit to 32-bit integer-rehashing
-    p:=TPasLLMUInt64(TPasLLMPointer(@aKey)^);
-    p:=(not p)+(p shl 18); // p:=((p shl 18)-p-)1;
-    p:=p xor (p shr 31);
-    p:=p*21; // p:=(p+(p shl 2))+(p shl 4);
-    p:=p xor (p shr 11);
-    p:=p+(p shl 6);
-    result:=TPasLLMUInt32(TPasLLMPtrUInt(p xor (p shr 22)));
-   end;
-{  SizeOf(TPasLLMHashMapUInt128):begin
-    // 128-bit
-   result:=(TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[0]*73856093) xor
-           (TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[1]*19349669) xor
-           (TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[2]*83492791) xor
-           (TPasLLMUUID(TPasLLMPointer(@aKey)^).UInt32s[3]*50331653);
-   end;}
-   else begin
-    result:=HashData(PPasLLMUInt8(TPasLLMPointer(@aKey)),SizeOf(TPasLLMHashMapKey));
-   end;
-  end;
- end;
-{$if defined(CPU386) or defined(CPUAMD64)}
- // Special case: The hash value may be never zero
- result:=result or (-TPasLLMUInt32(ord(result=0) and 1));
-{$else}
- if result=0 then begin
-  // Special case: The hash value may be never zero
-  result:=$ffffffff;
- end;
-{$ifend}
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.CompareKey(const aKeyA,aKeyB:TPasLLMHashMapKey):boolean;
-var Index:TPasLLMInt32;
-    pA,pB:PPasLLMUInt8Array;
-begin
- // We're hoping also here that the compiler is here so smart, so that the compiler optimizes the
- // unused if-branches away
-{$ifndef ExtraStringHashMap}
- if (SizeOf(TPasLLMHashMapKey)=SizeOf(AnsiString)) and
-    (TypeInfo(TPasLLMHashMapKey)=TypeInfo(AnsiString)) then begin
-  result:=AnsiString(TPasLLMPointer(@aKeyA)^)=AnsiString(TPasLLMPointer(@aKeyB)^);
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(UTF8String)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(UTF8String)) then begin
-  result:=UTF8String(TPasLLMPointer(@aKeyA)^)=UTF8String(TPasLLMPointer(@aKeyB)^);
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(RawByteString)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(RawByteString)) then begin
-  result:=RawByteString(TPasLLMPointer(@aKeyA)^)=RawByteString(TPasLLMPointer(@aKeyB)^);
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(WideString)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(WideString)) then begin
-  result:=WideString(TPasLLMPointer(@aKeyA)^)=WideString(TPasLLMPointer(@aKeyB)^);
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(UnicodeString)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(UnicodeString)) then begin
-  result:=UnicodeString(TPasLLMPointer(@aKeyA)^)=UnicodeString(TPasLLMPointer(@aKeyB)^);
- end else if (SizeOf(TPasLLMHashMapKey)=SizeOf(String)) and
-             (TypeInfo(TPasLLMHashMapKey)=TypeInfo(String)) then begin
-  result:=String(TPasLLMPointer(@aKeyA)^)=String(TPasLLMPointer(@aKeyB)^);
- end else{$endif}begin
-  case SizeOf(TPasLLMHashMapKey) of
-   SizeOf(TPasLLMUInt8):begin
-    result:=UInt8(TPasLLMPointer(@aKeyA)^)=UInt8(TPasLLMPointer(@aKeyB)^);
-   end;
-   SizeOf(TPasLLMUInt16):begin
-    result:=UInt16(TPasLLMPointer(@aKeyA)^)=UInt16(TPasLLMPointer(@aKeyB)^);
-   end;
-   SizeOf(TPasLLMUInt32):begin
-    result:=TPasLLMUInt32(TPasLLMPointer(@aKeyA)^)=TPasLLMUInt32(TPasLLMPointer(@aKeyB)^);
-   end;
-   SizeOf(TPasLLMUInt64):begin
-    result:=TPasLLMUInt64(TPasLLMPointer(@aKeyA)^)=TPasLLMUInt64(TPasLLMPointer(@aKeyB)^);
-   end;
-{$ifdef fpc}
-   SizeOf(TPasLLMHashMapUInt128):begin
-    result:=(TPasLLMHashMapUInt128(TPasLLMPointer(@aKeyA)^)[0]=TPasLLMHashMapUInt128(TPasLLMPointer(@aKeyB)^)[0]) and
-            (TPasLLMHashMapUInt128(TPasLLMPointer(@aKeyA)^)[1]=TPasLLMHashMapUInt128(TPasLLMPointer(@aKeyB)^)[1]);
-   end;
-{$endif}
-   else begin
-    Index:=0;
-    pA:=@aKeyA;
-    pB:=@aKeyB;
-    while (Index+SizeOf(TPasLLMUInt32))<SizeOf(TPasLLMHashMapKey) do begin
-     if TPasLLMUInt32(TPasLLMPointer(@pA^[Index])^)<>TPasLLMUInt32(TPasLLMPointer(@pB^[Index])^) then begin
-      result:=false;
-      exit;
-     end;
-     inc(Index,SizeOf(TPasLLMUInt32));
-    end;
-    while (Index+SizeOf(UInt8))<SizeOf(TPasLLMHashMapKey) do begin
-     if UInt8(TPasLLMPointer(@pA^[Index])^)<>UInt8(TPasLLMPointer(@pB^[Index])^) then begin
-      result:=false;
-      exit;
-     end;
-     inc(Index,SizeOf(UInt8));
-    end;
-    result:=true;
-   end;
-  end;
- end;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.FindEntity(const aKey:TPasLLMHashMapKey):PEntity;
-var Index,HashCode,Mask,Step,Start:TPasLLMSizeUInt;
-begin
- HashCode:=HashKey(aKey);
- Mask:=(2 shl fLogSize)-1;
- Step:=((HashCode shl 1)+1) and Mask;
- Index:=HashCode shr (32-fLogSize);
- Start:=Index;
- repeat
-  result:=@fEntities[Index];
-  if (result^.State=TEntity.Empty) or ((result^.State=TEntity.Used) and CompareKey(result^.Key,aKey)) then begin
-   exit;
-  end;
-  Index:=(Index+Step) and Mask;
- until Index=Start;
- result:=nil;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.FindEntityForAdd(const aKey:TPasLLMHashMapKey):PEntity;
-var Index,HashCode,Mask,Step,Start:TPasLLMSizeUInt;
-    DeletedEntity:PEntity;
-begin
- HashCode:=HashKey(aKey);
- Mask:=(2 shl fLogSize)-1;
- Step:=((HashCode shl 1)+1) and Mask;
- Index:=HashCode shr (32-fLogSize);
- DeletedEntity:=nil;
- Start:=Index;
- repeat
-  result:=@fEntities[Index];
-  case result^.State of
-   TEntity.Empty:begin
-    if assigned(DeletedEntity) then begin
-     result:=DeletedEntity;
-    end;
-    exit;
-   end;
-   TEntity.Deleted:begin
-    if not assigned(DeletedEntity) then begin
-     DeletedEntity:=result;
-    end;
-   end;
-   else {TEntity.Used:}begin
-    if CompareKey(result^.Key,aKey) then begin
-     exit;
-    end;
-   end;
-  end;
-  Index:=(Index+Step) and Mask;
- until Index=Start;
- result:=DeletedEntity;
-end;
-
-procedure TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Resize;
-var Index:TPasLLMSizeInt;
-    OldEntities:TEntities;
-    OldEntity:PEntity;
-begin
-
- fLogSize:={$ifdef cpu64}IntLog264{$else}IntLog2{$endif}(fCountNonEmptyEntites)+1;
-
- fSize:=2 shl fLogSize;
-
- fCountNonEmptyEntites:=0;
-
- fCountDeletedEntites:=0;
-
- OldEntities:=fEntities;
-
- fEntities:=nil;
- SetLength(fEntities,fSize);
-
- for Index:=0 to length(fEntities)-1 do begin
-  fEntities[Index].State:=TEntity.Empty;
- end;
-
- if length(OldEntities)>0 then begin
-  try
-   for Index:=0 to length(OldEntities)-1 do begin
-    OldEntity:=@OldEntities[Index];
-    if OldEntity^.State=TEntity.Used then begin
-     Add(OldEntity^.Key,OldEntity^.Value);
-    end;
-{   Finalize(OldEntity^.Key);
-    Finalize(OldEntity^.Value);}
-   end;
-  finally
-   OldEntities:=nil;
-  end;
- end;
-
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Add(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue):PEntity;
-begin
- repeat
-  while fCountNonEmptyEntites>=(1 shl fLogSize) do begin
-   Resize;
-  end;
-  result:=FindEntityForAdd(aKey);
-  if assigned(result) then begin
-   case result^.State of
-    TEntity.Empty:begin
-     inc(fCountNonEmptyEntites);
-    end;
-    TEntity.Deleted:begin
-     dec(fCountDeletedEntites);
-    end;
-    else begin
-    end;
-   end;
-   result^.State:=TEntity.Used;
-   result^.Key:=aKey;
-   result^.Value:=aValue;
-   break;
-  end else begin
-   Resize;
-  end;
- until false;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Get(const aKey:TPasLLMHashMapKey;const aCreateIfNotExist:boolean):PEntity;
-var Value:TPasLLMHashMapValue;
-begin
- result:=FindEntity(aKey);
- if assigned(result) then begin
-  case result^.State of
-   TEntity.Used:begin
-   end;
-   else {TEntity.Empty,TEntity.Deleted:}begin
-    if aCreateIfNotExist then begin
-     Initialize(Value);
-     result:=Add(aKey,Value);
-    end else begin
-     result:=nil;
-    end;
-   end;
-  end;
- end;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.TryGet(const aKey:TPasLLMHashMapKey;out aValue:TPasLLMHashMapValue):boolean;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) then begin
-  result:=Entity^.State=TEntity.Used;
-  if result then begin
-   aValue:=Entity^.Value;
-  end else begin
-   Initialize(aValue);
-  end;
- end else begin
-  result:=false;
- end;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.ExistKey(const aKey:TPasLLMHashMapKey):boolean;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) then begin
-  result:=Entity^.State=TEntity.Used;
- end else begin
-  result:=false;
- end;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.Delete(const aKey:TPasLLMHashMapKey):boolean;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- result:=Entity^.State=TEntity.Used;
- if result then begin
-  Entity^.State:=TEntity.Deleted;
-  Finalize(Entity^.Key);
-  Finalize(Entity^.Value);
-  inc(fCountDeletedEntites);
-  if fCanShrink and (fSize>=8) and (fCountDeletedEntites>=((fSize+3) shr 2)) then begin
-   dec(fCountNonEmptyEntites,fCountDeletedEntites);
-   Resize;
-  end;
- end;
-end;
-
-function TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) and (Entity^.State=TEntity.Used) then begin
-  result:=Entity^.Value;
- end else begin
-  result:=fDefaultValue;
- end;
-end;
-
-procedure TPasLLMHashMap<TPasLLMHashMapKey,TPasLLMHashMapValue>.SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue);
-begin
- Add(aKey,aValue);
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntityEnumerator }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntityEnumerator.Create(const aHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-begin
- fHashMap:=aHashMap;
- fIndex:=-1;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntityEnumerator.GetCurrent:TEntity;
-begin
- result:=fHashMap.fEntities[fIndex];
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntityEnumerator.MoveNext:boolean;
-begin
- repeat
-  inc(fIndex);
-  if fIndex<fHashMap.fSize then begin
-   if fHashMap.fEntities[fIndex].State=TEntity.Used then begin
-    result:=true;
-    exit;
-   end;
-  end else begin
-   break;
-  end;
- until false;
- result:=false;
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeyEnumerator }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeyEnumerator.Create(const aHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-begin
- fHashMap:=aHashMap;
- fIndex:=-1;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeyEnumerator.GetCurrent:TPasLLMHashMapKey;
-begin
- result:=fHashMap.fEntities[fIndex].Key;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeyEnumerator.MoveNext:boolean;
-begin
- repeat
-  inc(fIndex);
-  if fIndex<fHashMap.fSize then begin
-   if fHashMap.fEntities[fIndex].State=TEntity.Used then begin
-    result:=true;
-    exit;
-   end;
-  end else begin
-   break;
-  end;
- until false;
- result:=false;
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue>.THashMapValueEnumerator }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.THashMapValueEnumerator.Create(const aHashMap:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-begin
- fHashMap:=aHashMap;
- fIndex:=-1;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.THashMapValueEnumerator.GetCurrent:TPasLLMHashMapValue;
-begin
- result:=fHashMap.fEntities[fIndex].Value;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.THashMapValueEnumerator.MoveNext:boolean;
-begin
- repeat
-  inc(fIndex);
-  if fIndex<fHashMap.fSize then begin
-   if fHashMap.fEntities[fIndex].State=TEntity.Used then begin
-    result:=true;
-    exit;
-   end;
-  end else begin
-   break;
-  end;
- until false;
- result:=false;
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntitiesObject }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntitiesObject.Create(const aOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-begin
- inherited Create;
- fOwner:=aOwner;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TEntitiesObject.GetEnumerator:TEntityEnumerator;
-begin
- result:=TEntityEnumerator.Create(fOwner);
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeysObject }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeysObject.Create(const aOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-begin
- inherited Create;
- fOwner:=aOwner;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TKeysObject.GetEnumerator:TKeyEnumerator;
-begin
- result:=TKeyEnumerator.Create(fOwner);
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue>.TValuesObject }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.TValuesObject.Create(const aOwner:TPasLLMStringHashMap<TPasLLMHashMapValue>);
-begin
- inherited Create;
- fOwner:=aOwner;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TValuesObject.GetEnumerator:THashMapValueEnumerator;
-begin
- result:=THashMapValueEnumerator.Create(fOwner);
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TValuesObject.GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue;
-begin
- result:=fOwner.GetValue(aKey);
-end;
-
-procedure TPasLLMStringHashMap<TPasLLMHashMapValue>.TValuesObject.SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue);
-begin
- fOwner.SetValue(aKey,aValue);
-end;
-
-{ TPasLLMStringHashMap<TPasLLMHashMapValue> }
-
-constructor TPasLLMStringHashMap<TPasLLMHashMapValue>.Create(const aDefaultValue:TPasLLMHashMapValue);
-begin
- inherited Create;
- fSize:=0;
- fLogSize:=0;
- fCountNonEmptyEntites:=0;
- fCountDeletedEntites:=0;
- fEntities:=nil;
- fDefaultValue:=aDefaultValue;
- fCanShrink:=true;
- fEntitiesObject:=TEntitiesObject.Create(self);
- fKeysObject:=TKeysObject.Create(self);
- fValuesObject:=TValuesObject.Create(self);
- Resize;
-end;
-
-destructor TPasLLMStringHashMap<TPasLLMHashMapValue>.Destroy;
-var Index:TPasLLMSizeInt;
-begin
- Clear;
- for Index:=0 to length(fEntities)-1 do begin
-  Finalize(fEntities[Index].Key);
-  Finalize(fEntities[Index].Value);
- end;
- fEntities:=nil;
- FreeAndNil(fEntitiesObject);
- FreeAndNil(fKeysObject);
- FreeAndNil(fValuesObject);
- inherited Destroy;
-end;
-
-procedure TPasLLMStringHashMap<TPasLLMHashMapValue>.Clear(const aCanFree:Boolean);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to length(fEntities)-1 do begin
-  Finalize(fEntities[Index].Key);
-  Finalize(fEntities[Index].Value);
- end;
- fCountNonEmptyEntites:=0;
- fCountDeletedEntites:=0;
- if fCanShrink and aCanFree then begin
-  fSize:=0;
-  fLogSize:=0;
-  fEntities:=nil;
-  Resize;
- end else begin
-  for Index:=0 to length(fEntities)-1 do begin
-   fEntities[Index].State:=TEntity.Empty;
-  end;
- end;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.HashKey(const aKey:TPasLLMHashMapKey):TPasLLMUInt32;
-// xxHash32
-const PRIME32_1=TPasLLMUInt32(2654435761);
-      PRIME32_2=TPasLLMUInt32(2246822519);
-      PRIME32_3=TPasLLMUInt32(3266489917);
-      PRIME32_4=TPasLLMUInt32(668265263);
-      PRIME32_5=TPasLLMUInt32(374761393);
-      Seed=TPasLLMUInt32($1337c0d3);
-      v1Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(PRIME32_1)+TPasLLMUInt64(PRIME32_2)));
-      v2Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(PRIME32_2)));
-      v3Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(0)));
-      v4Initialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMInt64(TPasLLMInt64(Seed)-TPasLLMInt64(PRIME32_1))));
-      HashInitialization=TPasLLMUInt32(TPasLLMUInt64(TPasLLMUInt64(Seed)+TPasLLMUInt64(PRIME32_5)));
-var v1,v2,v3,v4,DataLength:TPasLLMUInt32;
-    p,e{,Limit}:PPasLLMUInt8;
-begin
- p:=TPasLLMPointer(@aKey[1]);
- DataLength:=length(aKey)*SizeOf(aKey[1]);
- if DataLength>=16 then begin
-  v1:=v1Initialization;
-  v2:=v2Initialization;
-  v3:=v3Initialization;
-  v4:=v4Initialization;
-  e:=@PPasLLMUInt8Array(TPasLLMPointer(@aKey[1]))^[DataLength-16];
-  repeat
-{$if defined(fpc) or declared(ROLDWord)}
-   v1:=ROLDWord(v1+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v1,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v1:=((v1 shl 13) or (v1 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-{$if defined(fpc) or declared(ROLDWord)}
-   v2:=ROLDWord(v2+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v2,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v2:=((v2 shl 13) or (v2 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-{$if defined(fpc) or declared(ROLDWord)}
-   v3:=ROLDWord(v3+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v3,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v3:=((v3 shl 13) or (v3 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-{$if defined(fpc) or declared(ROLDWord)}
-   v4:=ROLDWord(v4+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2)),13)*TPasLLMUInt32(PRIME32_1);
-{$else}
-   inc(v4,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_2));
-   v4:=((v4 shl 13) or (v4 shr 19))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-   inc(p,SizeOf(TPasLLMUInt32));
-  until {%H-}TPasLLMPtrUInt(p)>{%H-}TPasLLMPtrUInt(e);
-{$if defined(fpc) or declared(ROLDWord)}
-  result:=ROLDWord(v1,1)+ROLDWord(v2,7)+ROLDWord(v3,12)+ROLDWord(v4,18);
-{$else}
-  result:=((v1 shl 1) or (v1 shr 31))+
-          ((v2 shl 7) or (v2 shr 25))+
-          ((v3 shl 12) or (v3 shr 20))+
-          ((v4 shl 18) or (v4 shr 14));
-{$ifend}
- end else begin
-  result:=HashInitialization;
- end;
- inc(result,DataLength);
- e:=@PPasLLMUInt8Array(TPasLLMPointer(@aKey[1]))^[DataLength];
- while ({%H-}TPasLLMPtrUInt(p)+SizeOf(TPasLLMUInt32))<={%H-}TPasLLMPtrUInt(e) do begin
-{$if defined(fpc) or declared(ROLDWord)}
-  result:=ROLDWord(result+(TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_3)),17)*TPasLLMUInt32(PRIME32_4);
-{$else}
-  inc(result,TPasLLMUInt32(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_3));
-  result:=((result shl 17) or (result shr 15))*TPasLLMUInt32(PRIME32_4);
-{$ifend}
-  inc(p,SizeOf(TPasLLMUInt32));
- end;
- while {%H-}TPasLLMPtrUInt(p)<{%H-}TPasLLMPtrUInt(e) do begin
-{$if defined(fpc) or declared(ROLDWord)}
-  result:=ROLDWord(result+(TPasLLMUInt8(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_5)),11)*TPasLLMUInt32(PRIME32_1);
-{$else}
-  inc(result,TPasLLMUInt8(TPasLLMPointer(p)^)*TPasLLMUInt32(PRIME32_5));
-  result:=((result shl 11) or (result shr 21))*TPasLLMUInt32(PRIME32_1);
-{$ifend}
-  inc(p,SizeOf(TPasLLMUInt8));
- end;
- result:=(result xor (result shr 15))*TPasLLMUInt32(PRIME32_2);
- result:=(result xor (result shr 13))*TPasLLMUInt32(PRIME32_3);
- result:=result xor (result shr 16);
-{$if defined(CPU386) or defined(CPUAMD64)}
- // Special case: The hash value may be never zero
- result:=result or (-TPasLLMUInt32(ord(result=0) and 1));
-{$else}
- if result=0 then begin
-  // Special case: The hash value may be never zero
-  result:=$ffffffff;
- end;
-{$ifend}
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.FindEntity(const aKey:TPasLLMHashMapKey):PEntity;
-var Index,HashCode,Mask,Step,Start:TPasLLMSizeUInt;
-begin
- HashCode:=HashKey(aKey);
- Mask:=(2 shl fLogSize)-1;
- Step:=((HashCode shl 1)+1) and Mask;
- Index:=HashCode shr (32-fLogSize);
- Start:=Index;
- repeat
-  result:=@fEntities[Index];
-  if (result^.State=TEntity.Empty) or ((result^.State=TEntity.Used) and (result^.Key=aKey)) then begin
-   exit;
-  end;
-  Index:=(Index+Step) and Mask;
- until Index=Start;
- result:=nil;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.FindEntityForAdd(const aKey:TPasLLMHashMapKey):PEntity;
-var Index,HashCode,Mask,Step,Start:TPasLLMSizeUInt;
-    DeletedEntity:PEntity;
-begin
- HashCode:=HashKey(aKey);
- Mask:=(2 shl fLogSize)-1;
- Step:=((HashCode shl 1)+1) and Mask;
- Index:=HashCode shr (32-fLogSize);
- DeletedEntity:=nil;
- Start:=Index;
- repeat
-  result:=@fEntities[Index];
-  case result^.State of
-   TEntity.Empty:begin
-    if assigned(DeletedEntity) then begin
-     result:=DeletedEntity;
-    end;
-    exit;
-   end;
-   TEntity.Deleted:begin
-    if not assigned(DeletedEntity) then begin
-     DeletedEntity:=result;
-    end;
-   end;
-   else {TEntity.Used:}begin
-    if result^.Key=aKey then begin
-     exit;
-    end;
-   end;
-  end;
-  Index:=(Index+Step) and Mask;
- until Index=Start;
- result:=DeletedEntity;
-end;
-
-procedure TPasLLMStringHashMap<TPasLLMHashMapValue>.Resize;
-var Index:TPasLLMSizeInt;
-    OldEntities:TEntities;
-    OldEntity:PEntity;
-begin
-
- fLogSize:={$ifdef cpu64}IntLog264{$else}IntLog2{$endif}(fCountNonEmptyEntites)+1;
-
- fSize:=2 shl fLogSize;
-
- fCountNonEmptyEntites:=0;
-
- fCountDeletedEntites:=0;
-
- OldEntities:=fEntities;
-
- fEntities:=nil;
- SetLength(fEntities,fSize);
-
- for Index:=0 to length(fEntities)-1 do begin
-  fEntities[Index].State:=TEntity.Empty;
- end;
-
- if length(OldEntities)>0 then begin
-  try
-   for Index:=0 to length(OldEntities)-1 do begin
-    OldEntity:=@OldEntities[Index];
-    if OldEntity^.State=TEntity.Used then begin
-     Add(OldEntity^.Key,OldEntity^.Value);
-    end;
-{   Finalize(OldEntity^.Key);
-    Finalize(OldEntity^.Value);}
-   end;
-  finally
-   OldEntities:=nil;
-  end;
- end;
-
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.Add(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue):PEntity;
-begin
- repeat
-  while fCountNonEmptyEntites>=(1 shl fLogSize) do begin
-   Resize;
-  end;
-  result:=FindEntityForAdd(aKey);
-  if assigned(result) then begin
-   case result^.State of
-    TEntity.Empty:begin
-     inc(fCountNonEmptyEntites);
-    end;
-    TEntity.Deleted:begin
-     dec(fCountDeletedEntites);
-    end;
-    else begin
-    end;
-   end;
-   result^.State:=TEntity.Used;
-   result^.Key:=aKey;
-   result^.Value:=aValue;
-   break;
-  end else begin
-   Resize;
-  end;
- until false;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.Get(const aKey:TPasLLMHashMapKey;const aCreateIfNotExist:boolean):PEntity;
-var Value:TPasLLMHashMapValue;
-begin
- result:=FindEntity(aKey);
- if assigned(result) then begin
-  case result^.State of
-   TEntity.Used:begin
-   end;
-   else {TEntity.Empty,TEntity.Deleted:}begin
-    if aCreateIfNotExist then begin
-     Initialize(Value);
-     result:=Add(aKey,Value);
-    end else begin
-     result:=nil;
-    end;
-   end;
-  end;
- end else begin
-  result:=nil;
- end;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.TryGet(const aKey:TPasLLMHashMapKey;out aValue:TPasLLMHashMapValue):boolean;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) then begin
-  result:=Entity^.State=TEntity.Used;
-  if result then begin
-   aValue:=Entity^.Value;
-  end else begin
-   Initialize(aValue);
-  end;
- end else begin
-  result:=false;
- end;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.ExistKey(const aKey:TPasLLMHashMapKey):boolean;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) then begin
-  result:=Entity^.State=TEntity.Used;
- end else begin
-  result:=false;
- end;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.Delete(const aKey:TPasLLMHashMapKey):boolean;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) then begin
-  result:=Entity^.State=TEntity.Used;
-  if result then begin
-   Entity^.State:=TEntity.Deleted;
-   Finalize(Entity^.Key);
-   Finalize(Entity^.Value);
-   inc(fCountDeletedEntites);
-   if fCanShrink and (fSize>=8) and (fCountDeletedEntites>=((fSize+3) shr 2)) then begin
-    dec(fCountNonEmptyEntites,fCountDeletedEntites);
-    Resize;
-   end;
-  end;
- end else begin
-  result:=false;
- end;
-end;
-
-function TPasLLMStringHashMap<TPasLLMHashMapValue>.GetValue(const aKey:TPasLLMHashMapKey):TPasLLMHashMapValue;
-var Entity:PEntity;
-begin
- Entity:=FindEntity(aKey);
- if assigned(Entity) and (Entity^.State=TEntity.Used) then begin
-  result:=Entity^.Value;
- end else begin
-  result:=fDefaultValue;
- end;
-end;
-
-procedure TPasLLMStringHashMap<TPasLLMHashMapValue>.SetValue(const aKey:TPasLLMHashMapKey;const aValue:TPasLLMHashMapValue);
-begin
- Add(aKey,aValue);
-end;
-
 { TPasLLMStringTree }
 
 constructor TPasLLMStringTree.Create;
@@ -8158,15 +4192,15 @@ begin
   if aLength>=4 then begin
    pLast:=@PPasLLMUInt8Array(aKey)^[aLength-4];
 {$ifdef BIG_ENDIAN}   
-   a:=(Read32(p) shl 32) or Read32(pLast);
+   a:=(TPasLLMUInt64(Read32(p)) shl 32) or Read32(pLast);
 {$else}
-   a:=(PPasLLMUInt32(p)^ shl 32) or PPasLLMUInt32(pLast)^;
+   a:=(TPasLLMUInt64(PPasLLMUInt32(p)^) shl 32) or PPasLLMUInt32(pLast)^;
 {$endif}
    Delta:=(aLength and 24) shr (aLength shr 3);
 {$ifdef BIG_ENDIAN}
-   b:=(Read32(@PPasLLMUInt8Array(aKey)^[Delta]) shl 32) or Read32(@PPasLLMUInt8Array(aKey)^[aLength-Delta]);
+   b:=(TPasLLMUInt64(Read32(@PPasLLMUInt8Array(aKey)^[Delta])) shl 32) or Read32(@PPasLLMUInt8Array(aKey)^[(aLength-4)-Delta]);
 {$else}
-   b:=(PPasLLMUInt32(@PPasLLMUInt8Array(aKey)^[Delta])^ shl 32) or PPasLLMUInt32(@PPasLLMUInt8Array(aKey)^[aLength-Delta])^;
+   b:=(TPasLLMUInt64(PPasLLMUInt32(@PPasLLMUInt8Array(aKey)^[Delta])^) shl 32) or PPasLLMUInt32(@PPasLLMUInt8Array(aKey)^[(aLength-4)-Delta])^;
 {$endif}
   end else if aLength>0 then begin
 {$ifdef BIG_ENDIAN}  
@@ -8186,12 +4220,12 @@ begin
    See2:=aSeed;
    while i>=96 do begin
 {$ifdef BIG_ENDIAN}
-    aSeed:=Mix(Read64(p)^ xor Secret0,Read64(@PPasLLMUInt8Array(p)^[8])^ xor aSeed);
-    See1:=Mix(Read64(@PPasLLMUInt8Array(p)^[16])^ xor Secret1,Read64(@PPasLLMUInt8Array(p)^[24])^ xor See1);
-    See2:=Mix(Read64(@PPasLLMUInt8Array(p)^[32])^ xor Secret2,Read64(@PPasLLMUInt8Array(p)^[40])^ xor See2);
-    aSeed:=Mix(Read64(@PPasLLMUInt8Array(p)^[48])^ xor Secret0,Read64(@PPasLLMUInt8Array(p)^[56])^ xor aSeed);
-    See1:=Mix(Read64(@PPasLLMUInt8Array(p)^[64])^ xor Secret1,Read64(@PPasLLMUInt8Array(p)^[72])^ xor See1);
-    See2:=Mix(Read64(@PPasLLMUInt8Array(p)^[80])^ xor Secret2,Read64(@PPasLLMUInt8Array(p)^[88])^ xor See2);
+    aSeed:=Mix(Read64(p) xor Secret0,Read64(@PPasLLMUInt8Array(p)^[8]) xor aSeed);
+    See1:=Mix(Read64(@PPasLLMUInt8Array(p)^[16]) xor Secret1,Read64(@PPasLLMUInt8Array(p)^[24]) xor See1);
+    See2:=Mix(Read64(@PPasLLMUInt8Array(p)^[32]) xor Secret2,Read64(@PPasLLMUInt8Array(p)^[40]) xor See2);
+    aSeed:=Mix(Read64(@PPasLLMUInt8Array(p)^[48]) xor Secret0,Read64(@PPasLLMUInt8Array(p)^[56]) xor aSeed);
+    See1:=Mix(Read64(@PPasLLMUInt8Array(p)^[64]) xor Secret1,Read64(@PPasLLMUInt8Array(p)^[72]) xor See1);
+    See2:=Mix(Read64(@PPasLLMUInt8Array(p)^[80]) xor Secret2,Read64(@PPasLLMUInt8Array(p)^[88]) xor See2);
 {$else}
     aSeed:=Mix(PPasLLMUInt64(p)^ xor Secret0,PPasLLMUInt64(@PPasLLMUInt8Array(p)^[8])^ xor aSeed);
     See1:=Mix(PPasLLMUInt64(@PPasLLMUInt8Array(p)^[16])^ xor Secret1,PPasLLMUInt64(@PPasLLMUInt8Array(p)^[24])^ xor See1);
@@ -8205,9 +4239,9 @@ begin
    end;
    if i>=48 then begin
 {$ifdef BIG_ENDIAN}
-    aSeed:=Mix(Read64(p)^ xor Secret0,Read64(@PPasLLMUInt8Array(p)^[8])^ xor aSeed);
-    See1:=Mix(Read64(@PPasLLMUInt8Array(p)^[16])^ xor Secret1,Read64(@PPasLLMUInt8Array(p)^[24])^ xor See1);
-    See2:=Mix(Read64(@PPasLLMUInt8Array(p)^[32])^ xor Secret2,Read64(@PPasLLMUInt8Array(p)^[40])^ xor See2);
+    aSeed:=Mix(Read64(p) xor Secret0,Read64(@PPasLLMUInt8Array(p)^[8]) xor aSeed);
+    See1:=Mix(Read64(@PPasLLMUInt8Array(p)^[16]) xor Secret1,Read64(@PPasLLMUInt8Array(p)^[24]) xor See1);
+    See2:=Mix(Read64(@PPasLLMUInt8Array(p)^[32]) xor Secret2,Read64(@PPasLLMUInt8Array(p)^[40]) xor See2);
 {$else}
     aSeed:=Mix(PPasLLMUInt64(p)^ xor Secret0,PPasLLMUInt64(@PPasLLMUInt8Array(p)^[8])^ xor aSeed);
     See1:=Mix(PPasLLMUInt64(@PPasLLMUInt8Array(p)^[16])^ xor Secret1,PPasLLMUInt64(@PPasLLMUInt8Array(p)^[24])^ xor See1);
@@ -8220,9 +4254,9 @@ begin
   end;
   if i>16 then begin
 {$ifdef BIG_ENDIAN}
-   aSeed:=Mix(Read64(p)^ xor Secret2,Read64(@PPasLLMUInt8Array(p)^[8])^ xor aSeed xor Secret1);
+   aSeed:=Mix(Read64(p) xor Secret2,Read64(@PPasLLMUInt8Array(p)^[8]) xor aSeed xor Secret1);
    if i>32 then begin
-    aSeed:=Mix(Read64(@PPasLLMUInt8Array(p)^[16])^ xor Secret2,Read64(@PPasLLMUInt8Array(p)^[24])^ xor aSeed);
+    aSeed:=Mix(Read64(@PPasLLMUInt8Array(p)^[16]) xor Secret2,Read64(@PPasLLMUInt8Array(p)^[24]) xor aSeed);
    end;
 {$else}
    aSeed:=Mix(PPasLLMUInt64(p)^ xor Secret2,PPasLLMUInt64(@PPasLLMUInt8Array(p)^[8])^ xor aSeed xor Secret1);
@@ -8232,11 +4266,11 @@ begin
 {$endif}
   end;
 {$ifdef BIG_ENDIAN}
-  a:=Read64(@PPasLLMUInt8Array(aKey)^[i-16]);
-  b:=Read64(@PPasLLMUInt8Array(aKey)^[i-8]);
+  a:=Read64(@PPasLLMUInt8Array(aKey)^[aLength-16]);
+  b:=Read64(@PPasLLMUInt8Array(aKey)^[aLength-8]);
 {$else}
-  a:=PPasLLMUInt64(@PPasLLMUInt8Array(aKey)^[i-16])^;
-  b:=PPasLLMUInt64(@PPasLLMUInt8Array(aKey)^[i-8])^;
+  a:=PPasLLMUInt64(@PPasLLMUInt8Array(aKey)^[aLength-16])^;
+  b:=PPasLLMUInt64(@PPasLLMUInt8Array(aKey)^[aLength-8])^;
 {$endif}
  end;
  a:=a xor Secret1;
@@ -8312,5138 +4346,6 @@ begin
  fBeginOfStreamToken:=nil;
  fEndOfStreamToken:=nil;
  inherited Destroy;
-end;
-
-{ TPasLLMTensor }
-
-constructor TPasLLMTensor.Create(const aDim:TPasLLMInt32;const aDataType:TPasLLMTensorDataType);
-var DataTypeData:PPasLLMDataTypeData;
-begin
- inherited Create;
-
- fDataType:=aDataType;
-
- fSize:=aDim; // Set the size to the given dimension
-
- DataTypeData:=@PasLLMTensorDataTypes[fDataType];
- if DataTypeData^.GroupSize<>0 then begin
-  fDataSize:=(fSize div DataTypeData^.GroupSize)*DataTypeData^.GroupBytes;
- end else begin
-  fDataSize:=0;
- end;
-
- if fDataSize>0 then begin
-  fAllocated:=true; // We allocated the quantized tensor
-  GetMem(fValues,fDataSize); // Allocate the quantized values
-  FillChar(fValues^,fDataSize,#0);
- end else begin
-  fAllocated:=false;
-  fValues:=nil;
- end;
-
-end;
-
-constructor TPasLLMTensor.Create(const aQ:PPasLLMInt8Array;const aSize:TPasLLMSizeInt;const aDataType:TPasLLMTensorDataType);
-var DataTypeData:PPasLLMDataTypeData;
-begin
- inherited Create;
-
- fDataType:=aDataType;
-
- fSize:=aSize; // Set the size to the given size
-
- DataTypeData:=@PasLLMTensorDataTypes[fDataType];
- if DataTypeData^.GroupSize<>0 then begin
-  fDataSize:=(fSize div DataTypeData^.GroupSize)*DataTypeData^.GroupBytes;
- end else begin
-  fDataSize:=0;
- end;
-
- fAllocated:=false; // We did not allocate the quantized tensor, it was passed in
-
- fValues:=aQ; // Set the quantized values to the given pointer
-
-end;
-
-constructor TPasLLMTensor.Create(const aRawPointer:Pointer;const aDataType:TPasLLMTensorDataType;const aDimensions:array of TPasLLMSizeInt);
-var Index,Dimension:TPasLLMSizeInt;
-    DataTypeData:PPasLLMDataTypeData;
-begin
- inherited Create;
-
- fDataType:=aDataType;
-
- fAllocated:=false;
-
- if length(aDimensions)>0 then begin
-  fSize:=1;
-  for Index:=0 to length(aDimensions)-1 do begin
-   Dimension:=aDimensions[Index];
-   if Dimension>0 then begin
-    fSize:=fSize*Dimension;
-   end;
-  end;
- end else begin
-  fSize:=0;
- end;
-
- DataTypeData:=@PasLLMTensorDataTypes[fDataType];
- if DataTypeData^.GroupSize<>0 then begin
-  fDataSize:=(fSize div DataTypeData^.GroupSize)*DataTypeData^.GroupBytes;
- end else begin
-  fDataSize:=0;
- end;
-
- fValues:=aRawPointer;
-
-end;
-
-destructor TPasLLMTensor.Destroy;
-begin
- if fAllocated then begin
-  FreeMem(fValues); // Free the quantized values if we allocated them
- end;
- fValues:=nil;
- inherited Destroy;
-end;
-
-procedure TPasLLMTensor.Reset;
-begin
- if fAllocated then begin
-  FillChar(fValues^,fDataSize,#0);
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2 and F16C
-procedure AMD64DequantizeQ3F8(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign32xUInt8=record
-      Values:array[0..31] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign4xUInt32=record
-      Values:array[0..3] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI1_0:TAlign32xUInt8=(Values:(0,1,4,5,8,9,12,13,0,0,0,0,0,0,0,0,16,17,20,21,24,25,28,29,0,0,0,0,0,0,0,0));
-      LCPI1_1:TPasLLMUInt32=TPasLLMUInt32($be800000);
-      LCPI1_2:TPasLLMUInt32=TPasLLMUInt32(7);
-      LCPI1_3:TPasLLMUInt32=TPasLLMUInt32(4294967292);
-      LCPI1_4:TAlign4xUInt32=(Values:(8,11,14,17));
-      LCPI1_6:TAlign4xUInt32=(Values:(20,23,0,0));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB1_9
-  push rsi
-  sub rsp, 256
-  vmovaps dqword ptr [rsp + 240], xmm15
-  vmovaps dqword ptr [rsp + 224], xmm14
-  vmovaps dqword ptr [rsp + 208], xmm13
-  vmovaps dqword ptr [rsp + 192], xmm12
-  vmovaps dqword ptr [rsp + 176], xmm11
-  vmovaps dqword ptr [rsp + 160], xmm10
-  vmovaps dqword ptr [rsp + 144], xmm9
-  vmovaps dqword ptr [rsp + 128], xmm8
-  vmovaps dqword ptr [rsp + 112], xmm7
-  vmovaps dqword ptr [rsp + 96], xmm6
-  mov eax, r8d
-  cmp r8d, 57
-  jae @LBB1_3
-  xor r8d, r8d
-  jmp @LBB1_6
-@LBB1_3:
-  lea r9, [rax - 1]
-  shr r9, 3
-  inc r9
-  mov r10, r9
-  and r10, -8
-  lea r8, [8*r10]
-  xor r11d, r11d
-  vpbroadcastd ymm1, dword ptr [rip + LCPI1_2]
-  vpbroadcastd ymm3, dword ptr [rip + LCPI1_3]
-  mov rsi, rcx
-@LBB1_4:
-  vmovdqu ymm0, yword ptr [rdx + 4*r11]
-  vpshufb ymm4, ymm0, yword ptr [rip + LCPI1_0]
-  vpermq ymm4, ymm4, 232
-  vpsllw xmm4, xmm4, 8
-  vcvtph2ps ymm4, xmm4
-  vbroadcastss ymm2, dword ptr [rip + LCPI1_1]
-  vmulps ymm8, ymm4, ymm2
-  vpsrld ymm4, ymm0, 26
-  vpand ymm6, ymm4, ymm1
-  vpsrld ymm7, ymm0, 29
-  vpsrld ymm4, ymm0, 20
-  vpsrld ymm5, ymm0, 23
-  vpand ymm5, ymm5, ymm1
-  vpand ymm4, ymm4, ymm1
-  vpaddd ymm4, ymm4, ymm3
-  vpaddd ymm5, ymm5, ymm3
-  vcvtdq2ps ymm5, ymm5
-  vcvtdq2ps ymm4, ymm4
-  vmulps ymm4, ymm8, ymm4
-  vmulps ymm5, ymm8, ymm5
-  vpaddd ymm7, ymm7, ymm3
-  vpaddd ymm6, ymm6, ymm3
-  vcvtdq2ps ymm9, ymm6
-  vcvtdq2ps ymm6, ymm7
-  vmulps ymm6, ymm8, ymm6
-  vmulps ymm7, ymm8, ymm9
-  vpsrld ymm9, ymm0, 14
-  vpsrld ymm10, ymm0, 17
-  vpsrld ymm11, ymm0, 8
-  vpsrld ymm0, ymm0, 11
-  vpand ymm0, ymm0, ymm1
-  vpand ymm11, ymm11, ymm1
-  vpand ymm10, ymm10, ymm1
-  vpand ymm9, ymm9, ymm1
-  vpaddd ymm9, ymm9, ymm3
-  vpaddd ymm10, ymm10, ymm3
-  vpaddd ymm11, ymm11, ymm3
-  vpaddd ymm0, ymm0, ymm3
-  vcvtdq2ps ymm0, ymm0
-  vcvtdq2ps ymm11, ymm11
-  vcvtdq2ps ymm10, ymm10
-  vcvtdq2ps ymm9, ymm9
-  vmulps ymm9, ymm8, ymm9
-  vmulps ymm10, ymm8, ymm10
-  vmulps ymm11, ymm8, ymm11
-  vmulps ymm12, ymm8, ymm0
-  vunpcklps ymm0, ymm7, ymm6
-  vshufps ymm8, ymm5, ymm4, 17
-  vshufps ymm0, ymm8, ymm0, 226
-  vshufps ymm8, ymm12, ymm11, 17
-  vextractf128 xmm8, ymm8, 1
-  vshufps ymm13, ymm10, ymm9, 17
-  vshufps ymm13, ymm13, ymm13, 226
-  vpermpd ymm13, ymm13, 170
-  vshufps xmm8, xmm8, xmm13, 226
-  vblendps ymm0, ymm0, ymm8, 15
-  vmovups yword ptr [rsp + 64], ymm0
-  vunpckhps ymm0, ymm7, ymm6
-  vshufps ymm13, ymm5, ymm4, 51
-  vshufps ymm0, ymm13, ymm0, 226
-  vshufps ymm13, ymm12, ymm11, 51
-  vextractf128 xmm13, ymm13, 1
-  vshufps ymm14, ymm10, ymm9, 51
-  vshufps ymm14, ymm14, ymm14, 226
-  vpermpd ymm14, ymm14, 170
-  vshufps xmm13, xmm13, xmm14, 226
-  vblendps ymm0, ymm0, ymm13, 15
-  vmovups yword ptr [rsp + 32], ymm0
-  vmovlhps xmm0, xmm10, xmm9
-  vunpcklps xmm14, xmm11, xmm12
-  vshufps xmm0, xmm14, xmm0, 36
-  vunpcklps xmm14, xmm4, xmm5
-  vinsertf128 ymm14, ymm0, xmm14, 1
-  vmovlhps xmm15, xmm6, xmm7
-  vshufps xmm15, xmm15, xmm15, 36
-  vinsertf128 ymm15, ymm0, xmm15, 1
-  vblendps ymm14, ymm14, ymm15, 192
-  vblendps ymm0, ymm14, ymm0, 15
-  vmovups yword ptr [rsp], ymm0
-  vunpckhps xmm0, xmm9, xmm10
-  vshufps xmm15, xmm12, xmm11, 51
-  vshufps xmm0, xmm15, xmm0, 226
-  vunpckhps xmm15, xmm7, xmm6
-  vinsertf128 ymm15, ymm0, xmm15, 1
-  vshufps xmm2, xmm5, xmm4, 51
-  vshufps xmm2, xmm2, xmm2, 226
-  vinsertf128 ymm2, ymm0, xmm2, 1
-  vblendps ymm2, ymm2, ymm15, 192
-  vblendps ymm15, ymm2, ymm0, 15
-  vunpcklpd ymm0, ymm6, ymm7
-  vunpcklps ymm2, ymm4, ymm5
-  vshufps ymm0, ymm2, ymm0, 36
-  vunpcklps ymm2, ymm11, ymm12
-  vextractf128 xmm2, ymm2, 1
-  vunpcklps ymm8, ymm9, ymm10
-  vpermpd ymm8, ymm8, 170
-  vblendps xmm2, xmm8, xmm2, 3
-  vblendps ymm0, ymm0, ymm2, 15
-  vunpckhpd ymm2, ymm6, ymm7
-  vunpckhps ymm8, ymm4, ymm5
-  vshufps ymm2, ymm8, ymm2, 36
-  vunpckhps ymm8, ymm11, ymm12
-  vextractf128 xmm8, ymm8, 1
-  vunpckhps ymm13, ymm9, ymm10
-  vpermpd ymm13, ymm13, 170
-  vblendps xmm8, xmm13, xmm8, 3
-  vblendps ymm2, ymm2, ymm8, 15
-  vinsertps xmm8, xmm12, xmm11, 76
-  vunpcklps xmm13, xmm9, xmm10
-  vblendps xmm8, xmm13, xmm8, 3
-  vunpcklps xmm13, xmm7, xmm6
-  vinsertf128 ymm13, ymm0, xmm13, 1
-  vinsertps xmm14, xmm5, xmm4, 76
-  vinsertf128 ymm14, ymm0, xmm14, 1
-  vblendps ymm13, ymm14, ymm13, 192
-  vblendps ymm8, ymm13, ymm8, 15
-  vunpckhps xmm11, xmm11, xmm12
-  vinsertps xmm9, xmm9, xmm10, 179
-  vblendps xmm9, xmm9, xmm11, 3
-  vinsertps xmm6, xmm7, xmm6, 179
-  vunpckhps xmm4, xmm4, xmm5
-  vinsertf128 ymm5, ymm0, xmm6, 1
-  vinsertf128 ymm4, ymm0, xmm4, 1
-  vblendps ymm4, ymm4, ymm5, 192
-  vblendps ymm4, ymm4, ymm9, 15
-  vmovups yword ptr [rsi + 64], ymm4
-  vmovups yword ptr [rsi + 32], ymm8
-  vmovups yword ptr [rsi + 192], ymm2
-  vmovups yword ptr [rsi + 128], ymm0
-  vmovups yword ptr [rsi + 96], ymm15
-  vmovups ymm0, yword ptr [rsp]
-  vmovups yword ptr [rsi], ymm0
-  vmovups ymm0, yword ptr [rsp + 32]
-  vmovups yword ptr [rsi + 224], ymm0
-  vmovups ymm0, yword ptr [rsp + 64]
-  vmovups yword ptr [rsi + 160], ymm0
-  add r11, 8
-  add rsi, 256
-  cmp r10, r11
-  jne @LBB1_4
-  cmp r9, r10
-  je @LBB1_8
-@LBB1_6:
-  mov r9, r8
-  shr r9, 1
-  add rdx, r9
-  vmovss xmm0, dword ptr [rip + LCPI1_1]
-  vmovdqu xmm1, dqword ptr [rip + LCPI1_4]
-  vmovq xmm2, qword ptr [rip + LCPI1_6]
-  vpbroadcastd ymm3, dword ptr [rip + LCPI1_2]
-  vpbroadcastd ymm4, dword ptr [rip + LCPI1_3]
-@LBB1_7:
-  mov r9d, dword ptr [rdx]
-  vmovd xmm5, r9d
-  vpbroadcastd ymm5, xmm5
-  vpslld xmm6, xmm5, 8
-  vcvtph2ps xmm6, xmm6
-  vmulss xmm6, xmm6, xmm0
-  shr r9d, 26
-  vpsrlvd xmm7, xmm5, xmm1
-  vpsrlvd xmm8, xmm5, xmm2
-  vmovd xmm9, r9d
-  vpbroadcastd ymm9, xmm9
-  vpblendd ymm7, ymm9, ymm7, 15
-  vpbroadcastq ymm8, xmm8
-  vpblendd ymm7, ymm7, ymm8, 48
-  vpand ymm7, ymm7, ymm3
-  vpsrld ymm5, ymm5, 29
-  vpblendd ymm5, ymm7, ymm5, 128
-  vpaddd ymm5, ymm5, ymm4
-  vcvtdq2ps ymm5, ymm5
-  vbroadcastss ymm6, xmm6
-  vmulps ymm5, ymm6, ymm5
-  vmovups yword ptr [rcx + 4*r8], ymm5
-  add r8, 8
-  add rdx, 4
-  cmp r8, rax
-  jb @LBB1_7
-@LBB1_8:
-  vmovaps xmm6, dqword ptr [rsp + 96]
-  vmovaps xmm7, dqword ptr [rsp + 112]
-  vmovaps xmm8, dqword ptr [rsp + 128]
-  vmovaps xmm9, dqword ptr [rsp + 144]
-  vmovaps xmm10, dqword ptr [rsp + 160]
-  vmovaps xmm11, dqword ptr [rsp + 176]
-  vmovaps xmm12, dqword ptr [rsp + 192]
-  vmovaps xmm13, dqword ptr [rsp + 208]
-  vmovaps xmm14, dqword ptr [rsp + 224]
-  vmovaps xmm15, dqword ptr [rsp + 240]
-  add rsp, 256
-  pop rsi
-@LBB1_9:
-  vzeroupper
- end;
-{$endif}
-
-procedure PascalDequantizeQ3F8(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index,BaseIndex:TPasLLMSizeInt;
-    QValue:TPasLLMUInt32;
-    Scale:TPasLLMFloat;
-begin
- for Index:=0 to (aCount shr 3)-1 do begin
-  QValue:=PPasLLMUInt32Array(aQ)^[Index];
-  BaseIndex:=Index shl 3;
-  Scale:=FP8E5M2ToFloat32Table[QValue and $ff]*-0.25;
-  PPasLLMFloatArray(aX)^[BaseIndex+0]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(0*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+1]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(1*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+2]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(2*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+3]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(3*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+4]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(4*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+5]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(5*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+6]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(6*3)))) and $7)-4)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+7]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(7*3)))) and $7)-4)*Scale;
- end;
-end;
-
-procedure PascalDequantizeQ6F16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index,BaseIndex:TPasLLMSizeInt;
-    QValue:TPasLLMUInt64;
-    Scale:TPasLLMFloat;
-begin
- for Index:=0 to (aCount shr 3)-1 do begin
-  QValue:=PPasLLMUInt64Array(aQ)^[Index];
-  BaseIndex:=Index shl 3;
-  Scale:=ConvertFloat16ToFloat32(QValue and $ffff)*-0.03125;
-  PPasLLMFloatArray(aX)^[BaseIndex+0]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(0*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+1]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(1*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+2]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(2*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+3]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(3*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+4]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(4*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+5]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(5*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+6]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(6*6)))) and $3f)-32)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+7]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (16+(7*6)))) and $3f)-32)*Scale;
- end;
-end;
-
-procedure PascalDequantizeQ7F8(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index,BaseIndex:TPasLLMSizeInt;
-    QValue:TPasLLMUInt64;
-    Scale:TPasLLMFloat;
-begin
- for Index:=0 to (aCount shr 3)-1 do begin
-  QValue:=PPasLLMUInt64Array(aQ)^[Index];
-  BaseIndex:=Index shl 3;
-  Scale:=FP8E5M2ToFloat32Table[QValue and $ff]*-0.015625;
-  PPasLLMFloatArray(aX)^[BaseIndex+0]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(0*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+1]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(1*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+2]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(2*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+3]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(3*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+4]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(4*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+5]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(5*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+6]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(6*7)))) and $7f)-64)*Scale;
-  PPasLLMFloatArray(aX)^[BaseIndex+7]:=((TPasLLMInt32(TPasLLMUInt32(QValue shr (8+(7*7)))) and $7f)-64)*Scale;
- end;
-end;
-
-procedure PascalDequantizeF8E4M3(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  PPasLLMFloatArray(aX)^[Index]:=FP8E4M3ToFloat32Table[PPasLLMUInt8Array(aQ)^[Index]];
- end;
-end; 
-
-{$ifdef cpuamd64}
-procedure AMD64DequantizeQ40(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- cmp r8d, 31
- jle @L11
- sub rsp, 104
- mov eax, 252645135
- mov r9, rcx
- sar r8d, 5
- vmovaps dqword ptr [rsp+16], xmm7
- vmovd xmm7, eax
- mov rcx, rdx
- xor r10d, r10d
- mov eax, -117901064
- vmovaps dqword ptr [rsp], xmm6
- vxorps xmm4, xmm4, xmm4
- vpbroadcastd xmm7, xmm7
- vmovd xmm6, eax
- vmovaps dqword ptr [rsp+32], xmm8
- vmovaps dqword ptr [rsp+48], xmm9
- vpbroadcastd xmm6, xmm6
- vmovaps dqword ptr [rsp+64], xmm10
- vmovaps dqword ptr [rsp+80], xmm11
- jmp @L6
-@L7:
- vmovdqu xmm1, dqword ptr [rcx]
- vbroadcastss xmm2, xmm0
- add r10d, 1
- add rcx, 18
- vpsrlw xmm0, xmm1, 4
- vpand xmm1, xmm1, xmm7
- vpand xmm0, xmm7, xmm0
- vpaddb xmm1, xmm1, xmm6
- vpaddb xmm0, xmm0, xmm6
- vpmovsxbw xmm10, xmm1
- vpmovsxbw xmm3, xmm0
- vpsrldq xmm0, xmm0, 8
- vpmovsxwd xmm11, xmm10
- vpmovsxbw xmm0, xmm0
- vpsrldq xmm1, xmm1, 8
- vpmovsxwd xmm8, xmm3
- vcvtdq2ps xmm11, xmm11
- vpmovsxwd xmm5, xmm0
- vpsrldq xmm9, xmm0, 8
- vpmovsxbw xmm0, xmm1
- vcvtdq2ps xmm8, xmm8
- vpsrldq xmm1, xmm10, 8
- vpsrldq xmm3, xmm3, 8
- vpmovsxwd xmm10, xmm0
- vcvtdq2ps xmm5, xmm5
- vmulps xmm8, xmm8, xmm2
- vpmovsxwd xmm3, xmm3
- vpmovsxwd xmm1, xmm1
- vcvtdq2ps xmm10, xmm10
- vmulps xmm11, xmm11, xmm2
- vpsrldq xmm0, xmm0, 8
- vcvtdq2ps xmm3, xmm3
- vcvtdq2ps xmm1, xmm1
- vmulps xmm3, xmm3, xmm2
- vpmovsxwd xmm9, xmm9
- vpmovsxwd xmm0, xmm0
- vmulps xmm1, xmm1, xmm2
- vcvtdq2ps xmm9, xmm9
- vcvtdq2ps xmm0, xmm0
- vmulps xmm5, xmm5, xmm2
- vmulps xmm10, xmm10, xmm2
- vmulps xmm9, xmm9, xmm2
- vmulps xmm0, xmm0, xmm2
- vunpcklps xmm2, xmm11, xmm8
- vunpckhps xmm11, xmm11, xmm8
- vmovups dqword ptr [rax], xmm2
- vunpcklps xmm2, xmm1, xmm3
- vunpckhps xmm1, xmm1, xmm3
- vmovups dqword ptr [rax+48], xmm1
- vunpcklps xmm1, xmm10, xmm5
- vunpckhps xmm10, xmm10, xmm5
- vmovups dqword ptr [rax+16], xmm11
- vmovups dqword ptr [rax+64], xmm1
- vunpcklps xmm1, xmm0, xmm9
- vunpckhps xmm0, xmm0, xmm9
- vmovups dqword ptr [rax+32], xmm2
- vmovups dqword ptr [rax+80], xmm10
- vmovups dqword ptr [rax+96], xmm1
- vmovups dqword ptr [rax+112], xmm0
- cmp r8d, r10d
- jle @L15
-@L6:
- vpxor xmm5, xmm5, xmm5
- vpinsrw xmm0, xmm5, word ptr [rcx+16], 0
- lea rdx, [rcx+16]
- mov rax, r9
- sub r9, -128
- vcvtph2ps xmm0, xmm0
- cmp rax, rdx
- jnb @L7
- cmp rcx, r9
- jnb @L7
- movzx edx, byte ptr [rcx]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+4], xmm1
- movzx edx, byte ptr [rcx+1]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+8], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+12], xmm1
- movzx edx, byte ptr [rcx+2]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+16], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+20], xmm1
- movzx edx, byte ptr [rcx+3]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+24], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+28], xmm1
- movzx edx, byte ptr [rcx+4]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+32], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+36], xmm1
- movzx edx, byte ptr [rcx+5]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+40], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+44], xmm1
- movzx edx, byte ptr [rcx+6]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+48], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+52], xmm1
- movzx edx, byte ptr [rcx+7]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+56], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+60], xmm1
- movzx edx, byte ptr [rcx+8]
- mov r11d, edx
- and r11d, 15
- shr dl, 4
- sub r11d, 8
- movzx edx, dl
- vcvtsi2ss xmm1, xmm4, r11d
- sub edx, 8
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+64], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+68], xmm1
- movzx edx, byte ptr [rcx+9]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+72], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+76], xmm1
- movzx edx, byte ptr [rcx+10]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+80], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+84], xmm1
- movzx edx, byte ptr [rcx+11]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+88], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+92], xmm1
- movzx edx, byte ptr [rcx+12]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+96], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+100], xmm1
- movzx edx, byte ptr [rcx+13]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+104], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+108], xmm1
- movzx edx, byte ptr [rcx+14]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+112], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+116], xmm1
- movzx edx, byte ptr [rcx+15]
- mov r11d, edx
- shr dl, 4
- and r11d, 15
- movzx edx, dl
- sub r11d, 8
- sub edx, 8
- add r10d, 1
- add rcx, 18
- vcvtsi2ss xmm1, xmm4, r11d
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+120], xmm1
- vcvtsi2ss xmm1, xmm4, edx
- vmulss xmm1, xmm1, xmm0
- vmovss dword ptr [rax+124], xmm1
- cmp r8d, r10d
- jg @L6
-@L15:
- vmovaps xmm6, dqword ptr [rsp]
- vmovaps xmm7, dqword ptr [rsp+16]
- vmovaps xmm8, dqword ptr [rsp+32]
- vmovaps xmm9, dqword ptr [rsp+48]
- vmovaps xmm10, dqword ptr [rsp+64]
- vmovaps xmm11, dqword ptr [rsp+80]
- add rsp, 104
-@L11:
-end;
-{$endif}
-
-procedure PascalDequantizeQ40(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      HalfGroupSize=GroupSize shr 1; // Half group size for quantization
-var CountGroups,GroupIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloat;
-    QGroup:PPasLLMUInt8Array;
-    QValue:TPasLLMUInt8;
-    Scale:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize;
- for GroupIndex:=0 to CountGroups-1 do begin
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*(HalfGroupSize+2)]);
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@QGroup^[HalfGroupSize]))^);
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[GroupIndex*GroupSize]);
-  for Index:=0 to HalfGroupSize-1 do begin
-   QValue:=QGroup^[Index];
-   XGroup^:=(((TPasLLMInt8(QValue and $f))-8)*Scale); inc(XGroup);
-   XGroup^:=(((TPasLLMInt8(QValue shr 4))-8)*Scale); inc(XGroup);
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DequantizeQ40NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};    
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_2:TAlign16xUInt8=(Values:(129,129,155,178,199,217,233,246,0,10,23,39,57,78,101,127));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 40
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  add rcx, 96
-  shr r8d, 4
-  and r8d, -2
-  lea rax, [r8 + 8*r8]
-  xor r8d, r8d
-  vmovd xmm0, dword ptr [rip + LCPI0_0]
-  vmovdqu xmm1, dqword ptr [rip + LCPI0_1]
-  vmovdqu xmm2, dqword ptr [rip + LCPI0_2]
-@LBB0_2:
-  vpinsrw xmm3, xmm0, word ptr [rdx + r8 + 16], 0
-  vcvtph2ps xmm3, xmm3
-  vmulss xmm3, xmm3, xmm0
-  vbroadcastss ymm3, xmm3
-  vmovdqu xmm4, dqword ptr [rdx + r8]
-  vpsrlw xmm5, xmm4, 4
-  vpand xmm4, xmm4, xmm1
-  vpshufb xmm4, xmm2, xmm4
-  vpand xmm5, xmm5, xmm1
-  vpshufb xmm5, xmm2, xmm5
-  vpunpcklbw xmm6, xmm4, xmm5
-  vpunpckhbw xmm4, xmm4, xmm5
-  vpmovsxbw ymm5, xmm6
-  vpmovsxbw ymm4, xmm4
-  vpmovsxwd ymm6, xmm5
-  vcvtdq2ps ymm6, ymm6
-  vextracti128 xmm5, ymm5, 1
-  vpmovsxwd ymm5, xmm5
-  vcvtdq2ps ymm5, ymm5
-  vpmovsxwd ymm7, xmm4
-  vcvtdq2ps ymm7, ymm7
-  vextracti128 xmm4, ymm4, 1
-  vpmovsxwd ymm4, xmm4
-  vcvtdq2ps ymm4, ymm4
-  vmulps ymm6, ymm3, ymm6
-  vmovups yword ptr [rcx - 96], ymm6
-  vmulps ymm5, ymm3, ymm5
-  vmovups yword ptr [rcx - 64], ymm5
-  vmulps ymm5, ymm3, ymm7
-  vmovups yword ptr [rcx - 32], ymm5
-  vmulps ymm3, ymm3, ymm4
-  vmovups yword ptr [rcx], ymm3
-  sub rcx, -128
-  add r8, 18
-  cmp rax, r8
-  jne @LBB0_2
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  add rsp, 40
-@LBB0_4:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDequantizeQ40NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      HalfGroupSize=GroupSize shr 1; // Half group size for quantization
-var CountGroups,GroupIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloat;
-    QGroup:PPasLLMUInt8Array;
-    QValue:TPasLLMUInt8;
-    Scale:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize;
- for GroupIndex:=0 to CountGroups-1 do begin
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*(HalfGroupSize+2)]);
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@QGroup^[HalfGroupSize]))^)*Q40NLInverseScale;
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[GroupIndex*GroupSize]);
-  for Index:=0 to HalfGroupSize-1 do begin
-   QValue:=QGroup^[Index];
-   XGroup^:=Q40NLLookUpTable[QValue and $f]*Scale; inc(XGroup);
-   XGroup^:=Q40NLLookUpTable[QValue shr 4]*Scale; inc(XGroup);
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DequantizeQ41NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif}; 
-     TAlign16xInt8=record
-      Values:array[0..15] of TPasLLMInt8;
-     end {$ifndef fpc}align 16{$endif};    
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_2:TAlign16xInt8=(Values:(-127,-127,-93,-65,-41,-23,-10,-3,0,3,10,23,41,65,93,127));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 40
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  add rcx, 96
-  shr r8d, 4
-  and r8d, -2
-  lea rax, [r8 + 8*r8]
-  xor r8d, r8d
-  vmovd xmm0, dword ptr [rip + LCPI0_0]
-  vmovdqu xmm1, dqword ptr [rip + LCPI0_1]
-  vmovdqu xmm2, dqword ptr [rip + LCPI0_2]
-@LBB0_2:
-  vpinsrw xmm3, xmm0, word ptr [rdx + r8 + 16], 0
-  vcvtph2ps xmm3, xmm3
-  vmulss xmm3, xmm3, xmm0
-  vbroadcastss ymm3, xmm3
-  vmovdqu xmm4, dqword ptr [rdx + r8]
-  vpsrlw xmm5, xmm4, 4
-  vpand xmm4, xmm4, xmm1
-  vpshufb xmm4, xmm2, xmm4
-  vpand xmm5, xmm5, xmm1
-  vpshufb xmm5, xmm2, xmm5
-  vpunpcklbw xmm6, xmm4, xmm5
-  vpunpckhbw xmm4, xmm4, xmm5
-  vpmovsxbw ymm5, xmm6
-  vpmovsxbw ymm4, xmm4
-  vpmovsxwd ymm6, xmm5
-  vcvtdq2ps ymm6, ymm6
-  vextracti128 xmm5, ymm5, 1
-  vpmovsxwd ymm5, xmm5
-  vcvtdq2ps ymm5, ymm5
-  vpmovsxwd ymm7, xmm4
-  vcvtdq2ps ymm7, ymm7
-  vextracti128 xmm4, ymm4, 1
-  vpmovsxwd ymm4, xmm4
-  vcvtdq2ps ymm4, ymm4
-  vmulps ymm6, ymm3, ymm6
-  vmovups yword ptr [rcx - 96], ymm6
-  vmulps ymm5, ymm3, ymm5
-  vmovups yword ptr [rcx - 64], ymm5
-  vmulps ymm5, ymm3, ymm7
-  vmovups yword ptr [rcx - 32], ymm5
-  vmulps ymm3, ymm3, ymm4
-  vmovups yword ptr [rcx], ymm3
-  sub rcx, -128
-  add r8, 18
-  cmp rax, r8
-  jne @LBB0_2
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  add rsp, 40
-@LBB0_4:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDequantizeQ41NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      HalfGroupSize=GroupSize shr 1; // Half group size for quantization
-var CountGroups,GroupIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloat;
-    QGroup:PPasLLMUInt8Array;
-    QValue:TPasLLMUInt8;
-    Scale:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize;
- for GroupIndex:=0 to CountGroups-1 do begin
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*(HalfGroupSize+2)]);
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@QGroup^[HalfGroupSize]))^)*Q41NLInverseScale;
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[GroupIndex*GroupSize]);
-  for Index:=0 to HalfGroupSize-1 do begin
-   QValue:=QGroup^[Index];
-   XGroup^:=Q41NLLookUpTable[QValue and $f]*Scale; inc(XGroup);
-   XGroup^:=Q41NLLookUpTable[QValue shr 4]*Scale; inc(XGroup);
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DequantizeQ42NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif}; 
-     TAlign16xInt8=record
-      Values:array[0..15] of TPasLLMInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925); // 0.145
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff); // mask for andps
-      LCPI0_2:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_6:TPasLLMUInt8=TPasLLMUInt8(248); // 15 for addition
-{$ifdef fpc}{$pop}{$endif}     
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 136
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  add rcx, 96
-  shr r8d, 4
-  and r8d, -2
-  lea rax, [r8 + 8*r8]
-  xor r8d, r8d
-  vmovss xmm0, dword ptr [rip + LCPI0_0]
-  vmovss xmm1, dword ptr [rip + LCPI0_1]
-  vmovdqu xmm2, dqword ptr [rip + LCPI0_2]
-  vpbroadcastb ymm3, byte ptr [rip + LCPI0_6]
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_5]
-@LBB0_2:
-  movsx r9d, byte ptr [rdx + r8 + 17]
-  vcvtsi2ss xmm6, xmm15, r9d
-  vmulss xmm6, xmm6, xmm0
-  vbroadcastss ymm7, xmm6
-  vsubss xmm6, xmm1, xmm6
-  vbroadcastss ymm6, xmm6
-  vmovdqu xmm8, dqword ptr [rdx + r8]
-  vpsrlw xmm9, xmm8, 4
-  vpand xmm8, xmm8, xmm2
-  vpand xmm9, xmm9, xmm2
-  vpunpckhbw xmm10, xmm8, xmm9
-  vpunpcklbw xmm8, xmm8, xmm9
-  vinserti128 ymm8, ymm8, xmm10, 1
-  vpaddb ymm8, ymm8, ymm3
-  vextracti128 xmm9, ymm8, 1
-  vpshufd xmm10, xmm8, 238
-  vpmovsxbd ymm8, xmm8
-  vcvtdq2ps ymm8, ymm8
-  vpmovsxbd ymm10, xmm10
-  vcvtdq2ps ymm10, ymm10
-  vpmovsxbd ymm11, xmm9
-  vcvtdq2ps ymm11, ymm11
-  vmulps ymm8, ymm8, ymm4
-  vmulps ymm10, ymm10, ymm4
-  vmulps ymm11, ymm11, ymm4
-  vandps ymm12, ymm8, ymm5
-  vmulps ymm13, ymm8, ymm7
-  vmulps ymm12, ymm13, ymm12
-  vandps ymm13, ymm10, ymm5
-  vfmadd231ps ymm12, ymm6, ymm8
-  vmulps ymm8, ymm10, ymm7
-  vmulps ymm8, ymm8, ymm13
-  vandps ymm13, ymm11, ymm5
-  vfmadd231ps ymm8, ymm6, ymm10
-  vmulps ymm10, ymm11, ymm7
-  vmulps ymm10, ymm10, ymm13
-  vpshufd xmm9, xmm9, 238
-  vpmovsxbd ymm9, xmm9
-  vcvtdq2ps ymm9, ymm9
-  vmulps ymm9, ymm9, ymm4
-  vfmadd231ps ymm10, ymm6, ymm11
-  vandps ymm11, ymm9, ymm5
-  vmulps ymm7, ymm9, ymm7
-  vmulps ymm7, ymm11, ymm7
-  vfmadd231ps ymm7, ymm6, ymm9
-  movzx r9d, byte ptr [rdx + r8 + 16]
-  vmovd xmm6, r9d
-  vpslld xmm6, xmm6, 8
-  vcvtph2ps xmm6, xmm6
-  vbroadcastss ymm6, xmm6
-  vmulps ymm9, ymm12, ymm6
-  vmulps ymm8, ymm8, ymm6
-  vmulps ymm10, ymm10, ymm6
-  vmulps ymm6, ymm7, ymm6
-  vmovups yword ptr [rcx - 96], ymm9
-  vmovups yword ptr [rcx - 64], ymm8
-  vmovups yword ptr [rcx - 32], ymm10
-  vmovups yword ptr [rcx], ymm6
-  sub rcx, -128
-  add r8, 18
-  cmp rax, r8
-  jne @LBB0_2
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  add rsp, 136
-@LBB0_4:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDequantizeQ42NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      HalfGroupSize=GroupSize shr 1; // Half group size for quantization
-      OneOver127=1.0/127.0;
-var CountGroups,GroupIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloat;
-    QGroup:PPasLLMUInt8Array;
-    QValue:TPasLLMUInt8;
-    QScale,QCurve:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize;
- for GroupIndex:=0 to CountGroups-1 do begin
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*(HalfGroupSize+2)]);
-  QScale:=FP8E5M2ToFloat32Table[PPasLLMUInt8(Pointer(@QGroup^[HalfGroupSize]))^];
-  QCurve:=PPasLLMInt8(Pointer(@QGroup^[HalfGroupSize+1]))^*OneOver127;
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[GroupIndex*GroupSize]);
-  for Index:=0 to HalfGroupSize-1 do begin
-   QValue:=QGroup^[Index];
-   XGroup^:=DecodeQ42NLValueNibble(QValue and $f,QCurve)*QScale;
-   inc(XGroup);
-   XGroup^:=DecodeQ42NLValueNibble(QValue shr 4,QCurve)*QScale;
-   inc(XGroup);
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DequantizeQ43NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif}; 
-     TAlign16xInt8=record
-      Values:array[0..15] of TPasLLMInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff); // mask for andps
-      LCPI0_2:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_6:TPasLLMUInt8=TPasLLMUInt8(248); // 15 for addition
-{$ifdef fpc}{$pop}{$endif}     
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 32
-  jl @LBB0_4
-  sub rsp, 136
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  shr r8d, 5
-  add rcx, 96
-  lea rax, [r8 + 8*r8]
-  lea rax, [r8 + 2*rax]
-  xor r8d, r8d
-  vmovss xmm0, dword ptr [rip + LCPI0_0]
-  vmovss xmm1, dword ptr [rip + LCPI0_1]
-  vmovdqu xmm2, dqword ptr [rip + LCPI0_2]
-  vpbroadcastb ymm3, byte ptr [rip + LCPI0_6]
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_5]
-@LBB0_2:
-  movsx r9d, byte ptr [rdx + r8 + 18]
-  vcvtsi2ss xmm6, xmm15, r9d
-  vmulss xmm6, xmm6, xmm0
-  vbroadcastss ymm7, xmm6
-  vsubss xmm6, xmm1, xmm6
-  vbroadcastss ymm6, xmm6
-  vmovdqu xmm8, dqword ptr [rdx + r8]
-  vpsrlw xmm9, xmm8, 4
-  vpand xmm8, xmm8, xmm2
-  vpand xmm9, xmm9, xmm2
-  vpunpckhbw xmm10, xmm8, xmm9
-  vpunpcklbw xmm8, xmm8, xmm9
-  vinserti128 ymm8, ymm8, xmm10, 1
-  vpaddb ymm8, ymm8, ymm3
-  vextracti128 xmm9, ymm8, 1
-  vpshufd xmm10, xmm8, 238
-  vpmovsxbd ymm8, xmm8
-  vcvtdq2ps ymm8, ymm8
-  vpmovsxbd ymm10, xmm10
-  vcvtdq2ps ymm10, ymm10
-  vpmovsxbd ymm11, xmm9
-  vcvtdq2ps ymm11, ymm11
-  vmulps ymm8, ymm8, ymm4
-  vmulps ymm10, ymm10, ymm4
-  vmulps ymm11, ymm11, ymm4
-  vandps ymm12, ymm8, ymm5
-  vmulps ymm13, ymm8, ymm7
-  vmulps ymm12, ymm13, ymm12
-  vandps ymm13, ymm10, ymm5
-  vfmadd231ps ymm12, ymm6, ymm8
-  vmulps ymm8, ymm10, ymm7
-  vmulps ymm8, ymm8, ymm13
-  vandps ymm13, ymm11, ymm5
-  vfmadd231ps ymm8, ymm6, ymm10
-  vmulps ymm10, ymm11, ymm7
-  vmulps ymm10, ymm10, ymm13
-  vpshufd xmm9, xmm9, 238
-  vpmovsxbd ymm9, xmm9
-  vcvtdq2ps ymm9, ymm9
-  vmulps ymm9, ymm9, ymm4
-  vfmadd231ps ymm10, ymm6, ymm11
-  vandps ymm11, ymm9, ymm5
-  vmulps ymm7, ymm9, ymm7
-  vmulps ymm7, ymm11, ymm7
-  vfmadd231ps ymm7, ymm6, ymm9
-  vpinsrw xmm6, xmm0, word ptr [rdx + r8 + 16], 0
-  vcvtph2ps xmm6, xmm6
-  vbroadcastss ymm6, xmm6
-  vmulps ymm9, ymm12, ymm6
-  vmulps ymm8, ymm8, ymm6
-  vmulps ymm10, ymm10, ymm6
-  vmulps ymm6, ymm7, ymm6
-  vmovups yword ptr [rcx - 96], ymm9
-  vmovups yword ptr [rcx - 64], ymm8
-  vmovups yword ptr [rcx - 32], ymm10
-  vmovups yword ptr [rcx], ymm6
-  sub rcx, -128
-  add r8, 19
-  cmp rax, r8
-  jne @LBB0_2
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  add rsp, 136
-@LBB0_4:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDequantizeQ43NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      HalfGroupSize=GroupSize shr 1; // Half group size for quantization
-      OneOver127=1.0/127.0;
-var CountGroups,GroupIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloat;
-    QGroup:PPasLLMUInt8Array;
-    QValue:TPasLLMUInt8;
-    QScale,QCurve:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize;
- for GroupIndex:=0 to CountGroups-1 do begin
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*(HalfGroupSize+3)]);
-  QScale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@QGroup^[HalfGroupSize]))^);
-  QCurve:=PPasLLMInt8(Pointer(@QGroup^[HalfGroupSize+2]))^*OneOver127;
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[GroupIndex*GroupSize]);
-  for Index:=0 to HalfGroupSize-1 do begin
-   QValue:=QGroup^[Index];
-   XGroup^:=DecodeQ43NLValueNibble(QValue and $f,QCurve)*QScale;
-   inc(XGroup);
-   XGroup^:=DecodeQ43NLValueNibble(QValue shr 4,QCurve)*QScale;
-   inc(XGroup);
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DequantizeQ80(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 31
-  jle @L11
-  vxorps xmm2, xmm2, xmm2
-  sar r8d, 5
-  xor r11d, r11d
-  jmp @L6
-@L8:
-  vmovdqu ymm0, yword ptr [rdx]
-  vbroadcastss ymm3, xmm3
-  add r11, 1
-  add rdx, 34
-  vpmovsxbw ymm1, xmm0
-  vextracti128 xmm0, ymm0, 1
-  vpmovsxwd ymm4, xmm1
-  vextracti128 xmm1, ymm1, 1
-  vpmovsxbw ymm0, xmm0
-  vpmovsxwd ymm1, xmm1
-  vcvtdq2ps ymm4, ymm4
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm1, ymm1, ymm3
-  vmulps ymm4, ymm4, ymm3
-  vmovups yword ptr [r10+32], ymm1
-  vpmovsxwd ymm1, xmm0
-  vextracti128 xmm0, ymm0, 1
-  vpmovsxwd ymm0, xmm0
-  vcvtdq2ps ymm1, ymm1
-  vmovups yword ptr [r10], ymm4
-  vmulps ymm1, ymm1, ymm3
-  vcvtdq2ps ymm0, ymm0
-  vmulps ymm0, ymm0, ymm3
-  vmovups yword ptr [r10+64], ymm1
-  vmovups yword ptr [r10+96], ymm0
-  cmp r8d, r11d
-  jle @L13
-@L6:
-  vpxor xmm5, xmm5, xmm5
-  vpinsrw xmm3, xmm5, word ptr [rdx+32], 0
-  lea rax, [rdx+32]
-  mov r10, rcx
-  sub rcx, -128
-  vcvtph2ps xmm3, xmm3
-  vmovaps xmm1, xmm3
-  cmp r10, rax
-  jnb @L8
-  cmp rdx, rcx
-  jnb @L8
-  xor eax, eax
-@L3:
-  movsx r9d, byte ptr [rdx+rax]
-  vcvtsi2ss xmm0, xmm2, r9d
-  vmulss xmm0, xmm0, xmm1
-  vmovss dword ptr [r10+rax*4], xmm0
-  add rax, 1
-  cmp rax, 32
-  jne @L3
-  add r11, 1
-  add rdx, 34
-  cmp r8d, r11d
-  jg @L6
-@L13:
-  vzeroupper
-@L11:
-end;
-{$endif}
-
-procedure PascalDequantizeQ80(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-var CountGroups,GroupIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMInt8Array;
-    Scale:TPasLLMFloat;
-begin
- CountGroups:=Count div GroupSize;
- for GroupIndex:=0 to CountGroups-1 do begin
-  QGroup:=Pointer(@PPasLLMInt8Array(aQ)^[GroupIndex*(GroupSize+2)]);
-  Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(Pointer(@QGroup^[GroupSize]))^);
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[GroupIndex*GroupSize]);
-  for Index:=0 to GroupSize-1 do begin
-   XGroup^[Index]:=QGroup^[Index]*Scale;
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2 and F16C
-procedure AMD64DequantizeF8E5M2(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_17
-  mov eax, r8d
-  cmp r8d, 3
-  jbe @LBB0_2
-  lea r9, [rcx + 4*rax]
-  lea r10, [rdx + rax]
-  cmp rcx, r10
-  setb r10b
-  cmp rdx, r9
-  setb r9b
-  test r10b, r9b
-  je @LBB0_8
-@LBB0_2:
-  xor r8d, r8d
-@LBB0_3:
-  mov r9, r8
-  test al, 1
-  je @LBB0_5
-  movzx r9d, byte ptr [rdx + r8]
-  vmovd xmm0, r9d
-  vpslld xmm0, xmm0, 8
-  vcvtph2ps xmm0, xmm0
-  vmovd dword ptr [rcx + 4*r8], xmm0
-  mov r9, r8
-  or r9, 1
-@LBB0_5:
-  lea r10, [rax - 1]
-  cmp r8, r10
-  je @LBB0_17
-@LBB0_6:
-  movzx r8d, byte ptr [rdx + r9]
-  vmovd xmm0, r8d
-  vpslld xmm0, xmm0, 8
-  vcvtph2ps xmm0, xmm0
-  vmovss dword ptr [rcx + 4*r9], xmm0
-  movzx r8d, byte ptr [rdx + r9 + 1]
-  vmovd xmm0, r8d
-  vpslld xmm0, xmm0, 8
-  vcvtph2ps xmm0, xmm0
-  vmovd dword ptr [rcx + 4*r9 + 4], xmm0
-  add r9, 2
-  cmp rax, r9
-  jne @LBB0_6
-@LBB0_17:
-  vzeroupper
-  jmp @Exit
-@LBB0_8:
-  cmp r8d, 32
-  jae @LBB0_10
-  xor r8d, r8d
-  jmp @LBB0_14
-@LBB0_10:
-  mov r8d, eax
-  and r8d, 2147483616
-  xor r9d, r9d
-@LBB0_11:
-  vpmovzxbw xmm0, qword ptr [rdx + r9]
-  vpmovzxbw xmm1, qword ptr [rdx + r9 + 8]
-  vpmovzxbw xmm2, qword ptr [rdx + r9 + 16]
-  vpmovzxbw xmm3, qword ptr [rdx + r9 + 24]
-  vpsllw xmm0, xmm0, 8
-  vpsllw xmm1, xmm1, 8
-  vpsllw xmm2, xmm2, 8
-  vpsllw xmm3, xmm3, 8
-  vcvtph2ps ymm0, xmm0
-  vcvtph2ps ymm1, xmm1
-  vcvtph2ps ymm2, xmm2
-  vcvtph2ps ymm3, xmm3
-  vmovdqu yword ptr [rcx + 4*r9], ymm0
-  vmovups yword ptr [rcx + 4*r9 + 32], ymm1
-  vmovups yword ptr [rcx + 4*r9 + 64], ymm2
-  vmovups yword ptr [rcx + 4*r9 + 96], ymm3
-  add r9, 32
-  cmp r8, r9
-  jne @LBB0_11
-  cmp r8d, eax
-  je @LBB0_17
-  test al, 28
-  je @LBB0_3
-@LBB0_14:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-  vpxor xmm0, xmm0, xmm0
-@LBB0_15:
-  vmovd xmm1, dword ptr [rdx + r9]
-  vpunpcklbw xmm1, xmm0, xmm1
-  vcvtph2ps xmm1, xmm1
-  vmovups dqword ptr [rcx + 4*r9], xmm1
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_15
-  cmp r8d, eax
-  jne @LBB0_3
-  jmp @LBB0_17
-@Exit:
-end;
-{$endif}
-
-procedure PascalDequantizeF8E5M2(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  PPasLLMFloatArray(aX)^[Index]:=FP8E5M2ToFloat32Table[PPasLLMUInt8Array(aQ)^[Index]];
- end;
-end; 
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64DequantizeBF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_13
-  mov eax, r8d
-  cmp r8d, 3
-  ja @LBB0_3
-  xor r8d, r8d
-  jmp @LBB0_12
-@LBB0_3:
-  cmp r8d, 32
-  jae @LBB0_5
-  xor r8d, r8d
-  jmp @LBB0_9
-@LBB0_5:
-  mov r8d, eax
-  and r8d, 2147483616
-  lea r9d, [rax + rax]
-  and r9d, -64
-  xor r10d, r10d
-@LBB0_6:
-  vpmovzxwd ymm0, dqword ptr [rdx + r10]
-  vpmovzxwd ymm1, dqword ptr [rdx + r10 + 16]
-  vpmovzxwd ymm2, dqword ptr [rdx + r10 + 32]
-  vpmovzxwd ymm3, dqword ptr [rdx + r10 + 48]
-  vpslld ymm0, ymm0, 16
-  vpslld ymm1, ymm1, 16
-  vpslld ymm2, ymm2, 16
-  vpslld ymm3, ymm3, 16
-  vmovdqu yword ptr [rcx + 2*r10], ymm0
-  vmovdqu yword ptr [rcx + 2*r10 + 32], ymm1
-  vmovdqu yword ptr [rcx + 2*r10 + 64], ymm2
-  vmovdqu yword ptr [rcx + 2*r10 + 96], ymm3
-  add r10, 64
-  cmp r9, r10
-  jne @LBB0_6
-  cmp r8d, eax
-  je @LBB0_13
-  test al, 28
-  je @LBB0_12
-@LBB0_9:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-@LBB0_10:
-  vpmovzxwd xmm0, qword ptr [rdx + 2*r9]
-  vpslld xmm0, xmm0, 16
-  vmovdqu dqword ptr [rcx + 4*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_10
-  cmp r8d, eax
-  je @LBB0_13
-@LBB0_12:
-  movzx r9d, word ptr [rdx + 2*r8]
-  shl r9d, 16
-  mov dword ptr [rcx + 4*r8], r9d
-  inc r8
-  cmp rax, r8
-  jne @LBB0_12
-@LBB0_13:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDequantizeBF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  PPasLLMFloatArray(aX)^[Index]:=ConvertBFloat16ToFloat32(PPasLLMUInt16Array(aQ)^[Index]);
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2 and F16C
-procedure AMD64DequantizeF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_13
-  mov eax, r8d
-  cmp r8d, 3
-  ja @LBB0_3
-  xor r8d, r8d
-  jmp @LBB0_12
-@LBB0_3:
-  cmp r8d, 32
-  jae @LBB0_5
-  xor r8d, r8d
-  jmp @LBB0_9
-@LBB0_5:
-  mov r8d, eax
-  and r8d, 2147483616
-  lea r9d, [rax + rax]
-  and r9d, -64
-  xor r10d, r10d
-@LBB0_6:
-  vcvtph2ps ymm0, dqword ptr [rdx + r10]
-  vcvtph2ps ymm1, dqword ptr [rdx + r10 + 16]
-  vcvtph2ps ymm2, dqword ptr [rdx + r10 + 32]
-  vcvtph2ps ymm3, dqword ptr [rdx + r10 + 48]
-  vmovdqu yword ptr [rcx + 2*r10], ymm0
-  vmovups yword ptr [rcx + 2*r10 + 32], ymm1
-  vmovups yword ptr [rcx + 2*r10 + 64], ymm2
-  vmovups yword ptr [rcx + 2*r10 + 96], ymm3
-  add r10, 64
-  cmp r9, r10
-  jne @LBB0_6
-  cmp r8d, eax
-  je @LBB0_13
-  test al, 28
-  je @LBB0_12
-@LBB0_9:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-@LBB0_10:
-  vcvtph2ps xmm0, qword ptr [rdx + 2*r9]
-  vmovdqu dqword ptr [rcx + 4*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_10
-  cmp r8d, eax
-  je @LBB0_13
-@LBB0_12:
-  vpinsrw xmm0, xmm0, word ptr [rdx + 2*r8], 0
-  vcvtph2ps xmm0, xmm0
-  vmovd dword ptr [rcx + 4*r8], xmm0
-  inc r8
-  cmp rax, r8
-  jne @LBB0_12
-@LBB0_13:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDequantizeF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  PPasLLMFloatArray(aX)^[Index]:=ConvertFloat16ToFloat32(PPasLLMUInt16Array(aQ)^[Index]);
- end;
-end;
-
-procedure TPasLLMTensor.Dequantize(const aX:PPasLLMFloatArray;const aCount:TPasLLMSizeInt);
-begin
- case fDataType of
-  TPasLLMTensorDataType.Q40:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeQ40(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ40(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q40NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeQ40NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ40NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q41NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeQ41NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ41NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q42NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeQ42NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ42NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q43NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeQ43NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ43NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q80:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeQ80(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ80(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q3F8:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    AMD64DequantizeQ3F8(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ3F8(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q6F16:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-//  AMD64DequantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-    PascalDequantizeQ6F16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ6F16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q7F8:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-//  AMD64DequantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-    PascalDequantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.F8_E4M3:begin
-   PascalDequantizeF8E4M3(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-  end;
-  TPasLLMTensorDataType.F8_E5M2:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    AMD64DequantizeF8E5M2(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeF8E5M2(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;   
-  TPasLLMTensorDataType.BF16:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    AMD64DequantizeBF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeBF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.F16:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    AMD64DequantizeF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalDequantizeF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.F32:begin
-   Move(fValues^,aX^[0],aCount*SizeOf(TPasLLMFloat));
-  end;
-  else begin
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2 and F16C
-procedure AMD64QuantizeQ3F8(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign4xUInt32=record
-      Values:array[0..3] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($3727c5ac);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($40800000);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($40e00000);
-      LCPI0_6:TPasLLMUInt32=TPasLLMUInt32($80000000);
-      LCPI0_7:TPasLLMUInt32=TPasLLMUInt32($3effffff);
-      LCPI0_8:TPasLLMUInt32=TPasLLMUInt32($4f000000);
-      LCPI0_9:TPasLLMUInt32=TPasLLMUInt32(1792);
-      LCPI0_10:TPasLLMUInt32=TPasLLMUInt32(14336);
-      LCPI0_11:TPasLLMUInt32=TPasLLMUInt32(114688);
-      LCPI0_12:TPasLLMUInt32=TPasLLMUInt32(917504);
-      LCPI0_13:TPasLLMUInt32=TPasLLMUInt32(7340032);
-      LCPI0_14:TPasLLMUInt32=TPasLLMUInt32(58720256);
-      LCPI0_15:TPasLLMUInt32=TPasLLMUInt32(469762048);
-      LCPI0_1:TAlign16xUInt8=(Values:(0,255,0,255,0,255,0,255,0,255,0,255,0,255,0,255));
-      LCPI0_16:TAlign4xUInt32=(Values:(8,11,14,17));
-      LCPI0_17:TAlign4xUInt32=(Values:(1792,14336,114688,917504));
-      LCPI0_18:TAlign4xUInt32=(Values:(20,26,0,0));
-      LCPI0_19:TAlign4xUInt32=(Values:(7340032,469762048,0,0));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  push rdi
-  sub rsp, 744
-  vmovaps dqword ptr [rsp + 720], xmm15
-  vmovaps dqword ptr [rsp + 704], xmm14
-  vmovaps dqword ptr [rsp + 688], xmm13
-  vmovdqa dqword ptr [rsp + 672], xmm12
-  vmovaps dqword ptr [rsp + 656], xmm11
-  vmovdqa dqword ptr [rsp + 640], xmm10
-  vmovaps dqword ptr [rsp + 624], xmm9
-  vmovdqa dqword ptr [rsp + 608], xmm8
-  vmovdqa dqword ptr [rsp + 592], xmm7
-  vmovdqa dqword ptr [rsp + 576], xmm6
-  xor eax, eax
-  mov r9d, 0
-  cmp r8d, 8
-  jl @LBB0_10
-  lea r9d, [r8 - 8]
-  mov eax, r9d
-  shr eax, 3
-  inc eax
-  cmp r9d, 56
-  jae @LBB0_3
-  xor r10d, r10d
-  xor r9d, r9d
-  jmp @LBB0_6
-@LBB0_3:
-  mov r10d, eax
-  and r10d, -8
-  lea r9, [8*r10]
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_0]
-  vmovups yword ptr [rsp + 416], ymm0
-  xor r11d, r11d
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_6]
-  vmovups yword ptr [rsp + 384], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_7]
-  vmovups yword ptr [rsp + 352], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_9]
-  vmovups yword ptr [rsp + 320], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_10]
-  vmovups yword ptr [rsp + 288], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_11]
-  vmovups yword ptr [rsp + 256], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_12]
-  vmovups yword ptr [rsp + 224], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_13]
-  vmovups yword ptr [rsp + 192], ymm0
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_14]
-  vmovups yword ptr [rsp + 160], ymm0
-  mov rsi, rcx
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_15]
-  vmovups yword ptr [rsp + 128], ymm0
-@LBB0_4:
-  vmovups ymm0, yword ptr [rsi + 96]
-  vmovups yword ptr [rsp + 32], ymm0
-  vmovups xmm8, dqword ptr [rsi + 160]
-  vmovups xmm12, dqword ptr [rsi + 128]
-  vmovups xmm1, dqword ptr [rsi + 192]
-  vmovups xmm4, dqword ptr [rsi + 224]
-  vunpcklps xmm0, xmm12, xmm8
-  vmovups xmm11, dqword ptr [rsi]
-  vmovups xmm13, dqword ptr [rsi + 32]
-  vmovups xmm14, dqword ptr [rsi + 64]
-  vinsertf128 ymm3, ymm0, xmm0, 1
-  vmovups xmm0, dqword ptr [rsi + 96]
-  vmovlhps xmm5, xmm0, xmm14
-  vunpcklps xmm6, xmm11, xmm13
-  vshufps xmm2, xmm6, xmm5, 36
-  vmovups yword ptr [rsp], ymm2
-  vunpcklps xmm6, xmm1, xmm4
-  vinsertf128 ymm6, ymm0, xmm6, 1
-  vinsertps xmm7, xmm8, xmm12, 76
-  vinsertf128 ymm7, ymm0, xmm7, 1
-  vunpcklps xmm9, xmm14, xmm0
-  vinsertps xmm10, xmm13, xmm11, 76
-  vblendps xmm10, xmm9, xmm10, 3
-  vblendps ymm6, ymm7, ymm6, 192
-  vinsertps xmm7, xmm1, xmm4, 179
-  vinsertps xmm9, xmm14, xmm0, 179
-  vunpckhps xmm15, xmm11, xmm13
-  vinsertf128 ymm7, ymm0, xmm7, 1
-  vblendps xmm2, xmm9, xmm15, 3
-  vunpckhps xmm9, xmm12, xmm8
-  vinsertf128 ymm9, ymm0, xmm9, 1
-  vblendps ymm7, ymm9, ymm7, 192
-  vmovlhps xmm9, xmm4, xmm1
-  vshufps xmm9, xmm9, xmm9, 36
-  vinsertf128 ymm9, ymm0, xmm9, 1
-  vblendps ymm3, ymm3, ymm9, 192
-  vmovups yword ptr [rsp + 96], ymm3
-  vmovups ymm5, yword ptr [rsi + 64]
-  vunpckhps xmm1, xmm1, xmm4
-  vmovups ymm9, yword ptr [rsi + 32]
-  vblendps ymm3, ymm6, ymm10, 15
-  vmovups yword ptr [rsp + 64], ymm3
-  vmovups ymm10, yword ptr [rsi]
-  vshufps xmm6, xmm8, xmm12, 51
-  vmovups ymm15, yword ptr [rsi + 160]
-  vblendps ymm2, ymm7, ymm2, 15
-  vmovups yword ptr [rsp + 480], ymm2
-  vmovups ymm4, yword ptr [rsi + 128]
-  vinsertf128 ymm1, ymm0, xmm1, 1
-  vshufps xmm2, xmm6, xmm6, 226
-  vinsertf128 ymm2, ymm0, xmm2, 1
-  vblendps ymm8, ymm2, ymm1, 192
-  vmovups ymm7, yword ptr [rsi + 192]
-  vunpckhps xmm1, xmm14, xmm0
-  vmovups ymm3, yword ptr [rsi + 224]
-  vshufps xmm2, xmm13, xmm11, 51
-  vshufps xmm6, xmm2, xmm1, 226
-  vunpcklpd ymm1, ymm3, ymm7
-  vunpcklps ymm2, ymm4, ymm15
-  vshufps ymm13, ymm2, ymm1, 36
-  vunpcklps ymm1, ymm10, ymm9
-  vextractf128 xmm1, ymm1, 1
-  vmovups ymm0, yword ptr [rsp + 96]
-  vblendps ymm0, ymm0, yword ptr [rsp], 15
-  vmovups yword ptr [rsp + 448], ymm0
-  vmovups ymm11, yword ptr [rsp + 32]
-  vmovaps ymm0, ymm5
-  vunpcklps ymm2, ymm5, ymm11
-  vpermpd ymm2, ymm2, 170
-  vblendps xmm1, xmm2, xmm1, 3
-  vunpcklps ymm2, ymm7, ymm3
-  vshufps ymm5, ymm15, ymm4, 17
-  vshufps ymm14, ymm5, ymm2, 226
-  vunpckhpd ymm2, ymm3, ymm7
-  vunpckhps ymm5, ymm4, ymm15
-  vshufps ymm2, ymm5, ymm2, 36
-  vunpckhps ymm5, ymm10, ymm9
-  vextractf128 xmm5, ymm5, 1
-  vunpckhps ymm12, ymm0, ymm11
-  vpermpd ymm12, ymm12, 170
-  vblendps xmm12, xmm12, xmm5, 3
-  vunpckhps ymm3, ymm7, ymm3
-  vblendps ymm5, ymm8, ymm6, 15
-  vshufps ymm6, ymm15, ymm4, 51
-  vshufps ymm4, ymm9, ymm10, 17
-  vextractf128 xmm7, ymm4, 1
-  vblendps ymm13, ymm13, ymm1, 15
-  vshufps ymm1, ymm11, ymm0, 17
-  vmovaps ymm8, ymm0
-  vshufps ymm1, ymm1, ymm1, 226
-  vpermpd ymm1, ymm1, 170
-  vshufps xmm1, xmm7, xmm1, 226
-  vshufps ymm0, ymm6, ymm3, 226
-  vshufps ymm6, ymm9, ymm10, 51
-  vextractf128 xmm6, ymm6, 1
-  vblendps ymm4, ymm2, ymm12, 15
-  vmovups yword ptr [rsp + 544], ymm4
-  vshufps ymm2, ymm11, ymm8, 51
-  vshufps ymm2, ymm2, ymm2, 226
-  vpermpd ymm2, ymm2, 170
-  vblendps ymm9, ymm14, ymm1, 15
-  vmovups yword ptr [rsp + 512], ymm9
-  vshufps xmm1, xmm6, xmm2, 226
-  vmovups ymm7, yword ptr [rsp + 416]
-  vmovups ymm12, yword ptr [rsp + 64]
-  vandps ymm2, ymm12, ymm7
-  vmovups ymm14, yword ptr [rsp + 480]
-  vandps ymm3, ymm14, ymm7
-  vmovups ymm8, yword ptr [rsp + 448]
-  vandps ymm6, ymm8, ymm7
-  vmaxps ymm2, ymm2, ymm3
-  vandps ymm3, ymm5, ymm7
-  vmaxps ymm3, ymm6, ymm3
-  vandps ymm6, ymm13, ymm7
-  vmaxps ymm2, ymm2, ymm6
-  vandps ymm6, ymm9, ymm7
-  vmaxps ymm3, ymm3, ymm6
-  vblendps ymm1, ymm0, ymm1, 15
-  vmovups yword ptr [rsp + 96], ymm1
-  vandps ymm0, ymm4, ymm7
-  vmaxps ymm0, ymm2, ymm0
-  vandps ymm1, ymm1, ymm7
-  vmaxps ymm1, ymm3, ymm1
-  vmaxps ymm0, ymm1, ymm0
-{$ifdef fpc}
-  vcvtps2ph xmm0, ymm0, 4
-{$else}
-  db $c4,$e3,$7d,$1d,$c0,$04
-{$endif}
-  vmovaps dqword ptr [rsp], xmm0
-  vandps xmm0, xmm0, dqword ptr [rip + LCPI0_1]
-  vcvtph2ps ymm1, xmm0
-  vmovups yword ptr [rsp + 32], ymm1
-  vrcpps ymm0, ymm1
-  vmulps ymm1, ymm1, ymm0
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_2]
-  vsubps ymm1, ymm6, ymm1
-  vmulps ymm1, ymm0, ymm1
-  vaddps ymm11, ymm0, ymm1
-  vbroadcastss ymm15, dword ptr [rip + LCPI0_4]
-  vmulps ymm0, ymm8, ymm15
-  vmulps ymm0, ymm11, ymm0
-  vsubps ymm0, ymm15, ymm0
-  vxorps xmm1, xmm1, xmm1
-  vmaxps ymm0, ymm0, ymm1
-  vxorps xmm4, xmm4, xmm4
-  vbroadcastss ymm10, dword ptr [rip + LCPI0_5]
-  vminps ymm0, ymm10, ymm0
-  vmovups ymm2, yword ptr [rsp + 384]
-  vandps ymm1, ymm0, ymm2
-  vmovups ymm3, yword ptr [rsp + 352]
-  vorps ymm1, ymm1, ymm3
-  vaddps ymm0, ymm0, ymm1
-  vroundps ymm0, ymm0, 11
-  vmulps ymm6, ymm12, ymm15
-  vcvttps2dq ymm1, ymm0
-  vmulps ymm6, ymm11, ymm6
-  vsubps ymm6, ymm15, ymm6
-  vmaxps ymm6, ymm6, ymm4
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_8]
-  vsubps ymm0, ymm0, ymm9
-  vminps ymm6, ymm10, ymm6
-  vandps ymm7, ymm6, ymm2
-  vorps ymm7, ymm7, ymm3
-  vpsrad ymm12, ymm1, 31
-  vaddps ymm6, ymm6, ymm7
-  vroundps ymm6, ymm6, 11
-  vcvttps2dq ymm8, ymm6
-  vcvttps2dq ymm0, ymm0
-  vpsrad ymm7, ymm8, 31
-  vsubps ymm6, ymm6, ymm9
-  vmulps ymm14, ymm14, ymm15
-  vcvttps2dq ymm6, ymm6
-  vmulps ymm14, ymm14, ymm11
-  vsubps ymm14, ymm15, ymm14
-  vmaxps ymm14, ymm14, ymm4
-  vpand ymm12, ymm12, ymm0
-  vminps ymm0, ymm14, ymm10
-  vandps ymm14, ymm0, ymm2
-  vorps ymm14, ymm14, ymm3
-  vpand ymm6, ymm6, ymm7
-  vaddps ymm0, ymm14, ymm0
-  vroundps ymm7, ymm0, 11
-  vcvttps2dq ymm0, ymm7
-  vpsrad ymm14, ymm0, 31
-  vsubps ymm7, ymm7, ymm9
-  vmulps ymm5, ymm15, ymm5
-  vmulps ymm5, ymm11, ymm5
-  vcvttps2dq ymm7, ymm7
-  vsubps ymm5, ymm15, ymm5
-  vmaxps ymm5, ymm5, ymm4
-  vminps ymm5, ymm10, ymm5
-  vpand ymm7, ymm14, ymm7
-  vandps ymm14, ymm5, ymm2
-  vorps ymm14, ymm14, ymm3
-  vaddps ymm5, ymm14, ymm5
-  vpor ymm1, ymm12, ymm1
-  vmovdqu yword ptr [rsp + 64], ymm1
-  vroundps ymm12, ymm5, 11
-  vcvttps2dq ymm5, ymm12
-  vsubps ymm12, ymm12, ymm9
-  vpsrad ymm14, ymm5, 31
-  vcvttps2dq ymm12, ymm12
-  vpand ymm12, ymm12, ymm14
-  vmulps ymm4, ymm13, ymm15
-  vmulps ymm4, ymm11, ymm4
-  vsubps ymm4, ymm15, ymm4
-  vpxor xmm1, xmm1, xmm1
-  vmaxps ymm4, ymm4, ymm1
-  vminps ymm4, ymm10, ymm4
-  vpor ymm6, ymm8, ymm6
-  vandps ymm8, ymm4, ymm2
-  vorps ymm8, ymm8, ymm3
-  vaddps ymm4, ymm8, ymm4
-  vpor ymm0, ymm0, ymm7
-  vroundps ymm4, ymm4, 11
-  vcvttps2dq ymm7, ymm4
-  vsubps ymm4, ymm4, ymm9
-  vpsrad ymm8, ymm7, 31
-  vcvttps2dq ymm4, ymm4
-  vpand ymm8, ymm8, ymm4
-  vmulps ymm4, ymm15, yword ptr [rsp + 512]
-  vmulps ymm4, ymm11, ymm4
-  vsubps ymm4, ymm15, ymm4
-  vmaxps ymm4, ymm4, ymm1
-  vminps ymm13, ymm10, ymm4
-  vmovaps ymm14, ymm10
-  vpor ymm4, ymm12, ymm5
-  vandps ymm5, ymm13, ymm2
-  vorps ymm5, ymm5, ymm3
-  vaddps ymm12, ymm13, ymm5
-  vpor ymm5, ymm8, ymm7
-  vroundps ymm7, ymm12, 11
-  vcvttps2dq ymm8, ymm7
-  vsubps ymm7, ymm7, ymm9
-  vpsrad ymm12, ymm8, 31
-  vcvttps2dq ymm7, ymm7
-  vpand ymm7, ymm12, ymm7
-  vpslld ymm6, ymm6, 11
-  vpslld ymm0, ymm0, 14
-  vpor ymm7, ymm8, ymm7
-  vmulps ymm8, ymm15, yword ptr [rsp + 544]
-  vmulps ymm8, ymm8, ymm11
-  vpand ymm6, ymm6, yword ptr [rsp + 288]
-  vsubps ymm8, ymm15, ymm8
-  vmaxps ymm8, ymm8, ymm1
-  vminps ymm8, ymm8, ymm10
-  vpand ymm0, ymm0, yword ptr [rsp + 256]
-  vandps ymm10, ymm8, ymm2
-  vorps ymm10, ymm10, ymm3
-  vaddps ymm8, ymm8, ymm10
-  vpor ymm0, ymm6, ymm0
-  vroundps ymm6, ymm8, 11
-  vcvttps2dq ymm8, ymm6
-  vsubps ymm6, ymm6, ymm9
-  vpsrad ymm10, ymm8, 31
-  vcvttps2dq ymm6, ymm6
-  vpand ymm6, ymm10, ymm6
-  vpor ymm6, ymm8, ymm6
-  vmulps ymm8, ymm15, yword ptr [rsp + 96]
-  vmulps ymm8, ymm8, ymm11
-  vpslld ymm4, ymm4, 17
-  vpslld ymm5, ymm5, 20
-  vpand ymm4, ymm4, yword ptr [rsp + 224]
-  vpand ymm5, ymm5, yword ptr [rsp + 192]
-  vpslld ymm7, ymm7, 23
-  vsubps ymm8, ymm15, ymm8
-  vpor ymm4, ymm4, ymm5
-  vmaxps ymm5, ymm8, ymm1
-  vminps ymm5, ymm14, ymm5
-  vandps ymm8, ymm5, ymm2
-  vpand ymm7, ymm7, yword ptr [rsp + 160]
-  vorps ymm8, ymm8, ymm3
-  vaddps ymm5, ymm8, ymm5
-  vroundps ymm5, ymm5, 11
-  vpor ymm4, ymm4, ymm7
-  vcvttps2dq ymm7, ymm5
-  vsubps ymm5, ymm5, ymm9
-  vcvttps2dq ymm5, ymm5
-  vpsrad ymm8, ymm7, 31
-  vpand ymm5, ymm8, ymm5
-  vpor ymm5, ymm7, ymm5
-  vmovdqa xmm2, dqword ptr [rsp]
-  vpsrlw xmm3, xmm2, 8
-  vpmovzxwd ymm3, xmm3
-  vpslld ymm5, ymm5, 29
-  vpor ymm3, ymm5, ymm3
-  vmovdqu ymm1, yword ptr [rsp + 64]
-  vpslld ymm1, ymm1, 8
-  vpand ymm1, ymm1, yword ptr [rsp + 320]
-  vpor ymm1, ymm3, ymm1
-  vpor ymm0, ymm1, ymm0
-  vpor ymm0, ymm0, ymm4
-  vpslld ymm1, ymm6, 26
-  vpand ymm1, ymm1, yword ptr [rsp + 128]
-  vpor ymm0, ymm0, ymm1
-  vbroadcastss ymm1, dword ptr [rip + LCPI0_3]
-  vcmpleps ymm1, ymm1, yword ptr [rsp + 32]
-  vandps ymm0, ymm1, ymm0
-  vmovups yword ptr [rdx + 4*r11], ymm0
-  add r11, 8
-  add rsi, 256
-  cmp r10, r11
-  jne @LBB0_4
-  cmp r10d, eax
-  jne @LBB0_6
-@LBB0_10:
-  cmp r9d, r8d
-  jge @LBB0_26
-  mov r10d, r9d
-  or r10d, 1
-  vpxor xmm3, xmm3, xmm3
-  vpxor xmm4, xmm4, xmm4
-  cmp r10d, r8d
-  jge @LBB0_13
-  mov r10d, r10d
-  vmovd xmm4, dword ptr [rcx + 4*r10]
-@LBB0_13:
-  mov r10d, r9d
-  or r10d, 2
-  cmp r10d, r8d
-  jge @LBB0_15
-  mov r10d, r10d
-  vmovd xmm3, dword ptr [rcx + 4*r10]
-@LBB0_15:
-  mov r10d, r9d
-  or r10d, 3
-  vxorps xmm0, xmm0, xmm0
-  vxorps xmm5, xmm5, xmm5
-  cmp r10d, r8d
-  jge @LBB0_17
-  mov r10d, r10d
-  vmovss xmm5, dword ptr [rcx + 4*r10]
-@LBB0_17:
-  mov r10d, r9d
-  mov r11d, r9d
-  or r11d, 4
-  cmp r11d, r8d
-  jge @LBB0_19
-  mov r11d, r11d
-  vmovss xmm0, dword ptr [rcx + 4*r11]
-@LBB0_19:
-  mov r11d, r9d
-  or r11d, 5
-  vxorps xmm2, xmm2, xmm2
-  vxorps xmm1, xmm1, xmm1
-  cmp r11d, r8d
-  jge @LBB0_21
-  mov r11d, r11d
-  vmovss xmm1, dword ptr [rcx + 4*r11]
-@LBB0_21:
-  vmovss xmm6, dword ptr [rcx + 4*r10]
-  or r9d, 6
-  cmp r9d, r8d
-  jge @LBB0_23
-  mov r9d, r9d
-  vmovss xmm2, dword ptr [rcx + 4*r9]
-@LBB0_23:
-  vinsertps xmm4, xmm6, xmm4, 16
-  vinsertps xmm3, xmm4, xmm3, 32
-  vinsertps xmm6, xmm3, xmm5, 48
-  vbroadcastss xmm3, dword ptr [rip + LCPI0_0]
-  vandps xmm4, xmm6, xmm3
-  vandps xmm5, xmm0, xmm3
-  vandps xmm7, xmm1, xmm3
-  vandps xmm8, xmm2, xmm3
-  vshufps xmm9, xmm4, xmm4, 78
-  vmaxps xmm4, xmm9, xmm4
-  vmovshdup xmm9, xmm4
-  vmaxss xmm5, xmm4, xmm5
-  vmaxss xmm4, xmm8, xmm7
-  vmaxss xmm7, xmm9, xmm4
-  vxorps xmm4, xmm4, xmm4
-  vmaxss xmm5, xmm5, xmm4
-  vmaxss xmm5, xmm5, xmm7
-{$ifdef fpc}
-  vcvtps2ph xmm5, xmm5, 4
-{$else}
-  db $c4,$e3,$79,$1d,$ed,$04
-{$endif}
-  vpextrw ecx, xmm5, 0
-  mov r9d, ecx
-  and r9d, 65280
-  vmovd xmm5, r9d
-  vcvtph2ps xmm7, xmm5
-  xor r9d, r9d
-  vucomiss xmm7, dword ptr [rip + LCPI0_3]
-  jb @LBB0_25
-  movzx ecx, cx
-  vbroadcastss xmm5, dword ptr [rip + LCPI0_4]
-  vmulps xmm8, xmm6, xmm5
-  vmovss xmm6, dword ptr [rip + LCPI0_2]
-  vdivss xmm12, xmm6, xmm7
-  vbroadcastss xmm6, xmm12
-  vmulps xmm7, xmm8, xmm6
-  vsubps xmm8, xmm5, xmm7
-  vxorps xmm7, xmm7, xmm7
-  vmaxps xmm10, xmm8, xmm7
-  vbroadcastss xmm8, dword ptr [rip + LCPI0_5]
-  vbroadcastss xmm9, dword ptr [rip + LCPI0_6]
-  vminps xmm11, xmm10, xmm8
-  vandps xmm13, xmm11, xmm9
-  vbroadcastss xmm10, dword ptr [rip + LCPI0_7]
-  vorps xmm13, xmm13, xmm10
-  vaddps xmm11, xmm11, xmm13
-  vroundps xmm13, xmm11, 11
-  vcvttps2dq xmm14, xmm13
-  vpsrad xmm15, xmm14, 31
-  vbroadcastss xmm11, dword ptr [rip + LCPI0_8]
-  vsubps xmm13, xmm13, xmm11
-  vcvttps2dq xmm13, xmm13
-  vpand xmm13, xmm13, xmm15
-  vpor xmm13, xmm14, xmm13
-  vpsllvd xmm13, xmm13, dqword ptr [rip + LCPI0_16]
-  shr ecx, 8
-  vpand xmm13, xmm13, dqword ptr [rip + LCPI0_17]
-  vinsertps xmm0, xmm0, xmm2, 16
-  vmulps xmm0, xmm0, xmm5
-  vmovss xmm2, dword ptr [rip + LCPI0_4]
-  vmulss xmm1, xmm1, xmm2
-  vmulss xmm1, xmm12, xmm1
-  vsubss xmm1, xmm2, xmm1
-  vmaxss xmm1, xmm1, xmm4
-  vminss xmm1, xmm1, dword ptr [rip + LCPI0_5]
-  vandnps xmm2, xmm3, xmm1
-  vmovss xmm4, dword ptr [rip + LCPI0_7]
-  vandps xmm3, xmm4, xmm3
-  vorps xmm2, xmm3, xmm2
-  vaddss xmm1, xmm1, xmm2
-  vroundss xmm1, xmm1, xmm1, 11
-  vcvttss2si r9, xmm1
-  and r9d, 7
-  shl r9d, 23
-  vpshufd xmm1, xmm13, 238
-  vpor xmm1, xmm13, xmm1
-  vpshufd xmm2, xmm1, 85
-  vpor xmm1, xmm1, xmm2
-  vmulps xmm0, xmm0, xmm6
-  vsubps xmm0, xmm5, xmm0
-  vmaxps xmm0, xmm0, xmm7
-  vminps xmm0, xmm8, xmm0
-  vandps xmm2, xmm9, xmm0
-  vorps xmm2, xmm10, xmm2
-  vaddps xmm0, xmm0, xmm2
-  vroundps xmm0, xmm0, 11
-  vcvttps2dq xmm2, xmm0
-  vpsrad xmm3, xmm2, 31
-  vsubps xmm0, xmm0, xmm11
-  vcvttps2dq xmm0, xmm0
-  vpand xmm0, xmm0, xmm3
-  vpor xmm0, xmm2, xmm0
-  vpsllvd xmm0, xmm0, dqword ptr [rip + LCPI0_18]
-  vpand xmm0, xmm0, dqword ptr [rip + LCPI0_19]
-  vpinsrd xmm1, xmm1, r9d, 1
-  vpor xmm0, xmm1, xmm0
-  vpshufd xmm1, xmm0, 85
-  vpor xmm0, xmm0, xmm1
-  vmovd r9d, xmm0
-  or r9d, ecx
-  or r9d, -2147483648
-@LBB0_25:
-  mov ecx, eax
-  inc eax
-  mov dword ptr [rdx + 4*rcx], r9d
-@LBB0_26:
-  lea ecx, [r8 + 7]
-  add r8d, 14
-  test ecx, ecx
-  cmovns r8d, ecx
-  sar r8d, 3
-  cmp eax, r8d
-  jge @LBB0_40
-  mov r9d, eax
-  mov eax, r8d
-  mov rcx, rax
-  sub rcx, r9
-  cmp rcx, 8
-  jae @LBB0_29
-  mov r10, r9
-  jmp @LBB0_39
-@LBB0_6:
-  vbroadcastss ymm12, dword ptr [rip + LCPI0_0]
-  vmovss xmm1, dword ptr [rip + LCPI0_3]
-  vbroadcastss xmm2, dword ptr [rip + LCPI0_6]
-  vmovaps dqword ptr [rsp + 32], xmm2
-  vbroadcastss xmm2, dword ptr [rip + LCPI0_7]
-  vmovaps dqword ptr [rsp], xmm2
-  vbroadcastss xmm8, dword ptr [rip + LCPI0_4]
-  vmovaps xmm7, dqword ptr [rsp + 32]
-  vmovaps xmm11, dqword ptr [rsp]
-  vpxor xmm5, xmm5, xmm5
-  jmp @LBB0_7
-@LBB0_9:
-  mov dword ptr [rdx + 4*r10], esi
-  inc r10
-  add r9, 8
-  cmp rax, r10
-  je @LBB0_10
-@LBB0_7:
-  vmovups ymm9, yword ptr [rcx + 4*r9]
-  vandps ymm10, ymm9, ymm12
-  vextractf128 xmm14, ymm10, 1
-  vmaxps xmm10, xmm10, xmm14
-  vshufpd xmm14, xmm10, xmm10, 1
-  vmaxps xmm10, xmm10, xmm14
-  vmovshdup xmm14, xmm10
-  vmaxss xmm10, xmm10, xmm14
-{$ifdef fpc}
-  vcvtps2ph xmm10, xmm10, 4
-{$else}
-  db $c4,$43,$79,$1d,$d2,$04
-{$endif}
-  vpextrw r11d, xmm10, 0
-  mov esi, r11d
-  and esi, 32512
-  vmovd xmm10, esi
-  vcvtph2ps xmm14, xmm10
-  xor esi, esi
-  vucomiss xmm14, xmm1
-  jb @LBB0_9
-  vmovups xmm10, dqword ptr [rcx + 4*r9 + 16]
-  vmulps xmm15, xmm9, xmm8
-  vmovss xmm3, dword ptr [rip + LCPI0_2]
-  vdivss xmm14, xmm3, xmm14
-  vbroadcastss xmm9, xmm14
-  vmulps xmm15, xmm15, xmm9
-  vsubps xmm15, xmm8, xmm15
-  vxorps xmm0, xmm0, xmm0
-  vmaxps xmm15, xmm15, xmm0
-  vbroadcastss xmm13, dword ptr [rip + LCPI0_5]
-  vminps xmm15, xmm15, xmm13
-  vandps xmm3, xmm15, xmm7
-  vorps xmm3, xmm11, xmm3
-  vaddps xmm3, xmm15, xmm3
-  vroundps xmm3, xmm3, 11
-  vcvttps2dq xmm15, xmm3
-  vmovaps xmm13, xmm1
-  vpsrad xmm1, xmm15, 31
-  vbroadcastss xmm2, dword ptr [rip + LCPI0_8]
-  vsubps xmm3, xmm3, xmm2
-  vcvttps2dq xmm3, xmm3
-  vpand xmm1, xmm3, xmm1
-  vpor xmm1, xmm15, xmm1
-  vmovshdup xmm3, xmm10
-  vmovss xmm0, dword ptr [rip + LCPI0_4]
-  vmulss xmm3, xmm3, xmm0
-  vmulss xmm3, xmm14, xmm3
-  vsubss xmm3, xmm0, xmm3
-  vmaxss xmm3, xmm3, xmm5
-  vmovss xmm2, dword ptr [rip + LCPI0_5]
-  vminss xmm3, xmm3, xmm2
-  vbroadcastss xmm15, dword ptr [rip + LCPI0_0]
-  vandnps xmm4, xmm15, xmm3
-  vmovss xmm6, dword ptr [rip + LCPI0_7]
-  vandps xmm6, xmm15, xmm6
-  vorps xmm4, xmm6, xmm4
-  vaddss xmm3, xmm3, xmm4
-  vroundss xmm3, xmm3, xmm3, 11
-  vcvttss2si rsi, xmm3
-  vshufps xmm3, xmm10, xmm10, 255
-  vmulss xmm3, xmm3, xmm0
-  vmulss xmm3, xmm14, xmm3
-  vsubss xmm3, xmm0, xmm3
-  vmaxss xmm3, xmm3, xmm5
-  vminss xmm3, xmm3, xmm2
-  vandnps xmm4, xmm15, xmm3
-  vorps xmm4, xmm6, xmm4
-  vaddss xmm3, xmm3, xmm4
-  vpsllvd xmm1, xmm1, dqword ptr [rip + LCPI0_16]
-  vpand xmm1, xmm1, dqword ptr [rip + LCPI0_17]
-  vshufps xmm4, xmm10, xmm10, 232
-  vmulps xmm4, xmm8, xmm4
-  vroundss xmm3, xmm3, xmm3, 11
-  vcvttss2si rdi, xmm3
-  vpshufd xmm3, xmm1, 238
-  vpor xmm1, xmm1, xmm3
-  vpshufd xmm3, xmm1, 85
-  vpor xmm1, xmm1, xmm3
-  vmulps xmm3, xmm9, xmm4
-  vsubps xmm3, xmm8, xmm3
-  vxorps xmm2, xmm2, xmm2
-  vmaxps xmm3, xmm3, xmm2
-  vbroadcastss xmm2, dword ptr [rip + LCPI0_5]
-  vminps xmm3, xmm3, xmm2
-  vandps xmm4, xmm3, xmm7
-  vorps xmm4, xmm11, xmm4
-  vaddps xmm3, xmm3, xmm4
-  vroundps xmm3, xmm3, 11
-  vcvttps2dq xmm4, xmm3
-  vpsrad xmm6, xmm4, 31
-  vbroadcastss xmm2, dword ptr [rip + LCPI0_8]
-  vsubps xmm3, xmm3, xmm2
-  vcvttps2dq xmm3, xmm3
-  vpand xmm3, xmm3, xmm6
-  vpor xmm3, xmm4, xmm3
-  and esi, 7
-  shl esi, 23
-  vpsllvd xmm3, xmm3, dqword ptr [rip + LCPI0_18]
-  vpand xmm3, xmm3, dqword ptr [rip + LCPI0_19]
-  vpinsrd xmm1, xmm1, esi, 1
-  vpor xmm1, xmm1, xmm3
-  vpshufd xmm3, xmm1, 85
-  vpor xmm1, xmm1, xmm3
-  vmovd esi, xmm1
-  vmovaps xmm1, xmm13
-  movzx r11d, r11w
-  shr r11d, 8
-  shl edi, 29
-  or edi, r11d
-  or esi, edi
-  jmp @LBB0_9
-@LBB0_29:
-  cmp rcx, 32
-  jae @LBB0_34
-  xor r8d, r8d
-  jmp @LBB0_31
-@LBB0_34:
-  mov r8, rcx
-  and r8, -32
-  lea r10, [rdx + 4*r9]
-  add r10, 96
-  xor r11d, r11d
-  vxorps xmm0, xmm0, xmm0
-@LBB0_35:
-  vmovups yword ptr [r10 + 4*r11 - 96], ymm0
-  vmovups yword ptr [r10 + 4*r11 - 64], ymm0
-  vmovups yword ptr [r10 + 4*r11 - 32], ymm0
-  vmovups yword ptr [r10 + 4*r11], ymm0
-  add r11, 32
-  cmp r8, r11
-  jne @LBB0_35
-  cmp rcx, r8
-  je @LBB0_40
-  test cl, 24
-  je @LBB0_38
-@LBB0_31:
-  mov r11, rcx
-  and r11, -8
-  lea r10, [r11 + r9]
-  lea r9, [rdx + 4*r9]
-  vxorps xmm0, xmm0, xmm0
-@LBB0_32:
-  vmovups yword ptr [r9 + 4*r8], ymm0
-  add r8, 8
-  cmp r11, r8
-  jne @LBB0_32
-  cmp rcx, r11
-  jne @LBB0_39
-  jmp @LBB0_40
-@LBB0_38:
-  add r8, r9
-  mov r10, r8
-@LBB0_39:
-  mov dword ptr [rdx + 4*r10], 0
-  inc r10
-  cmp rax, r10
-  jne @LBB0_39
-@LBB0_40:
-  vmovaps xmm6, dqword ptr [rsp + 576]
-  vmovaps xmm7, dqword ptr [rsp + 592]
-  vmovaps xmm8, dqword ptr [rsp + 608]
-  vmovaps xmm9, dqword ptr [rsp + 624]
-  vmovaps xmm10, dqword ptr [rsp + 640]
-  vmovaps xmm11, dqword ptr [rsp + 656]
-  vmovaps xmm12, dqword ptr [rsp + 672]
-  vmovaps xmm13, dqword ptr [rsp + 688]
-  vmovaps xmm14, dqword ptr [rsp + 704]
-  vmovaps xmm15, dqword ptr [rsp + 720]
-  add rsp, 744
-  pop rdi
-  pop rsi
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalQuantizeQ3F8(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- Index:=0;
- while (Index+7)<aCount do begin
-  PPasLLMUInt32Array(aQ)^[Index shr 3]:=ConvertFloat32ToQ3F8(PPasLLMFloatArray(aX)^[Index+0],
-                                                           PPasLLMFloatArray(aX)^[Index+1],
-                                                           PPasLLMFloatArray(aX)^[Index+2],
-                                                           PPasLLMFloatArray(aX)^[Index+3],
-                                                           PPasLLMFloatArray(aX)^[Index+4],
-                                                           PPasLLMFloatArray(aX)^[Index+5],
-                                                           PPasLLMFloatArray(aX)^[Index+6],
-                                                           PPasLLMFloatArray(aX)^[Index+7]);
-  inc(Index,8);
- end;
-end;
-
-procedure PascalQuantizeQ6F16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- Index:=0;
- while (Index+7)<aCount do begin
-  PPasLLMUInt64Array(aQ)^[Index shr 3]:=ConvertFloat32ToQ6F16(PPasLLMFloatArray(aX)^[Index+0],
-                                                            PPasLLMFloatArray(aX)^[Index+1],
-                                                            PPasLLMFloatArray(aX)^[Index+2],
-                                                            PPasLLMFloatArray(aX)^[Index+3],
-                                                            PPasLLMFloatArray(aX)^[Index+4],
-                                                            PPasLLMFloatArray(aX)^[Index+5],
-                                                            PPasLLMFloatArray(aX)^[Index+6],
-                                                            PPasLLMFloatArray(aX)^[Index+7]);
-  inc(Index,8);
- end;
-end;
-
-procedure PascalQuantizeQ7F8(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- Index:=0;
- while (Index+7)<aCount do begin
-  PPasLLMUInt64Array(aQ)^[Index shr 3]:=ConvertFloat32ToQ7F8(PPasLLMFloatArray(aX)^[Index+0],
-                                                           PPasLLMFloatArray(aX)^[Index+1],
-                                                           PPasLLMFloatArray(aX)^[Index+2],
-                                                           PPasLLMFloatArray(aX)^[Index+3],
-                                                           PPasLLMFloatArray(aX)^[Index+4],
-                                                           PPasLLMFloatArray(aX)^[Index+5],
-                                                           PPasLLMFloatArray(aX)^[Index+6],
-                                                           PPasLLMFloatArray(aX)^[Index+7]);
-  inc(Index,8);
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64QuantizeQ40(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LC2:TPasLLMUInt32=TPasLLMUInt32(2147483647);
-      LC3:TPasLLMUInt32=TPasLLMUInt32(956640078);
-      LC4:TPasLLMUInt32=TPasLLMUInt32(1006699012);
-      LC5:TPasLLMUInt32=TPasLLMUInt32(1123942400);
-      LC7:TPasLLMUInt32=TPasLLMUInt32(1056964607);
-      LC9:TPasLLMUInt32=TPasLLMUInt32(-2147483648);
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- cmp r8d,31
- jle @L21
- push rbp
- mov r10,rdx
- mov edx,134744072
- vpcmpeqd xmm0,xmm0,xmm0
- mov rax,rcx
- mov rbp,rsp
- push rsi
- mov esi,r8d
- xor r8d,r8d
- push rbx
- sar esi,5
- sub rsp,160
- and rsp,-32
- sub rsp,64
- vmovaps dqword ptr [rsp+64],xmm6
- vmovd xmm6,edx
- mov edx,-252645136
- vmovaps dqword ptr [rsp+80],xmm7
- vpbroadcastd xmm7,xmm6
- vmovd xmm6,edx
- mov edx,252645135
- vmovdqa dqword ptr [rsp+32],xmm7
- vpbroadcastd xmm7,xmm6
- vmovd xmm6,edx
- vmovdqa dqword ptr [rsp+16],xmm7
- vpbroadcastd xmm7,xmm6
- vmovaps dqword ptr [rsp+96],xmm8
- vbroadcastss ymm8,dword ptr [rip+LC2]
- vmovaps dqword ptr [rsp+112],xmm9
- vbroadcastss xmm9,dword ptr [rip+LC9]
- vmovaps dqword ptr [rsp+128],xmm10
- vbroadcastss xmm10,dword ptr [rip+LC7]
- vmovaps dqword ptr [rsp+208],xmm15
- vpsrlw xmm15,xmm0,8
- vmovaps dqword ptr [rsp+144],xmm11
- vmovaps dqword ptr [rsp+160],xmm12
- vmovaps dqword ptr [rsp+176],xmm13
- vmovaps dqword ptr [rsp+192],xmm14
- vmovdqa dqword ptr [rsp],xmm7
- jmp @L9
-@L26:
- vpxor xmm0,xmm0,xmm0
- lea rbx,[rax+128]
- vmovdqu dqword ptr [r10],xmm0
- vxorps xmm0,xmm0,xmm0
-@L5:
- add r8d,1
- vpextrw word ptr [r10+16],xmm0,0
- mov rax,rbx
- add r10,18
- cmp esi,r8d
- jle @L25
-@L9:
- vandps ymm1,ymm8,yword ptr [rax+32]
- vandps ymm0,ymm8,yword ptr [rax]
- vandps ymm2,ymm8,yword ptr [rax+96]
- vmovss xmm6,dword ptr [rip+LC3]
- vmaxps ymm0,ymm0,ymm1
- vxorps xmm1,xmm1,xmm1
- vmaxps ymm0,ymm0,ymm1
- vandps ymm1,ymm8,yword ptr [rax+64]
- vmaxps ymm1,ymm1,ymm2
- vmaxps ymm0,ymm0,ymm1
- vextractf128 xmm1,ymm0,1
- vmaxps xmm0,xmm1,xmm0
- vmovhlps xmm1,xmm0,xmm0
- vmaxps xmm1,xmm1,xmm0
- vshufps xmm0,xmm1,xmm1,85
- vmaxps xmm0,xmm0,xmm1
- vcomiss xmm6,xmm0
- ja @L26
- vmulss xmm7,xmm0,dword ptr [rip+LC4]
- vmovss xmm1,dword ptr [rip+LC5]
- lea rdx,[r10+16]
- lea rbx,[rax+128]
- vdivss xmm1,xmm1,xmm0
- vmovd r11d,xmm7
- cmp rax,rdx
- jnb @L13
- cmp r10,rbx
- jb @L11
-@L13:
- vmovups xmm12,dqword ptr [rax+112]
- vmovups xmm7,dqword ptr [rax+16]
- vbroadcastss xmm1,xmm1
- vmovups xmm4,dqword ptr [rax+96]
- vmovups xmm14,dqword ptr [rax+48]
- vmovups xmm0,dqword ptr [rax]
- vmovups xmm5,dqword ptr [rax+32]
- vmovaps dqword ptr [rsp+48],xmm7
- vshufps xmm7,xmm4,xmm12,136
- vshufps xmm4,xmm4,xmm12,221
- vmulps xmm12,xmm4,xmm1
- vshufps xmm4,xmm0,dqword ptr [rsp+48],221
- vshufps xmm0,xmm0,dqword ptr [rsp+48],136
- vmulps xmm0,xmm0,xmm1
- vshufps xmm6,xmm5,xmm14,136
- vmovups xmm13,dqword ptr [rax+80]
- vmulps xmm4,xmm4,xmm1
- vmovups xmm2,dqword ptr [rax+64]
- vshufps xmm5,xmm5,xmm14,221
- vmulps xmm6,xmm6,xmm1
- vmulps xmm5,xmm5,xmm1
- vshufps xmm3,xmm2,xmm13,136
- vshufps xmm2,xmm2,xmm13,221
- vmulps xmm3,xmm3,xmm1
- vmulps xmm7,xmm7,xmm1
- vmulps xmm2,xmm2,xmm1
- vandps xmm1,xmm9,xmm0
- vandps xmm13,xmm9,xmm4
- vorps xmm1,xmm10,xmm1
- vorps xmm13,xmm10,xmm13
- vaddps xmm0,xmm0,xmm1
- vandps xmm1,xmm9,xmm6
- vaddps xmm13,xmm4,xmm13
- vorps xmm1,xmm10,xmm1
- vandps xmm4,xmm9,xmm5
- vaddps xmm1,xmm6,xmm1
- vorps xmm4,xmm10,xmm4
- vaddps xmm14,xmm5,xmm4
- vpxor xmm4,xmm4,xmm4
- vroundps xmm13,xmm13,3
- vroundps xmm0,xmm0,3
- vcvttps2dq xmm13,xmm13
- vcvttps2dq xmm0,xmm0
- vpblendw xmm5,xmm4,xmm13,85
- vpblendw xmm0,xmm4,xmm0,85
- vandps xmm13,xmm9,xmm2
- vroundps xmm1,xmm1,3
- vcvttps2dq xmm1,xmm1
- vpblendw xmm1,xmm4,xmm1,85
- vorps xmm13,xmm10,xmm13
- vpackusdw xmm1,xmm0,xmm1
- vandps xmm0,xmm9,xmm3
- vroundps xmm14,xmm14,3
- vaddps xmm2,xmm2,xmm13
- vorps xmm0,xmm10,xmm0
- vandps xmm13,xmm9,xmm12
- vcvttps2dq xmm14,xmm14
- vaddps xmm0,xmm3,xmm0
- vorps xmm13,xmm10,xmm13
- vandps xmm3,xmm9,xmm7
- vaddps xmm12,xmm12,xmm13
- vorps xmm3,xmm10,xmm3
- vpblendw xmm14,xmm4,xmm14,85
- vaddps xmm3,xmm7,xmm3
- vroundps xmm2,xmm2,3
- vcvttps2dq xmm2,xmm2
- vpand xmm1,xmm15,xmm1
- vpblendw xmm2,xmm4,xmm2,85
- vpackusdw xmm5,xmm5,xmm14
- vroundps xmm0,xmm0,3
- vcvttps2dq xmm0,xmm0
- vroundps xmm12,xmm12,3
- vcvttps2dq xmm12,xmm12
- vpblendw xmm12,xmm4,xmm12,85
- vpblendw xmm0,xmm4,xmm0,85
- vpackusdw xmm12,xmm2,xmm12
- vroundps xmm3,xmm3,3
- vcvttps2dq xmm3,xmm3
- vpblendw xmm4,xmm4,xmm3,85
- vmovdqa xmm14,dqword ptr [rsp+32]
- vpand xmm2,xmm15,xmm5
- vpackusdw xmm0,xmm0,xmm4
- vpand xmm5,xmm15,xmm12
- vpackuswb xmm2,xmm2,xmm5
- vpand xmm0,xmm15,xmm0
- vpaddb xmm2,xmm2,xmm14
- vpackuswb xmm0,xmm1,xmm0
- vpsllw xmm2,xmm2,4
- vpaddb xmm0,xmm0,xmm14
- vpand xmm2,xmm2,dqword ptr [rsp+16]
- vpand xmm0,xmm0,dqword ptr [rsp]
- vpor xmm2,xmm2,xmm0
- vmovdqu dqword ptr [r10],xmm2
-@L8:
- vmovd xmm0,r11d
-{$ifdef fpc}
- vcvtps2ph xmm0,xmm0,4
-{$else}
- db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
- jmp @L5
-@L25:
- vzeroupper
- vmovaps xmm6,dqword ptr [rsp+64]
- vmovaps xmm7,dqword ptr [rsp+80]
- vmovaps xmm8,dqword ptr [rsp+96]
- vmovaps xmm9,dqword ptr [rsp+112]
- vmovaps xmm10,dqword ptr [rsp+128]
- vmovaps xmm11,dqword ptr [rsp+144]
- vmovaps xmm12,dqword ptr [rsp+160]
- vmovaps xmm13,dqword ptr [rsp+176]
- vmovaps xmm14,dqword ptr [rsp+192]
- vmovaps xmm15,dqword ptr [rsp+208]
- lea rsp,[rbp-16]
- pop rbx
- pop rsi
- pop rbp
- jmp @L21
-@L11:
- vmovss xmm0,dword ptr [rip+LC7]
- vmovss xmm4,dword ptr [rip+LC9]
- xor ecx,ecx
- vmovaps xmm5,xmm0
-@L6:
- vmulss xmm2,xmm1,dword ptr [rax+rcx*8]
- vandps xmm3,xmm4,xmm2
- vorps xmm0,xmm0,xmm3
- vmulss xmm3,xmm1,dword ptr [rax+4+rcx*8]
- vaddss xmm0,xmm0,xmm2
- vcvttss2si r9d,xmm0
- vmovaps xmm0,xmm5
- vandps xmm2,xmm4,xmm3
- vorps xmm2,xmm5,xmm2
- vaddss xmm2,xmm2,xmm3
- add r9d,8
- and r9d,15
- vcvttss2si edx,xmm2
- add edx,8
- sal edx,4
- or edx,r9d
- mov byte ptr [r10+rcx],dl
- add rcx,1
- cmp rcx,16
- jne @L6
- jmp @L8
-@L21:
-end;
-{$endif}
-
-procedure PascalQuantizeQ40(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      QMax=127.0; // Max value for int8_t
-var CountGroups,GroupIndex,BaseIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMUInt8Array;
-    Value,MaxValue,Scale:TPasLLMFloat;
-begin
-
- CountGroups:=Count div GroupSize; // Number of groups
-
- for GroupIndex:=0 to CountGroups-1 do begin
-
-  BaseIndex:=GroupIndex*GroupSize; // Calculate the base index for the current group
-
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[BaseIndex]); // Pointer to the current group in x
-
-  MaxValue:=0.0; // Initialize the max value for this group
-  for Index:=0 to GroupSize-1 do begin
-   // Find the max absolute value in the current group
-   Value:=abs(XGroup^[Index]);
-   if MaxValue<Value then begin
-    MaxValue:=Value;
-   end;
-  end;
-
-  // Calculate the scaling factor
-  Scale:=MaxValue/QMax;
-
-  // Calculate and write the quantized values and the scaling factor
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*((GroupSize shr 1)+2)]); // Pointer to the current group in q
-  if Scale<1e-6 then begin
-   // If the scale is too small, set all values to zero
-   for Index:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[Index]:=0; // Set to zero if scale is too small
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=0; // Set the scale factor to zero
-  end else begin
-   for Index:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[Index]:=((TPasLLMUInt8(round(XGroup^[(Index*2)+0]/Scale)+8) and $f) shl 0) or
-                    ((TPasLLMUInt8(round(XGroup^[(Index*2)+1]/Scale)+8) and $f) shl 4); // Quantize the values
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=ConvertFloat32ToFloat16(Scale); // Store the scale factor in the last two bytes
-  end;
- end;
-
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64QuantizeQ40NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign4xUInt32=record
-      Values:array[0..3] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LC2:TAlign4xUInt32=(Values:(TPasLLMUInt32(2147483647),0,0,0));
-      LC3:TPasLLMUInt32=TPasLLMUInt32(897988541);
-      LC4:TPasLLMUInt32=TPasLLMUInt32(1065353216);
-      LC5:TAlign4xUInt32=(Values:(TPasLLMUInt32(2147483647),0,0,0));
-      LC6:TPasLLMUInt32=TPasLLMUInt32(1090519040);
-      LC7:TAlign4xUInt32=(Values:(TPasLLMUInt32(-2147483648),0,0,0));
-      LC8:TPasLLMUInt32=TPasLLMUInt32(1080033280);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 31
-  jle @L22
-  push rbp
-  sar r8d, 5
-  mov r9, rdx
-  xor r11d, r11d
-  mov r10d, 1
-  mov rbp, rsp
-  push rsi
-  push rbx
-  sub rsp, 96
-  vmovss xmm1, dword ptr [rip+LC4]
-  vmovss xmm2, dword ptr [rip+LC6]
-  vmovss xmm4, dword ptr [rip+LC7]
-  and rsp, -32
-  vmovss xmm3, dword ptr [rip+LC8]
-  vmovaps dqword ptr [rsp+48], xmm9
-  vpxor xmm9, xmm9, xmm9
-  vmovaps dqword ptr [rsp], xmm6
-  vbroadcastss ymm6, dword ptr [rip+LC2]
-  vmovaps dqword ptr [rsp+16], xmm7
-  vmovaps ymm7, ymm9
-  vmovaps dqword ptr [rsp+32], xmm8
-  vmovss xmm8, dword ptr [rip+LC3]
-  vmovaps dqword ptr [rsp+64], xmm10
-  vmovaps dqword ptr [rsp+80], xmm11
-  jmp @L11
-@L27:
-  vmovdqu dqword ptr [r9], xmm9
-  vxorps xmm0, xmm0, xmm0
-@L5:
-  add r11d, 1
-  vpextrw word ptr [r9+16], xmm0, 0
-  sub rcx, -128
-  add r9, 18
-  cmp r8d, r11d
-  jle @L26
-@L11:
-  vandps ymm5, ymm6, yword ptr [rcx+32]
-  vandps ymm0, ymm6, yword ptr [rcx]
-  vandps ymm10, ymm6, yword ptr [rcx+96]
-  vmaxps ymm0, ymm0, ymm5
-  vandps ymm5, ymm6, yword ptr [rcx+64]
-  vmaxps ymm5, ymm5, ymm10
-  vmaxps ymm0, ymm0, ymm7
-  vmaxps ymm0, ymm0, ymm5
-  vextractf128 xmm5, ymm0, $1
-  vmaxps xmm5, xmm5, xmm0
-  vmovhlps xmm0, xmm5, xmm5
-  vmaxps xmm0, xmm0, xmm5
-  vshufps xmm5, xmm0, xmm0, 85
-  vmaxps xmm5, xmm5, xmm0
-  vcomiss xmm8, xmm5
-  ja @L27
-  vdivss xmm11, xmm1, xmm5
-  xor edx, edx
-@L10:
-  vmulss xmm0, xmm11, dword ptr [rcx+rdx*8]
-  mov eax, 7
-  vandps xmm10, xmm0, dqword ptr [rip+LC5]
-  vfmadd132ss xmm10, xmm1, xmm2
-  vandps xmm0, xmm4, xmm0
-  vorps xmm0, xmm3, xmm0
-  vsqrtss xmm10, xmm10, xmm10
-  vsubss xmm10, xmm10, xmm1
-  vfmadd132ss xmm0, xmm2, xmm10
-  vcvtss2si rbx, xmm0
-  vmulss xmm0, xmm11, dword ptr [rcx+4+rdx*8]
-  vandps xmm10, xmm0, dqword ptr [rip+LC5]
-  vfmadd132ss xmm10, xmm1, xmm2
-  cmp bl, al
-  vandps xmm0, xmm4, xmm0
-  cmovle eax, ebx
-  vorps xmm0, xmm3, xmm0
-  add eax, 8
-  cmp bl, -8
-  vsqrtss xmm10, xmm10, xmm10
-  cmovle eax, r10d
-  vsubss xmm10, xmm10, xmm1
-  vfmadd132ss xmm0, xmm2, xmm10
-  vcvtss2si rbx, xmm0
-  cmp bl, -7
-  jl @L7
-  mov esi, 7
-  cmp bl, sil
-  cmovg ebx, esi
-  add ebx, 8
-  sal ebx, 4
-  or ebx, eax
-  mov byte ptr [r9+rdx], bl
-  add rdx, 1
-  cmp rdx, 16
-  jne @L10
-  vinsertps xmm0, xmm5, xmm5, $e
-{$ifdef fpc}
-  vcvtps2ph xmm0,xmm0,4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  jmp @L5
-@L7:
-  or eax, 16
-  mov byte ptr [r9+rdx], al
-  add rdx, 1
-  cmp rdx, 16
-  jne @L10
-  vinsertps xmm0, xmm5, xmm5, $e
-{$ifdef fpc}
-  vcvtps2ph xmm0,xmm0,4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  jmp @L5
-@L26:
-  vzeroupper
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp+16]
-  vmovaps xmm8, dqword ptr [rsp+32]
-  vmovaps xmm9, dqword ptr [rsp+48]
-  vmovaps xmm10, dqword ptr [rsp+64]
-  vmovaps xmm11, dqword ptr [rsp+80]
-  lea rsp, [rbp-16]
-  pop rbx
-  pop rsi
-  pop rbp
-@L22:
-end;
-{$endif}
-
-procedure PascalQuantizeQ40NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-var CountGroups,GroupIndex,BaseIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMUInt8Array;
-    Value,MaxValue,Scale:TPasLLMFloat;
-begin
-
- CountGroups:=Count div GroupSize; // Number of groups
-
- for GroupIndex:=0 to CountGroups-1 do begin
-
-  BaseIndex:=GroupIndex*GroupSize; // Calculate the base index for the current group
-
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[BaseIndex]); // Pointer to the current group in x
-
-  MaxValue:=0.0; // Initialize the max value for this group
-  for Index:=0 to GroupSize-1 do begin
-   // Find the max absolute value in the current group
-   Value:=abs(XGroup^[Index]);
-   if MaxValue<Value then begin
-    MaxValue:=Value;
-   end;
-  end;
-
-  // Calculate the scaling factor
-  Scale:=MaxValue;
-
-  // Calculate and write the quantized values and the scaling factor
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*((GroupSize shr 1)+2)]); // Pointer to the current group in q
-  if Scale<1e-6 then begin
-   // If the scale is too small, set all values to zero
-   for Index:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[Index]:=0; // Set to zero if scale is too small
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=0; // Set the scale factor to zero
-  end else begin
-   for Index:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[Index]:=(EncodeQ40NLValueNibble(XGroup^[(Index*2)+0]/Scale) shl 0) or
-                    (EncodeQ40NLValueNibble(XGroup^[(Index*2)+1]/Scale) shl 4); // Quantize the values
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=ConvertFloat32ToFloat16(Scale); // Store the scale factor in the last two bytes
-  end;
- end;
-
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64QuantizeQ41NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign4xUInt32=record
-      Values:array[0..3] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LC2:TAlign4xUInt32=(Values:(TPasLLMUInt32(2147483647),0,0,0));
-      LC3:TPasLLMUInt32=TPasLLMUInt32(897988541);
-      LC4:TPasLLMUInt32=TPasLLMUInt32(1065353216);
-      LC5:TAlign4xUInt32=(Values:(TPasLLMUInt32(2147483647),0,0,0));
-      LC6:TAlign4xUInt32=(Values:(TPasLLMUInt32(-2147483648),0,0,0));
-      LC7:TPasLLMUInt32=TPasLLMUInt32(1088421888);
-      LC8:TPasLLMUInt32=TPasLLMUInt32(1090519040);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 31
-  jle @L22
-  push rbp
-  sar r8d, 5
-  mov r9, rdx
-  xor r11d, r11d
-  mov r10d, 1
-  mov rbp, rsp
-  push rsi
-  push rbx
-  sub rsp, 96
-  vmovss xmm3, dword ptr [rip+LC7]
-  vbroadcastss ymm5, dword ptr [rip+LC2]
-  vmovss xmm1, dword ptr [rip+LC6]
-  and rsp, -32
-  vmovss xmm2, dword ptr [rip+LC8]
-  vmovaps dqword ptr [rsp+32], xmm8
-  vpxor xmm8, xmm8, xmm8
-  vmovaps dqword ptr [rsp], xmm6
-  vmovaps ymm6, ymm8
-  vmovaps dqword ptr [rsp+16], xmm7
-  vmovss xmm7, dword ptr [rip+LC3]
-  vmovaps dqword ptr [rsp+48], xmm9
-  vmovss xmm9, dword ptr [rip+LC4]
-  vmovaps dqword ptr [rsp+64], xmm10
-  vmovaps dqword ptr [rsp+80], xmm11
-  jmp @L11
-@L27:
-  vmovdqu dqword ptr [r9], xmm8
-  vxorps xmm0, xmm0, xmm0
-@L5:
-  add r11d, 1
-  vpextrw word ptr [r9+16], xmm0, 0
-  sub rcx, -128
-  add r9, 18
-  cmp r8d, r11d
-  jle @L26
-@L11:
-  vandps ymm4, ymm5, yword ptr [rcx+32]
-  vandps ymm0, ymm5, yword ptr [rcx]
-  vandps ymm10, ymm5, yword ptr [rcx+96]
-  vmaxps ymm0, ymm0, ymm4
-  vandps ymm4, ymm5, yword ptr [rcx+64]
-  vmaxps ymm4, ymm4, ymm10
-  vmaxps ymm0, ymm0, ymm6
-  vmaxps ymm0, ymm0, ymm4
-  vextractf128 xmm4, ymm0, $1
-  vmaxps xmm4, xmm4, xmm0
-  vmovhlps xmm0, xmm4, xmm4
-  vmaxps xmm0, xmm0, xmm4
-  vshufps xmm4, xmm0, xmm0, 85
-  vmaxps xmm4, xmm4, xmm0
-  vcomiss xmm7, xmm4
-  ja @L27
-  vdivss xmm10, xmm9, xmm4
-  xor edx, edx
-@L10:
-  vmulss xmm11, xmm10, dword ptr [rcx+rdx*8]
-  mov eax, 7
-  vandps xmm0, xmm11, dqword ptr [rip+LC5]
-  vsqrtss xmm0, xmm0, xmm0
-  vandps xmm11, xmm1, xmm11
-  vandnps xmm0, xmm1, xmm0
-  vorps xmm0, xmm0, xmm11
-  vmulss xmm11, xmm10, dword ptr [rcx+4+rdx*8]
-  vfmadd132ss xmm0, xmm2, xmm3
-  vcvtss2si rsi, xmm0
-  vandps xmm0, xmm11, dqword ptr [rip+LC5]
-  vandps xmm11, xmm1, xmm11
-  vsqrtss xmm0, xmm0, xmm0
-  cmp sil, al
-  vandnps xmm0, xmm1, xmm0
-  cmovle eax, esi
-  cmp sil, -8
-  vorps xmm0, xmm0, xmm11
-  vfmadd132ss xmm0, xmm2, xmm3
-  lea ebx, [rax+8]
-  cmovle ebx, r10d
-  vcvtss2si rax, xmm0
-  cmp al, -7
-  jl @L7
-  mov esi, 7
-  cmp al, sil
-  cmovg eax, esi
-  add eax, 8
-  sal eax, 4
-  or eax, ebx
-  mov byte ptr [r9+rdx], al
-  add rdx, 1
-  cmp rdx, 16
-  jne @L10
-  vinsertps xmm0, xmm4, xmm4, $e
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  jmp @L5
-@L7:
-  or ebx, 16
-  mov byte ptr [r9+rdx], bl
-  add rdx, 1
-  cmp rdx, 16
-  jne @L10
-  vinsertps xmm0, xmm4, xmm4, $e
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  jmp @L5
-@L26:
-  vzeroupper
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp+16]
-  vmovaps xmm8, dqword ptr [rsp+32]
-  vmovaps xmm9, dqword ptr [rsp+48]
-  vmovaps xmm10, dqword ptr [rsp+64]
-  vmovaps xmm11, dqword ptr [rsp+80]
-  lea rsp, [rbp-16]
-  pop rbx
-  pop rsi
-  pop rbp
-@L22:
-end;
-{$endif}
-
-procedure PascalQuantizeQ41NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-var CountGroups,GroupIndex,BaseIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMUInt8Array;
-    Value,MaxValue,Scale:TPasLLMFloat;
-begin
-
- CountGroups:=Count div GroupSize; // Number of groups
-
- for GroupIndex:=0 to CountGroups-1 do begin
-
-  BaseIndex:=GroupIndex*GroupSize; // Calculate the base index for the current group
-
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[BaseIndex]); // Pointer to the current group in x
-
-  MaxValue:=0.0; // Initialize the max value for this group
-  for Index:=0 to GroupSize-1 do begin
-   // Find the max absolute value in the current group
-   Value:=abs(XGroup^[Index]);
-   if MaxValue<Value then begin
-    MaxValue:=Value;
-   end;
-  end;
-
-  // Calculate the scaling factor
-  Scale:=MaxValue;
-
-  // Calculate and write the quantized values and the scaling factor
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*((GroupSize shr 1)+2)]); // Pointer to the current group in q
-  if Scale<1e-6 then begin
-   // If the scale is too small, set all values to zero
-   for Index:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[Index]:=0; // Set to zero if scale is too small
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=0; // Set the scale factor to zero
-  end else begin
-   for Index:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[Index]:=(EncodeQ41NLValueNibble(XGroup^[(Index*2)+0]/Scale) shl 0) or
-                    (EncodeQ41NLValueNibble(XGroup^[(Index*2)+1]/Scale) shl 4); // Quantize the values
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=ConvertFloat32ToFloat16(Scale); // Store the scale factor in the last two bytes
-  end;
- end;
-
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64QuantizeQ42NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($358637bd);
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($bf800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7f800000);
-      LCPI0_6:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_7:TPasLLMUInt32=TPasLLMUInt32($40800000);
-      LCPI0_8:TPasLLMUInt32=TPasLLMUInt32($40000000);
-      LCPI0_9:TPasLLMUInt32=TPasLLMUInt32($c0400000);
-      LCPI0_10:TPasLLMUInt32=TPasLLMUInt32($bf000000);
-      LCPI0_11:TPasLLMUInt32=TPasLLMUInt32($00800000);
-      LCPI0_12:TPasLLMUInt32=TPasLLMUInt32($3f000000);
-      LCPI0_13:TPasLLMUInt32=TPasLLMUInt32($80000000);
-      LCPI0_14:TPasLLMUInt32=TPasLLMUInt32($40e00000);
-      LCPI0_15:TPasLLMUInt32=TPasLLMUInt32($3effffff);
-      LCPI0_16:TAlign16xUInt8=(Values:(249,249,249,249,249,249,249,249,0,0,0,0,0,0,0,0));
-      LCPI0_17:TAlign16xUInt8=(Values:(7,7,7,7,7,7,7,7,0,0,0,0,0,0,0,0));
-      LCPI0_18:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_19:TAlign16xUInt8=(Values:(8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8));
-      LCPI0_22:TAlign16xUInt8=(Values:(0,2,4,6,8,10,12,14,0,0,0,0,0,0,0,0));
-      LCPI0_23:TAlign16xUInt8=(Values:(1,3,5,7,9,11,13,15,0,0,0,0,0,0,0,0));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 32
-  jl @LBB0_15
-  push r14
-  push rsi
-  push rdi
-  push rbp
-  push rbx
-  sub rsp, 672
-  vmovdqa dqword ptr [rsp + 656], xmm15
-  vmovaps dqword ptr [rsp + 640], xmm14
-  vmovaps dqword ptr [rsp + 624], xmm13
-  vmovdqa dqword ptr [rsp + 608], xmm12
-  vmovaps dqword ptr [rsp + 592], xmm11
-  vmovaps dqword ptr [rsp + 576], xmm10
-  vmovaps dqword ptr [rsp + 560], xmm9
-  vmovaps dqword ptr [rsp + 544], xmm8
-  vmovdqa dqword ptr [rsp + 528], xmm7
-  vmovaps dqword ptr [rsp + 512], xmm6
-  shr r8d, 5
-  xor eax, eax
-  vbroadcastss xmm5, dword ptr [rip + LCPI0_0]
-  vxorps xmm6, xmm6, xmm6
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_2]
-  mov r9, rcx
-  vxorps xmm9, xmm9, xmm9
-  vpxor xmm4, xmm4, xmm4
-  vbroadcastss ymm13, dword ptr [rip + LCPI0_0]
-  jmp @LBB0_2
-@LBB0_12:
-  vmovdqu xmm2, dqword ptr [rip + LCPI0_18]
-  vpand xmm0, xmm2, dqword ptr [rsp + 16]
-  vmovdqu xmm3, dqword ptr [rip + LCPI0_19]
-  vpxor xmm0, xmm0, xmm3
-  vmovq xmm4, qword ptr [rip + LCPI0_22]
-  vpshufb xmm1, xmm0, xmm4
-  vmovq xmm5, qword ptr [rip + LCPI0_23]
-  vpshufb xmm0, xmm0, xmm5
-  vpsllw xmm0, xmm0, 4
-  vpand xmm2, xmm2, dqword ptr [rsp + 32]
-  vpxor xmm2, xmm2, xmm3
-  vpshufb xmm3, xmm2, xmm4
-  vpunpcklqdq xmm1, xmm1, xmm3
-  vpshufb xmm2, xmm2, xmm5
-  vpsllw xmm2, xmm2, 4
-  vpunpcklqdq xmm0, xmm0, xmm2
-  vpor xmm0, xmm0, xmm1
-  vmovdqu dqword ptr [r10], xmm0
-  mov byte ptr [r10 + 16], r11b
-  add sil, -127
-  mov byte ptr [r10 + 17], sil
-  vbroadcastss xmm5, dword ptr [rip + LCPI0_0]
-  vxorps xmm6, xmm6, xmm6
-  vpxor xmm4, xmm4, xmm4
-  inc rax
-  sub r9, -128
-  cmp rax, r8
-  je @LBB0_14
-@LBB0_2:
-  mov r10, rax
-  shl r10, 7
-  vmovss xmm0, dword ptr [rcx + r10]
-  vmovss xmm1, dword ptr [rcx + r10 + 4]
-  vmovss xmm2, dword ptr [rcx + r10 + 8]
-  vmovss xmm3, dword ptr [rcx + r10 + 12]
-  vandps xmm0, xmm0, xmm5
-  vmaxss xmm0, xmm0, xmm6
-  vandps xmm1, xmm1, xmm5
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm0, xmm1, xmm0
-  vandps xmm1, xmm3, xmm5
-  vmovss xmm2, dword ptr [rcx + r10 + 16]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 20]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm0, xmm1, xmm0
-  vmovss xmm1, dword ptr [rcx + r10 + 24]
-  vandps xmm1, xmm1, xmm5
-  vmovss xmm2, dword ptr [rcx + r10 + 28]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 32]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 36]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm0, xmm1, xmm0
-  vmovss xmm1, dword ptr [rcx + r10 + 40]
-  vandps xmm1, xmm1, xmm5
-  vmovss xmm2, dword ptr [rcx + r10 + 44]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 48]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 52]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 56]
-  vandps xmm2, xmm2, xmm5
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm1, xmm1, xmm0
-  vmovss xmm0, dword ptr [rcx + r10 + 60]
-  vandps xmm2, xmm0, xmm5
-  vmovss xmm0, dword ptr [rcx + r10 + 64]
-  vandps xmm3, xmm0, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 68]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 72]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 76]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 80]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 84]
-  vandps xmm2, xmm2, xmm5
-  vmovss xmm3, dword ptr [rcx + r10 + 88]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 92]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 96]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 100]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 104]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 108]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 112]
-  vandps xmm2, xmm2, xmm5
-  vmovss xmm3, dword ptr [rcx + r10 + 116]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 120]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 124]
-  vandps xmm3, xmm3, xmm5
-  vmaxss xmm2, xmm3, xmm2
-  vmaxss xmm1, xmm2, xmm1
-  vucomiss xmm1, xmm6
-  jbe @LBB0_3
-{$ifdef fpc}
-  vcvtps2ph xmm2, xmm1, 4
-{$else}
-  db $c4,$e3,$79,$1d,$ca,$04
-{$endif}
-  vcvtph2ps xmm3, xmm2
-  vucomiss xmm1, xmm3
-  seta r10b
-  vpextrw esi, xmm2, 0
-  movzx r11d, si
-  cmp r11d, 31743
-  setb r11b
-  and r11b, r10b
-  movzx r11d, r11b
-  add r11d, esi
-  mov r10d, r11d
-  and r10d, 32512
-  vmovd xmm1, r10d
-  vcvtph2ps xmm1, xmm1
-  lea r10, [rax + 8*rax]
-  lea r10, [rdx + 2*r10]
-  vucomiss xmm1, dword ptr [rip + LCPI0_1]
-  jbe @LBB0_5
-  mov rsi, rax
-  shl rsi, 5
-  vmovss xmm2, dword ptr [rip + LCPI0_2]
-  vdivss xmm2, xmm2, xmm1
-  vbroadcastss ymm2, xmm2
-  vmulps ymm3, ymm2, yword ptr [rcx + 4*rsi]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_3]
-  vmaxps ymm3, ymm3, ymm5
-  vminps ymm3, ymm11, ymm3
-  vmovups yword ptr [rsp + 384], ymm3
-  vmulps ymm3, ymm2, yword ptr [rcx + 4*rsi + 32]
-  shr r11d, 8
-  vmaxps ymm3, ymm3, ymm5
-  vminps ymm3, ymm11, ymm3
-  vmovups yword ptr [rsp + 416], ymm3
-  vinsertps xmm0, xmm0, dword ptr [rcx + 4*rsi + 68], 16
-  vinsertf128 ymm0, ymm0, dqword ptr [rcx + 4*rsi + 80], 1
-  vmovddup xmm3, qword ptr [rcx + 4*rsi + 72]
-  vblendps ymm0, ymm0, ymm3, 12
-  vmulps ymm0, ymm0, ymm2
-  vmaxps ymm0, ymm0, ymm5
-  vminps ymm0, ymm11, ymm0
-  vmovups yword ptr [rsp + 448], ymm0
-  vmulps ymm0, ymm2, yword ptr [rcx + 4*rsi + 96]
-  vmaxps ymm0, ymm0, ymm5
-  vminps ymm0, ymm11, ymm0
-  vmovups yword ptr [rsp + 480], ymm0
-  vmulss xmm0, xmm1, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm10, xmm0
-  xor edi, edi
-  xor esi, esi
-  vmovss xmm0, dword ptr [rip + LCPI0_5]
-  vmovss dword ptr [rsp + 12], xmm0
-  vmovups yword ptr [rsp + 192], ymm10
-  jmp @LBB0_7
-@LBB0_11:
-  inc edi
-  cmp edi, 255
-  je @LBB0_12
-@LBB0_7:
-  vcvtsi2ss xmm0, xmm13, edi
-  vmulss xmm0, xmm0, dword ptr [rip + LCPI0_6]
-  vmovss xmm3, dword ptr [rip + LCPI0_3]
-  vaddss xmm2, xmm0, xmm3
-  vmulss xmm1, xmm2, dword ptr [rip + LCPI0_7]
-  vmovss xmm4, dword ptr [rip + LCPI0_8]
-  vsubss xmm0, xmm4, xmm0
-  vucomiss xmm2, xmm3
-  seta bl
-  vmulss xmm3, xmm0, xmm0
-  vmovss xmm6, dword ptr [rip + LCPI0_2]
-  vucomiss xmm2, xmm6
-  setb bpl
-  vbroadcastss ymm4, xmm2
-  vbroadcastss xmm5, dword ptr [rip + LCPI0_0]
-  vmovups yword ptr [rsp + 352], ymm4
-  vandps xmm5, xmm4, xmm5
-  vucomiss xmm5, dword ptr [rip + LCPI0_1]
-  setb r14b
-  vmovd xmm5, ebx
-  vpbroadcastb xmm4, xmm5
-  vmovd xmm5, ebp
-  vpbroadcastb xmm7, xmm5
-  vmovd xmm5, r14d
-  vpbroadcastb xmm5, xmm5
-  vbroadcastss ymm0, xmm0
-  vmovups yword ptr [rsp + 320], ymm0
-  vbroadcastss ymm0, xmm3
-  vmovups yword ptr [rsp + 288], ymm0
-  vbroadcastss ymm0, xmm1
-  vmovups yword ptr [rsp + 256], ymm0
-  vpor xmm0, xmm5, xmm7
-  vmovdqa dqword ptr [rsp + 96], xmm0
-  vmovdqa dqword ptr [rsp + 112], xmm5
-  vpandn xmm0, xmm5, xmm7
-  vpandn xmm1, xmm4, xmm0
-  vmovdqa dqword ptr [rsp + 64], xmm1
-  vdivss xmm2, xmm6, xmm2
-  vbroadcastss ymm1, xmm2
-  vmovups yword ptr [rsp + 224], ymm1
-  vmovdqa dqword ptr [rsp + 128], xmm4
-  vmovdqa dqword ptr [rsp + 80], xmm0
-  vpand xmm0, xmm0, xmm4
-  vmovdqa dqword ptr [rsp + 48], xmm0
-  vxorps xmm8, xmm8, xmm8
-  xor ebx, ebx
-@LBB0_8:
-  vmovups ymm2, yword ptr [rsp + 4*rbx + 384]
-  vandps ymm15, ymm13, ymm2
-  vmaxps ymm7, ymm15, ymm9
-  vpxor xmm4, xmm4, xmm4
-  vrsqrtps ymm9, ymm7
-  vmulps ymm10, ymm9, ymm7
-  vbroadcastss ymm14, dword ptr [rip + LCPI0_9]
-  vfmadd213ps ymm9, ymm10, ymm14
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_10]
-  vmulps ymm10, ymm10, ymm3
-  vmulps ymm9, ymm10, ymm9
-  vandps ymm7, ymm13, ymm7
-  vbroadcastss ymm1, dword ptr [rip + LCPI0_11]
-  vcmpleps ymm7, ymm1, ymm7
-  vandps ymm9, ymm9, ymm7
-  vcmpleps ymm7, ymm9, ymm11
-  vextractf128 xmm10, ymm7, 1
-  vpackssdw xmm0, xmm7, xmm10
-  vmovdqa dqword ptr [rsp + 144], xmm0
-  vsubps ymm7, ymm11, ymm15
-  vmaxps ymm7, ymm7, ymm4
-  vrsqrtps ymm10, ymm7
-  vmovaps ymm0, ymm11
-  vmulps ymm11, ymm10, ymm7
-  vfmadd213ps ymm10, ymm11, ymm14
-  vmulps ymm11, ymm11, ymm3
-  vmulps ymm10, ymm11, ymm10
-  vandps ymm7, ymm13, ymm7
-  vcmpleps ymm7, ymm1, ymm7
-  vandps ymm7, ymm10, ymm7
-  vsubps ymm10, ymm0, ymm7
-  vcmpltps ymm7, ymm10, ymm4
-  vextractf128 xmm11, ymm7, 1
-  vpackssdw xmm7, xmm7, xmm11
-  vcmpltps ymm11, ymm0, ymm10
-  vextractf128 xmm5, ymm11, 1
-  vpackssdw xmm11, xmm11, xmm5
-  vpmovzxwd ymm5, dqword ptr [rsp + 112]
-  vpslld ymm5, ymm5, 31
-  vblendvps ymm5, ymm9, ymm15, ymm5
-  vmovups ymm1, yword ptr [rsp + 256]
-  vfmadd213ps ymm15, ymm1, yword ptr [rsp + 288]
-  vmaxps ymm9, ymm15, ymm4
-  vrsqrtps ymm15, ymm9
-  vmovdqa xmm12, dqword ptr [rsp + 64]
-  vpandn xmm3, xmm7, xmm12
-  vpand xmm3, xmm11, xmm3
-  vmulps ymm6, ymm9, ymm15
-  vfmadd213ps ymm15, ymm6, ymm14
-  vbroadcastss ymm1, dword ptr [rip + LCPI0_10]
-  vmulps ymm6, ymm6, ymm1
-  vmulps ymm6, ymm15, ymm6
-  vandps ymm9, ymm9, ymm13
-  vbroadcastss ymm1, dword ptr [rip + LCPI0_11]
-  vcmpleps ymm9, ymm1, ymm9
-  vandps ymm6, ymm9, ymm6
-  vmovups ymm1, yword ptr [rsp + 320]
-  vsubps ymm6, ymm6, ymm1
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_12]
-  vmulps ymm6, ymm9, ymm6
-  vmulps ymm9, ymm6, yword ptr [rsp + 224]
-  vcmpltps ymm6, ymm9, ymm4
-  vextractf128 xmm15, ymm6, 1
-  vpackssdw xmm6, xmm6, xmm15
-  vpor xmm15, xmm7, dqword ptr [rsp + 128]
-  vpor xmm11, xmm15, xmm11
-  vmovdqa xmm4, dqword ptr [rsp + 144]
-  vpor xmm14, xmm4, dqword ptr [rsp + 96]
-  vpmovzxwd ymm14, xmm14
-  vpslld ymm14, ymm14, 31
-  vblendvps ymm5, ymm0, ymm5, ymm14
-  vpand xmm7, xmm12, xmm7
-  vpmovzxwd ymm7, xmm7
-  vpslld ymm7, ymm7, 31
-  vpsrad ymm7, ymm7, 31
-  vpandn ymm5, ymm7, ymm5
-  vpandn xmm7, xmm11, dqword ptr [rsp + 80]
-  vmovaps ymm11, ymm0
-  vpmovzxwd ymm7, xmm7
-  vpslld ymm7, ymm7, 31
-  vblendvps ymm5, ymm5, ymm10, ymm7
-  vcmpltps ymm7, ymm0, ymm9
-  vextractf128 xmm10, ymm7, 1
-  vpackssdw xmm7, xmm7, xmm10
-  vmovdqu xmm10, dqword ptr [rip + LCPI0_17]
-  vmovdqu xmm4, dqword ptr [rip + LCPI0_16]
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_14]
-  vpmovzxwd ymm3, xmm3
-  vpslld ymm3, ymm3, 31
-  vblendvps ymm3, ymm5, ymm11, ymm3
-  vmovdqa xmm12, dqword ptr [rsp + 48]
-  vpand xmm5, xmm12, xmm6
-  vpmovzxwd ymm5, xmm5
-  vpslld ymm5, ymm5, 31
-  vpsrad ymm5, ymm5, 31
-  vpandn ymm3, ymm5, ymm3
-  vpor xmm5, xmm6, xmm7
-  vpandn xmm5, xmm5, xmm12
-  vpmovzxwd ymm5, xmm5
-  vpslld ymm5, ymm5, 31
-  vblendvps ymm3, ymm3, ymm9, ymm5
-  vxorps xmm9, xmm9, xmm9
-  vpandn xmm5, xmm6, xmm12
-  vpand xmm5, xmm5, xmm7
-  vpmovzxwd ymm5, xmm5
-  vpslld ymm5, ymm5, 31
-  vblendvps ymm3, ymm3, ymm11, ymm5
-  vcmpleps ymm2, ymm9, ymm2
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_13]
-  vxorps ymm6, ymm3, ymm5
-  vblendvps ymm2, ymm6, ymm3, ymm2
-  vmulps ymm2, ymm2, ymm0
-  vandps ymm3, ymm2, ymm5
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_15]
-  vorps ymm3, ymm3, ymm5
-  vaddps ymm2, ymm2, ymm3
-  vroundps ymm2, ymm2, 11
-  vcvttps2dq ymm2, ymm2
-  vextracti128 xmm3, ymm2, 1
-  vpackssdw xmm2, xmm2, xmm3
-  vpacksswb xmm2, xmm2, xmm2
-  vpmaxsb xmm2, xmm2, xmm4
-  vpminsb xmm2, xmm2, xmm10
-  vmovups ymm10, yword ptr [rsp + 192]
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_4]
-  vmovq qword ptr [rsp + rbx + 160], xmm2
-  vpmovsxbd ymm2, xmm2
-  vcvtdq2ps ymm2, ymm2
-  vmulps ymm3, ymm2, ymm0
-  vandps ymm3, ymm13, ymm3
-  vfmadd132ps ymm3, ymm1, yword ptr [rsp + 352]
-  vmulps ymm2, ymm10, ymm2
-  vfnmadd213ps ymm2, ymm3, yword ptr [r9 + 4*rbx]
-  vfmadd231ps ymm8, ymm2, ymm2
-  add rbx, 8
-  cmp rbx, 32
-  jne @LBB0_8
-  vextractf128 xmm0, ymm8, 1
-  vaddps xmm0, xmm8, xmm0
-  vshufpd xmm1, xmm0, xmm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vmovshdup xmm1, xmm0
-  vaddss xmm0, xmm0, xmm1
-  vucomiss xmm0, dword ptr [rsp + 12]
-  jae @LBB0_11
-  vmovaps xmm1, dqword ptr [rsp + 160]
-  vmovaps dqword ptr [rsp + 16], xmm1
-  vmovaps xmm1, dqword ptr [rsp + 176]
-  vmovaps dqword ptr [rsp + 32], xmm1
-  vmovss dword ptr [rsp + 12], xmm0
-  mov esi, edi
-  jmp @LBB0_11
-@LBB0_3:
-  lea r10, [rax + 8*rax]
-  lea r10, [rdx + 2*r10]
-@LBB0_5:
-  vmovdqu dqword ptr [r10], xmm4
-  mov word ptr [r10 + 16], 0
-  inc rax
-  sub r9, -128
-  cmp rax, r8
-  jne @LBB0_2
-@LBB0_14:
-  vmovaps xmm6, dqword ptr [rsp + 512]
-  vmovaps xmm7, dqword ptr [rsp + 528]
-  vmovaps xmm8, dqword ptr [rsp + 544]
-  vmovaps xmm9, dqword ptr [rsp + 560]
-  vmovaps xmm10, dqword ptr [rsp + 576]
-  vmovaps xmm11, dqword ptr [rsp + 592]
-  vmovaps xmm12, dqword ptr [rsp + 608]
-  vmovaps xmm13, dqword ptr [rsp + 624]
-  vmovaps xmm14, dqword ptr [rsp + 640]
-  vmovaps xmm15, dqword ptr [rsp + 656]
-  add rsp, 672
-  pop rbx
-  pop rbp
-  pop rdi
-  pop rsi
-  pop r14
-@LBB0_15:
-  vzeroupper
-end;
-{$endif}
-
-function GroupReconstructionErrorQ42NL(const XGroup:PPasLLMFloatArray;const aScale,aCurve:TPasLLMFloat):TPasLLMFloat;
-const GroupSize=32;
-var Index:TPasLLMInt32;
-    InvScale,x:TPasLLMFloat;
-begin
- result:=0.0;
- InvScale:=1.0/aScale;
- for Index:=0 to GroupSize-1 do begin
-  x:=XGroup^[Index];
-  result:=result+sqr(x-(DecodeQ42NLValueNibble(EncodeQ42NLValueNibble(x*InvScale,aCurve),aCurve)*aScale));
- end;
-end;
-
-procedure PascalQuantizeQ42NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      MaxBisectionIterations=12; // number of curve search iterations per group
-var CountGroups,GroupIndex,BaseIndex,Index,ByteIndex:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMUInt8Array;
-    Value,MaxValue,Scale,ScaleRounded,ScaleUp,Curve,LowCurve,HighCurve,
-    MidCurveCandidate,LowCurveCandidate,HighCurveCandidate,CurveCandidateStep,ErrorLeft,ErrorRight,ErrorMid,
-    BestCurve,BestError:TPasLLMFloat;
-    ScaleFP8:TPasLLMUInt8;
-begin
-
- CountGroups:=Count div GroupSize; // Number of groups
-
- for GroupIndex:=0 to CountGroups-1 do begin
-
-  BaseIndex:=GroupIndex*GroupSize; // Calculate the base index for the current group
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[BaseIndex]); // Pointer to the current group in x
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*((GroupSize shr 1)+2)]); // Pointer to the current group in q
-
-  // Find the max absolute value in the current group
-  MaxValue:=0.0;
-  for Index:=0 to GroupSize-1 do begin
-   Value:=abs(XGroup^[Index]);
-   if MaxValue<Value then begin
-    MaxValue:=Value;
-   end;
-  end;
-
-  // Calculate the scaling factor
-  Scale:=MaxValue;
-
-  if Scale<1e-6 then begin
-
-  // If the scale is too small, set all values to zero
-   for ByteIndex:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[ByteIndex]:=0; // Set to zero if scale is too small
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=0; // Scale and curve both zero
-
-  end else begin
-
-   // Round up to next fp8 value to ensure dynamic range is not smaller than needed
-   if Scale>0.0 then begin
-    ScaleFP8:=ConvertFloat32ToFP8E5M2(Scale);
-    ScaleRounded:=ConvertFP8E5M2ToFloat32(ScaleFP8);
-    // If rounded value is less than original and incrementing doesn't overflow to NaN/Inf
-    if (ScaleRounded<Scale) and (ScaleFP8<255) then begin
-     ScaleUp:=ConvertFP8E5M2ToFloat32(ScaleFP8+1);
-     // Check if ScaleUp is finite: exponent bits ($7f800000) must not be all 1s
-     if (TPasLLMUInt32(pointer(@ScaleUp)^) and TPasLLMUInt32($7f800000))<>TPasLLMUInt32($7f800000) then begin
-      Scale:=ScaleUp;
-     end else begin
-      Scale:=ScaleRounded;
-     end;
-    end else begin
-     Scale:=ScaleRounded;
-    end;
-   end;
-
-   // Automatic curve selection per group
-   LowCurve:=-1.0;
-   HighCurve:=1.0;
-
-   // Initial best = neutral curve
-   BestCurve:=0.0;
-   BestError:=GroupReconstructionErrorQ42NL(XGroup,Scale,0.0);
-
-   // Endpoint left
-   ErrorLeft:=GroupReconstructionErrorQ42NL(XGroup,Scale,LowCurve);
-   if ErrorLeft<BestError then begin
-    BestError:=ErrorLeft;
-    BestCurve:=LowCurve;
-   end;
-
-   // Endpoint right
-   ErrorRight:=GroupReconstructionErrorQ42NL(XGroup,Scale,HighCurve);
-   if ErrorRight<BestError then begin
-    BestError:=ErrorRight;
-    BestCurve:=HighCurve;
-   end;
-
-   // Bisection iterations
-   for Index:=1 to MaxBisectionIterations do begin
-    MidCurveCandidate:=(LowCurve+HighCurve)*0.5;
-    CurveCandidateStep:=(HighCurve-LowCurve)*0.25;
-    if CurveCandidateStep<1e-4 then begin
-     CurveCandidateStep:=1e-4;
-    end;
-    LowCurveCandidate:=MidCurveCandidate-CurveCandidateStep;
-    HighCurveCandidate:=MidCurveCandidate+CurveCandidateStep;
-    if LowCurveCandidate<-1.0 then begin
-     LowCurveCandidate:=-1.0;
-    end else if HighCurveCandidate>1.0 then begin
-     HighCurveCandidate:=1.0;
-    end;
-    ErrorLeft:=GroupReconstructionErrorQ42NL(XGroup,Scale,LowCurveCandidate);
-    ErrorRight:=GroupReconstructionErrorQ42NL(XGroup,Scale,HighCurveCandidate);
-    ErrorMid:=GroupReconstructionErrorQ42NL(XGroup,Scale,MidCurveCandidate);
-    if ErrorMid<BestError then begin
-     BestError:=ErrorMid;
-     BestCurve:=MidCurveCandidate;
-    end;
-    if ErrorLeft<ErrorRight then begin
-     HighCurve:=MidCurveCandidate;
-    end else begin
-     LowCurve:=MidCurveCandidate;
-    end;
-   end;
-
-   // Clamp chosen curve (paranoia)
-   Curve:=BestCurve;
-   if Curve<-1.0 then begin
-    Curve:=-1.0;
-   end else if Curve>1.0 then begin
-    Curve:=1.0;
-   end;
-
-   // Final quantization with best curve
-   for ByteIndex:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[ByteIndex]:=(EncodeQ42NLValueNibble(XGroup^[(ByteIndex*2)+0]/Scale,Curve) shl 0) or
-                        (EncodeQ42NLValueNibble(XGroup^[(ByteIndex*2)+1]/Scale,Curve) shl 4);
-   end;
-
-   // Store scale (FP8E5M2) and curve (signed int8)
-   PPasLLMUInt8(Pointer(@QGroup[GroupSize shr 1]))^:=ConvertFloat32ToFP8E5M2(Scale);
-   PPasLLMInt8(Pointer(@QGroup[(GroupSize shr 1)+1]))^:=TPasLLMInt8(round(Curve*127.0));
-
-  end;
-
- end;
-
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64QuantizeQ43NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($358637bd);
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($bf800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7f800000);
-      LCPI0_6:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_7:TPasLLMUInt32=TPasLLMUInt32($40800000);
-      LCPI0_8:TPasLLMUInt32=TPasLLMUInt32($40000000);
-      LCPI0_9:TPasLLMUInt32=TPasLLMUInt32($c0400000);
-      LCPI0_10:TPasLLMUInt32=TPasLLMUInt32($bf000000); 
-      LCPI0_11:TPasLLMUInt32=TPasLLMUInt32($00800000); 
-      LCPI0_12:TPasLLMUInt32=TPasLLMUInt32($3f000000); 
-      LCPI0_13:TPasLLMUInt32=TPasLLMUInt32($80000000); 
-      LCPI0_14:TPasLLMUInt32=TPasLLMUInt32($40e00000); 
-      LCPI0_15:TPasLLMUInt32=TPasLLMUInt32($3effffff); 
-      LCPI0_16:TAlign16xUInt8=(Values:(249,249,249,249,249,249,249,249,0,0,0,0,0,0,0,0));    
-      LCPI0_17:TAlign16xUInt8=(Values:(7,7,7,7,7,7,7,7,0,0,0,0,0,0,0,0));
-      LCPI0_18:TAlign16xUInt8=(Values:(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15));
-      LCPI0_19:TAlign16xUInt8=(Values:(8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8));
-      LCPI0_22:TAlign16xUInt8=(Values:(0,2,4,6,8,10,12,14,0,0,0,0,0,0,0,0));
-      LCPI0_23:TAlign16xUInt8=(Values:(1,3,5,7,9,11,13,15,0,0,0,0,0,0,0,0));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  cmp r8d, 32
-  jl @LBB0_17
-  push rsi
-  push rdi
-  push rbp
-  push rbx
-  sub rsp, 760
-  vmovaps dqword ptr [rsp + 736], xmm15
-  vmovaps dqword ptr [rsp + 720], xmm14
-  vmovaps dqword ptr [rsp + 704], xmm13
-  vmovdqa dqword ptr [rsp + 688], xmm12
-  vmovaps dqword ptr [rsp + 672], xmm11
-  vmovaps dqword ptr [rsp + 656], xmm10
-  vmovaps dqword ptr [rsp + 640], xmm9
-  vmovaps dqword ptr [rsp + 624], xmm8
-  vmovaps dqword ptr [rsp + 608], xmm7
-  vmovaps dqword ptr [rsp + 592], xmm6
-  shr r8d, 5
-  xor eax, eax
-  vbroadcastss xmm4, dword ptr [rip + LCPI0_0]
-  vxorps xmm6, xmm6, xmm6
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_2]
-  vxorps xmm10, xmm10, xmm10
-  mov r9, rcx
-  vmovdqu xmm15, dqword ptr [rip + LCPI0_17]
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm14, dword ptr [rip + LCPI0_0]
-  jmp @LBB0_2
-@LBB0_14:
-  vmovdqu xmm2, dqword ptr [rip + LCPI0_18]
-  vpand xmm0, xmm2, dqword ptr [rsp + 32]
-  vmovdqu xmm3, dqword ptr [rip + LCPI0_19]
-  vpxor xmm0, xmm0, xmm3
-  vmovq xmm4, qword ptr [rip + LCPI0_22]
-  vpshufb xmm1, xmm0, xmm4
-  vmovq xmm5, qword ptr [rip + LCPI0_23]
-  vpshufb xmm0, xmm0, xmm5
-  vpsllw xmm0, xmm0, 4
-  vpand xmm2, xmm2, dqword ptr [rsp + 48]
-  vpxor xmm2, xmm2, xmm3
-  vpshufb xmm3, xmm2, xmm4
-  vpunpcklqdq xmm1, xmm1, xmm3
-  vpshufb xmm2, xmm2, xmm5
-  vpsllw xmm2, xmm2, 4
-  vpunpcklqdq xmm0, xmm0, xmm2
-  vpor xmm0, xmm0, xmm1
-  vmovdqu dqword ptr [rdx + r10], xmm0
-  vmovdqa xmm0, dqword ptr [rsp + 16]
-  vpextrw word ptr [rdx + r10 + 16], xmm0, 0
-  add r11b, -127
-  mov byte ptr [rdx + r10 + 18], r11b
-  vbroadcastss xmm4, dword ptr [rip + LCPI0_0]
-  vxorps xmm6, xmm6, xmm6
-  inc rax
-  sub r9, -128
-  cmp rax, r8
-  je @LBB0_16
-@LBB0_2:
-  mov r10, rax
-  shl r10, 7
-  vmovss xmm0, dword ptr [rcx + r10]
-  vmovss xmm1, dword ptr [rcx + r10 + 4]
-  vmovss xmm2, dword ptr [rcx + r10 + 8]
-  vmovss xmm3, dword ptr [rcx + r10 + 12]
-  vandps xmm0, xmm0, xmm4
-  vmaxss xmm0, xmm0, xmm6
-  vandps xmm1, xmm1, xmm4
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm0, xmm1, xmm0
-  vandps xmm1, xmm3, xmm4
-  vmovss xmm2, dword ptr [rcx + r10 + 16]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 20]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm0, xmm1, xmm0
-  vmovss xmm1, dword ptr [rcx + r10 + 24]
-  vandps xmm1, xmm1, xmm4
-  vmovss xmm2, dword ptr [rcx + r10 + 28]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 32]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 36]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm0, xmm1, xmm0
-  vmovss xmm1, dword ptr [rcx + r10 + 40]
-  vandps xmm1, xmm1, xmm4
-  vmovss xmm2, dword ptr [rcx + r10 + 44]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 48]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 52]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 56]
-  vandps xmm2, xmm2, xmm4
-  vmaxss xmm1, xmm2, xmm1
-  vmaxss xmm1, xmm1, xmm0
-  vmovss xmm0, dword ptr [rcx + r10 + 60]
-  vandps xmm2, xmm0, xmm4
-  vmovss xmm0, dword ptr [rcx + r10 + 64]
-  vandps xmm3, xmm0, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 68]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 72]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 76]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 80]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 84]
-  vandps xmm2, xmm2, xmm4
-  vmovss xmm3, dword ptr [rcx + r10 + 88]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 92]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 96]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 100]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 104]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 108]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmaxss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [rcx + r10 + 112]
-  vandps xmm2, xmm2, xmm4
-  vmovss xmm3, dword ptr [rcx + r10 + 116]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 120]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmovss xmm3, dword ptr [rcx + r10 + 124]
-  vandps xmm3, xmm3, xmm4
-  vmaxss xmm2, xmm3, xmm2
-  vmaxss xmm1, xmm2, xmm1
-  vucomiss xmm1, xmm6
-  vxorps xmm3, xmm3, xmm3
-  jbe @LBB0_6
-{$ifdef fpc}
-  vcvtps2ph xmm3, xmm1, 4
-{$else}
-  db $c4,$e3,$79,$1d,$cb,$04
-{$endif}
-  vcvtph2ps xmm2, xmm3
-  vucomiss xmm1, xmm2
-  jbe @LBB0_6
-  vpextrw r10d, xmm3, 0
-  inc r10d
-  mov r11d, r10d
-  and r11d, 32767
-  cmp r11d, 31744
-  jge @LBB0_6
-  vpinsrw xmm3, xmm0, r10d, 0
-@LBB0_6:
-  vcvtph2ps xmm1, xmm3
-  lea r10, [rax + 8*rax]
-  lea r10, [rax + 2*r10]
-  vucomiss xmm1, dword ptr [rip + LCPI0_1]
-  jbe @LBB0_7
-  vmovaps dqword ptr [rsp + 16], xmm3
-  mov r11, rax
-  shl r11, 5
-  vmovss xmm2, dword ptr [rip + LCPI0_2]
-  vdivss xmm2, xmm2, xmm1
-  vbroadcastss ymm2, xmm2
-  vmulps ymm3, ymm2, yword ptr [rcx + 4*r11]
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_3]
-  vmaxps ymm3, ymm3, ymm4
-  vminps ymm3, ymm9, ymm3
-  vmovups yword ptr [rsp + 464], ymm3
-  vmulps ymm3, ymm2, yword ptr [rcx + 4*r11 + 32]
-  vmaxps ymm3, ymm3, ymm4
-  vminps ymm3, ymm9, ymm3
-  vmovups yword ptr [rsp + 496], ymm3
-  vinsertps xmm0, xmm0, dword ptr [rcx + 4*r11 + 68], 16
-  vinsertf128 ymm0, ymm0, dqword ptr [rcx + 4*r11 + 80], 1
-  vmovddup xmm3, qword ptr [rcx + 4*r11 + 72]
-  vblendps ymm0, ymm0, ymm3, 12
-  vmulps ymm0, ymm0, ymm2
-  vmaxps ymm0, ymm0, ymm4
-  vminps ymm0, ymm9, ymm0
-  vmovups yword ptr [rsp + 528], ymm0
-  vmulps ymm0, ymm2, yword ptr [rcx + 4*r11 + 96]
-  vmaxps ymm0, ymm0, ymm4
-  vminps ymm0, ymm9, ymm0
-  vmovups yword ptr [rsp + 560], ymm0
-  vmulss xmm0, xmm1, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm11, xmm0
-  xor esi, esi
-  xor r11d, r11d
-  vmovss xmm0, dword ptr [rip + LCPI0_5]
-  vmovss dword ptr [rsp + 12], xmm0
-  vmovups yword ptr [rsp + 208], ymm11
-  jmp @LBB0_9
-@LBB0_13:
-  inc esi
-  cmp esi, 255
-  je @LBB0_14
-@LBB0_9:
-  vcvtsi2ss xmm0, xmm14, esi
-  vmulss xmm0, xmm0, dword ptr [rip + LCPI0_6]
-  vmovss xmm3, dword ptr [rip + LCPI0_3]
-  vaddss xmm2, xmm0, xmm3
-  vmulss xmm1, xmm2, dword ptr [rip + LCPI0_7]
-  vmovss xmm4, dword ptr [rip + LCPI0_8]
-  vsubss xmm0, xmm4, xmm0
-  vucomiss xmm2, xmm3
-  seta dil
-  vmulss xmm4, xmm0, xmm0
-  vmovss xmm7, dword ptr [rip + LCPI0_2]
-  vucomiss xmm2, xmm7
-  setb bl
-  vbroadcastss ymm5, xmm2
-  vbroadcastss xmm3, dword ptr [rip + LCPI0_0]
-  vmovups yword ptr [rsp + 368], ymm5
-  vandps xmm3, xmm5, xmm3
-  vucomiss xmm3, dword ptr [rip + LCPI0_1]
-  setb bpl
-  vmovd xmm3, edi
-  vpbroadcastb xmm5, xmm3
-  vmovd xmm3, ebx
-  vpbroadcastb xmm6, xmm3
-  vmovd xmm3, ebp
-  vpbroadcastb xmm3, xmm3
-  vbroadcastss ymm0, xmm0
-  vmovups yword ptr [rsp + 336], ymm0
-  vbroadcastss ymm0, xmm4
-  vmovups yword ptr [rsp + 304], ymm0
-  vbroadcastss ymm0, xmm1
-  vmovups yword ptr [rsp + 272], ymm0
-  vpor xmm0, xmm3, xmm6
-  vmovdqa dqword ptr [rsp + 112], xmm0
-  vmovdqa dqword ptr [rsp + 128], xmm3
-  vpandn xmm1, xmm3, xmm6
-  vpandn xmm0, xmm5, xmm1
-  vmovdqa dqword ptr [rsp + 80], xmm0
-  vdivss xmm0, xmm7, xmm2
-  vbroadcastss ymm0, xmm0
-  vmovups yword ptr [rsp + 240], ymm0
-  vmovdqa dqword ptr [rsp + 144], xmm5
-  vmovdqa dqword ptr [rsp + 96], xmm1
-  vpand xmm0, xmm1, xmm5
-  vmovdqa dqword ptr [rsp + 64], xmm0
-  vpxor xmm1, xmm1, xmm1
-  xor edi, edi
-@LBB0_10:
-  vmovdqu yword ptr [rsp + 432], ymm1
-  vmovups ymm0, yword ptr [rsp + 4*rdi + 464]
-  vmovups yword ptr [rsp + 400], ymm0
-  vandps ymm6, ymm14, ymm0
-  vmaxps ymm0, ymm10, ymm6
-  vrsqrtps ymm7, ymm0
-  vpxor xmm5, xmm5, xmm5
-  vmulps ymm10, ymm0, ymm7
-  vbroadcastss ymm13, dword ptr [rip + LCPI0_9]
-  vfmadd213ps ymm7, ymm10, ymm13
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_10]
-  vmulps ymm10, ymm10, ymm11
-  vmulps ymm7, ymm10, ymm7
-  vandps ymm0, ymm14, ymm0
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_11]
-  vcmpleps ymm0, ymm2, ymm0
-  vandps ymm0, ymm0, ymm7
-  vcmpleps ymm7, ymm0, ymm9
-  vextractf128 xmm10, ymm7, 1
-  vpackssdw xmm1, xmm7, xmm10
-  vmovdqa dqword ptr [rsp + 160], xmm1
-  vsubps ymm7, ymm9, ymm6
-  vmaxps ymm7, ymm7, ymm5
-  vrsqrtps ymm10, ymm7
-  vmulps ymm12, ymm10, ymm7
-  vfmadd213ps ymm10, ymm12, ymm13
-  vmulps ymm12, ymm12, ymm11
-  vmulps ymm10, ymm12, ymm10
-  vandps ymm7, ymm14, ymm7
-  vcmpleps ymm7, ymm2, ymm7
-  vandps ymm7, ymm10, ymm7
-  vsubps ymm10, ymm9, ymm7
-  vcmpltps ymm7, ymm10, ymm5
-  vextractf128 xmm12, ymm7, 1
-  vpackssdw xmm7, xmm7, xmm12
-  vcmpltps ymm12, ymm9, ymm10
-  vmovaps ymm3, ymm9
-  vextractf128 xmm9, ymm12, 1
-  vpackssdw xmm12, xmm12, xmm9
-  vpmovzxwd ymm9, dqword ptr [rsp + 128]
-  vpslld ymm9, ymm9, 31
-  vblendvps ymm9, ymm0, ymm6, ymm9
-  vmovups ymm0, yword ptr [rsp + 272]
-  vfmadd213ps ymm6, ymm0, yword ptr [rsp + 304]
-  vmaxps ymm0, ymm6, ymm5
-  vrsqrtps ymm6, ymm0
-  vmovdqa xmm2, dqword ptr [rsp + 80]
-  vpandn xmm1, xmm7, xmm2
-  vpand xmm4, xmm12, xmm1
-  vmovaps ymm1, ymm8
-  vmovdqa xmm8, xmm15
-  vmulps ymm15, ymm0, ymm6
-  vfmadd213ps ymm6, ymm15, ymm13
-  vmulps ymm15, ymm15, ymm11
-  vmulps ymm6, ymm15, ymm6
-  vandps ymm0, ymm14, ymm0
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_11]
-  vcmpleps ymm0, ymm11, ymm0
-  vandps ymm0, ymm0, ymm6
-  vmovups ymm13, yword ptr [rsp + 336]
-  vsubps ymm0, ymm0, ymm13
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_12]
-  vmulps ymm0, ymm0, ymm6
-  vmulps ymm0, ymm0, yword ptr [rsp + 240]
-  vcmpltps ymm6, ymm0, ymm5
-  vextractf128 xmm15, ymm6, 1
-  vpackssdw xmm6, xmm6, xmm15
-  vpor xmm15, xmm7, dqword ptr [rsp + 144]
-  vpor xmm12, xmm15, xmm12
-  vmovdqa xmm15, xmm8
-  vmovaps ymm8, ymm1
-  vmovdqa xmm1, dqword ptr [rsp + 160]
-  vpor xmm11, xmm1, dqword ptr [rsp + 112]
-  vpmovzxwd ymm11, xmm11
-  vpslld ymm11, ymm11, 31
-  vblendvps ymm9, ymm3, ymm9, ymm11
-  vmovups ymm11, yword ptr [rsp + 208]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_14]
-  vpand xmm7, xmm2, xmm7
-  vpmovzxwd ymm7, xmm7
-  vpslld ymm7, ymm7, 31
-  vpsrad ymm7, ymm7, 31
-  vpandn ymm7, ymm7, ymm9
-  vpandn xmm9, xmm12, dqword ptr [rsp + 96]
-  vmovdqu xmm12, dqword ptr [rip + LCPI0_16]
-  vpmovzxwd ymm9, xmm9
-  vpslld ymm9, ymm9, 31
-  vblendvps ymm7, ymm7, ymm10, ymm9
-  vcmpltps ymm9, ymm3, ymm0
-  vextractf128 xmm10, ymm9, 1
-  vpackssdw xmm9, xmm9, xmm10
-  vxorps xmm10, xmm10, xmm10
-  vpmovzxwd ymm1, xmm4
-  vpslld ymm1, ymm1, 31
-  vblendvps ymm1, ymm7, ymm3, ymm1
-  vmovdqa xmm2, dqword ptr [rsp + 64]
-  vpand xmm7, xmm2, xmm6
-  vpmovzxwd ymm7, xmm7
-  vpslld ymm7, ymm7, 31
-  vpsrad ymm7, ymm7, 31
-  vpandn ymm1, ymm7, ymm1
-  vpor xmm7, xmm9, xmm6
-  vpandn xmm7, xmm7, xmm2
-  vpmovzxwd ymm7, xmm7
-  vpslld ymm7, ymm7, 31
-  vblendvps ymm0, ymm1, ymm0, ymm7
-  vpandn xmm1, xmm6, xmm2
-  vpand xmm1, xmm9, xmm1
-  vmovaps ymm9, ymm3
-  vpmovzxwd ymm1, xmm1
-  vpslld ymm1, ymm1, 31
-  vblendvps ymm0, ymm0, ymm3, ymm1
-  vcmpleps ymm1, ymm10, yword ptr [rsp + 400]
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_13]
-  vxorps ymm6, ymm0, ymm2
-  vblendvps ymm0, ymm6, ymm0, ymm1
-  vmulps ymm0, ymm0, ymm5
-  vandps ymm1, ymm0, ymm2
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_15]
-  vorps ymm1, ymm1, ymm2
-  vaddps ymm0, ymm0, ymm1
-  vroundps ymm0, ymm0, 11
-  vcvttps2dq ymm0, ymm0
-  vextracti128 xmm1, ymm0, 1
-  vpackssdw xmm0, xmm0, xmm1
-  vpacksswb xmm0, xmm0, xmm0
-  vpmaxsb xmm0, xmm0, xmm12
-  vpminsb xmm0, xmm0, xmm15
-  vmovq qword ptr [rsp + rdi + 176], xmm0
-  vpmovsxbd ymm0, xmm0
-  vcvtdq2ps ymm0, ymm0
-  vmulps ymm1, ymm8, ymm0
-  vandps ymm1, ymm14, ymm1
-  vfmadd132ps ymm1, ymm13, yword ptr [rsp + 368]
-  vmulps ymm0, ymm11, ymm0
-  vfnmadd213ps ymm0, ymm1, yword ptr [r9 + 4*rdi]
-  vmovups ymm1, yword ptr [rsp + 432]
-  vfmadd231ps ymm1, ymm0, ymm0
-  add rdi, 8
-  cmp rdi, 32
-  jne @LBB0_10
-  vextractf128 xmm0, ymm1, 1
-  vaddps xmm0, xmm1, xmm0
-  vshufpd xmm1, xmm0, xmm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vmovshdup xmm1, xmm0
-  vaddss xmm0, xmm0, xmm1
-  vucomiss xmm0, dword ptr [rsp + 12]
-  jae @LBB0_13
-  vmovaps xmm1, dqword ptr [rsp + 176]
-  vmovaps dqword ptr [rsp + 32], xmm1
-  vmovaps xmm1, dqword ptr [rsp + 192]
-  vmovaps dqword ptr [rsp + 48], xmm1
-  vmovss dword ptr [rsp + 12], xmm0
-  mov r11d, esi
-  jmp @LBB0_13
-@LBB0_7:
-  vpxor xmm0, xmm0, xmm0
-  vmovdqu dqword ptr [rdx + r10], xmm0
-  vpxor xmm0, xmm0, xmm0
-  vpextrw word ptr [rdx + r10 + 16], xmm0, 0
-  mov byte ptr [rdx + r10 + 18], 0
-  inc rax
-  sub r9, -128
-  cmp rax, r8
-  jne @LBB0_2
-@LBB0_16:
-  vmovaps xmm6, dqword ptr [rsp + 592]
-  vmovaps xmm7, dqword ptr [rsp + 608]
-  vmovaps xmm8, dqword ptr [rsp + 624]
-  vmovaps xmm9, dqword ptr [rsp + 640]
-  vmovaps xmm10, dqword ptr [rsp + 656]
-  vmovaps xmm11, dqword ptr [rsp + 672]
-  vmovaps xmm12, dqword ptr [rsp + 688]
-  vmovaps xmm13, dqword ptr [rsp + 704]
-  vmovaps xmm14, dqword ptr [rsp + 720]
-  vmovaps xmm15, dqword ptr [rsp + 736]
-  add rsp, 760
-  pop rbx
-  pop rbp
-  pop rdi
-  pop rsi
-@LBB0_17:
-  vzeroupper
-end;
-{$endif}     
-
-function GroupReconstructionErrorQ43NL(const XGroup:PPasLLMFloatArray;const aScale,aCurve:TPasLLMFloat):TPasLLMFloat;
-const GroupSize=32;
-var Index:TPasLLMInt32;
-    InvScale,x:TPasLLMFloat;
-begin
- result:=0.0;
- InvScale:=1.0/aScale;
- for Index:=0 to GroupSize-1 do begin
-  x:=XGroup^[Index];
-  result:=result+sqr(x-(DecodeQ43NLValueNibble(EncodeQ43NLValueNibble(x*InvScale,aCurve),aCurve)*aScale));
- end;
-end;
-
-procedure PascalQuantizeQ43NL(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      MaxBisectionIterations=12; // number of curve search iterations per group
-var CountGroups,GroupIndex,BaseIndex,Index,ByteIndex:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMUInt8Array;
-    Value,MaxValue,Scale,ScaleRounded,ScaleUp,Curve,LowCurve,HighCurve,
-    MidCurveCandidate,LowCurveCandidate,HighCurveCandidate,CurveCandidateStep,ErrorLeft,ErrorRight,ErrorMid,
-    BestCurve,BestError:TPasLLMFloat;
-    ScaleFP16:TPasLLMUInt16;
-begin
-
- CountGroups:=Count div GroupSize; // Number of groups
-
- for GroupIndex:=0 to CountGroups-1 do begin
-
-  BaseIndex:=GroupIndex*GroupSize; // Calculate the base index for the current group
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[BaseIndex]); // Pointer to the current group in x
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*((GroupSize shr 1)+3)]); // Pointer to the current group in q
-
-  // Find the max absolute value in the current group
-  MaxValue:=0.0;
-  for Index:=0 to GroupSize-1 do begin
-   Value:=abs(XGroup^[Index]);
-   if MaxValue<Value then begin
-    MaxValue:=Value;
-   end;
-  end;
-
-  // Calculate the scaling factor
-  Scale:=MaxValue;
-
-  if Scale<1e-6 then begin
-
-  // If the scale is too small, set all values to zero
-   for ByteIndex:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[ByteIndex]:=0; // Set to zero if scale is too small
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=0; // Scale and curve both zero
-   PPasLLMUInt8(Pointer(@QGroup[(GroupSize shr 1)+2]))^:=0; // Scale and curve both zero
-
-  end else begin
-
-   // Round up to next fp16 value to ensure dynamic range is not smaller than needed
-   if Scale>0.0 then begin
-    ScaleFP16:=ConvertFloat32ToFloat16(Scale);
-    ScaleRounded:=ConvertFloat32ToFloat16(ScaleFP16);
-    // If rounded value is less than original and incrementing doesn't overflow to NaN/Inf
-    if (ScaleRounded<Scale) and (ScaleFP16<65535) then begin
-     ScaleUp:=ConvertFloat16ToFloat32(ScaleFP16+1);
-     // Check if ScaleUp is finite: exponent bits ($7f800000) must not be all 1s
-     if (TPasLLMUInt32(pointer(@ScaleUp)^) and TPasLLMUInt32($7f800000))<>TPasLLMUInt32($7f800000) then begin
-      Scale:=ScaleUp;
-     end else begin
-      Scale:=ScaleRounded;
-     end;
-    end else begin
-     Scale:=ScaleRounded;
-    end;
-   end;
-
-   // Automatic curve selection per group
-   LowCurve:=-1.0;
-   HighCurve:=1.0;
-
-   // Initial best = neutral curve
-   BestCurve:=0.0;
-   BestError:=GroupReconstructionErrorQ43NL(XGroup,Scale,0.0);
-
-   // Endpoint left
-   ErrorLeft:=GroupReconstructionErrorQ43NL(XGroup,Scale,LowCurve);
-   if ErrorLeft<BestError then begin
-    BestError:=ErrorLeft;
-    BestCurve:=LowCurve;
-   end;
-
-   // Endpoint right
-   ErrorRight:=GroupReconstructionErrorQ43NL(XGroup,Scale,HighCurve);
-   if ErrorRight<BestError then begin
-    BestError:=ErrorRight;
-    BestCurve:=HighCurve;
-   end;
-
-   // Bisection iterations
-   for Index:=1 to MaxBisectionIterations do begin
-    MidCurveCandidate:=(LowCurve+HighCurve)*0.5;
-    CurveCandidateStep:=(HighCurve-LowCurve)*0.25;
-    if CurveCandidateStep<1e-4 then begin
-     CurveCandidateStep:=1e-4;
-    end;
-    LowCurveCandidate:=MidCurveCandidate-CurveCandidateStep;
-    HighCurveCandidate:=MidCurveCandidate+CurveCandidateStep;
-    if LowCurveCandidate<-1.0 then begin
-     LowCurveCandidate:=-1.0;
-    end else if HighCurveCandidate>1.0 then begin
-     HighCurveCandidate:=1.0;
-    end;
-    ErrorLeft:=GroupReconstructionErrorQ43NL(XGroup,Scale,LowCurveCandidate);
-    ErrorRight:=GroupReconstructionErrorQ43NL(XGroup,Scale,HighCurveCandidate);
-    ErrorMid:=GroupReconstructionErrorQ43NL(XGroup,Scale,MidCurveCandidate);
-    if ErrorMid<BestError then begin
-     BestError:=ErrorMid;
-     BestCurve:=MidCurveCandidate;
-    end;
-    if ErrorLeft<ErrorRight then begin
-     HighCurve:=MidCurveCandidate;
-    end else begin
-     LowCurve:=MidCurveCandidate;
-    end;
-   end;
-
-   // Clamp chosen curve (paranoia)
-   Curve:=BestCurve;
-   if Curve<-1.0 then begin
-    Curve:=-1.0;
-   end else if Curve>1.0 then begin
-    Curve:=1.0;
-   end;
-
-   // Final quantization with best curve
-   for ByteIndex:=0 to (GroupSize shr 1)-1 do begin
-    QGroup^[ByteIndex]:=(EncodeQ43NLValueNibble(XGroup^[(ByteIndex*2)+0]/Scale,Curve) shl 0) or
-                        (EncodeQ43NLValueNibble(XGroup^[(ByteIndex*2)+1]/Scale,Curve) shl 4);
-   end;
-
-   // Store scale (FP16) and curve (signed int8)
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize shr 1]))^:=ConvertFloat32ToFloat16(Scale);
-   PPasLLMInt8(Pointer(@QGroup[(GroupSize shr 1)+2]))^:=TPasLLMInt8(round(Curve*127.0));
-
-  end;
-
- end;
-
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64ClearNaNs(const aX:Pointer;const aCount:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
- test edx,edx
- jle @Exit
- sub edx,1
- shr edx,3
- sal rdx,5
- lea rax,[rcx+rdx+32]
-@Loop:
- vmovups ymm0,yword ptr [rcx]
- vcmpps ymm1,ymm0,ymm0,7
- vpsrad ymm1,ymm1,31
- vandps ymm0,ymm0,ymm1
- vmovups yword ptr [rcx],ymm0
- add rcx,32
- cmp rax,rcx
- jne @Loop
- vzeroupper
-@Exit:
-end;
-{$endif}
-
-procedure PascalClearNaNs(const aX:Pointer;const aCount:TPasLLMInt32);
-var Index:TPasLLMInt32;
-    Value:PPasLLMUInt32;
-    Casted:TPasLLMUInt32;
-begin
- Value:=aX;
- for Index:=0 to aCount-1 do begin
-  Casted:=PPasLLMUInt32(Value)^;
-  if ((Casted and $7f800000)=$7f800000) and ((Casted and $007fffff)<>0) then begin
-   PPasLLMUInt32(Value)^:=0;
-  end;
-  inc(Value);
- end;
-end;
-
-procedure ClearNaNs(const aX:Pointer;const aCount:TPasLLMInt32);
-begin
- if aCount>0 then begin
- {$if defined(cpuamd64)}
-  if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-   AMD64ClearNaNs(aX,aCount);
-   if (aCount and 7)<>0 then begin
-    PascalClearNaNs(@PPasLLMFloatArray(aX)^[aCount and not 7],aCount and 7);
-   end;
-  end else{$ifend}begin
-   PascalClearNaNs(aX,aCount);
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64QuantizeQ80(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const AbsoluteBitMask:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      OneOver127:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      OneDotNullMinusE6:TPasLLMUInt32=TPasLLMUInt32($358637bd);
-      Value127:TPasLLMUInt32=TPasLLMUInt32($42fe0000);
-      Shuffles:array[0..7] of TPasLLMUInt32=(0,4,1,5,2,6,3,7);
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  lea eax, [r8 + 31]
-  test r8d, r8d
-  cmovns eax, r8d
-  cmp r8d, 32
-  jl @Exit
-  sub rsp, 104
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovapd dqword ptr [rsp + 16], xmm7
-  vmovdqa dqword ptr [rsp], xmm6
-  sar eax, 5
-  vbroadcastss ymm0, dword ptr [rip + AbsoluteBitMask]
-  vmovss xmm1, dword ptr [rip + OneOver127]
-  vmovss xmm2, dword ptr [rip + OneDotNullMinusE6]
-  vmovss xmm3, dword ptr [rip + Value127]
-  vmovdqu ymm4, yword ptr [rip + Shuffles]
-  jmp @LoopStart
-@LoopQuantize:
-  vbroadcastss ymm10, xmm11
-  vmulps ymm5, ymm10, ymm5
-  vmulps ymm6, ymm10, ymm6
-  vmulps ymm7, ymm10, ymm7
-  vmulps ymm8, ymm10, ymm8
-  vroundps ymm5, ymm5, 0
-  vroundps ymm6, ymm6, 0
-  vroundps ymm7, ymm7, 0
-  vroundps ymm8, ymm8, 0
-  vcvtps2dq ymm5, ymm5
-  vcvtps2dq ymm6, ymm6
-  vpackssdw ymm5, ymm5, ymm6
-  vcvtps2dq ymm6, ymm7
-  vcvtps2dq ymm7, ymm8
-  vpackssdw ymm6, ymm6, ymm7
-  vpacksswb ymm5, ymm5, ymm6
-  vpermd ymm6, ymm4, ymm5
-{$ifdef fpc}
-  vcvtps2ph xmm5, xmm9, 4
-{$else}
-  db $c4,$63,$79,$1d,$cd,$04
-{$endif}
-@LoopStoreResult:
-  vmovdqu yword ptr [rdx], ymm6
-  vpextrw word ptr [rdx + 32], xmm5, 0
-  add rdx, 34
-  sub rcx, -128
-  dec eax
-  je @LoopExit
-@LoopStart:
-  vmovups ymm5, yword ptr [rcx]
-  vmovups ymm6, yword ptr [rcx + 32]
-  vmovups ymm7, yword ptr [rcx + 64]
-  vmovups ymm8, yword ptr [rcx + 96]
-  vandps ymm9, ymm5, ymm0
-  vandps ymm10, ymm6, ymm0
-  vmaxps ymm9, ymm9, ymm10
-  vandps ymm10, ymm7, ymm0
-  vandps ymm11, ymm8, ymm0
-  vmaxps ymm10, ymm10, ymm11
-  vmaxps ymm9, ymm9, ymm10
-  vextractf128 xmm10, ymm9, 1
-  vmaxps xmm9, xmm10, xmm9
-  vshufpd xmm10, xmm9, xmm9, 3
-  vmaxps xmm9, xmm9, xmm10
-  vmovshdup xmm10, xmm9
-  vmaxss xmm10, xmm9, xmm10
-  vmulss xmm9, xmm10, xmm1
-  vucomiss xmm9, xmm2
-  jae @LoopScalarNotZero
-@LoopScalarZero:
-  vxorps xmm5, xmm5, xmm5
-  vxorps xmm6, xmm6, xmm6
-  jmp @LoopStoreResult
-@LoopScalarNotZero:
-  vxorps xmm11, xmm11, xmm11
-  vucomiss xmm10, xmm11
-  je @LoopQuantize
-  vdivss xmm11, xmm3, xmm10
-  jmp @LoopQuantize
-@LoopExit:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  add rsp, 104
-@Exit:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalQuantizeQ80(const aX:Pointer;const aQ:Pointer;const Count:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
-const GroupSize=32; // Group size for quantization
-      QMax=127.0; // Max value for int8_t
-var CountGroups,GroupIndex,BaseIndex,Index:TPasLLMInt32;
-    XGroup:PPasLLMFloatArray;
-    QGroup:PPasLLMUInt8Array;
-    Value,MaxValue,Scale:TPasLLMFloat;
-begin
-
- CountGroups:=Count div GroupSize; // Number of groups
-
- for GroupIndex:=0 to CountGroups-1 do begin
-
-  BaseIndex:=GroupIndex*GroupSize; // Calculate the base index for the current group
-
-  XGroup:=Pointer(@PPasLLMFloatArray(aX)^[BaseIndex]); // Pointer to the current group in x
-
-  MaxValue:=0.0; // Initialize the max value for this group
-  for Index:=0 to GroupSize-1 do begin
-   // Find the max absolute value in the current group
-   Value:=abs(XGroup^[Index]);
-   if MaxValue<Value then begin
-    MaxValue:=Value;
-   end;
-  end;
-
-  // Calculate the scaling factor
-  Scale:=MaxValue/QMax;
-
-  // Calculate and write the quantized values and the scaling factor
-  QGroup:=Pointer(@PPasLLMUInt8Array(aQ)^[GroupIndex*(GroupSize+2)]); // Pointer to the current group in q
-  if Scale<1e-6 then begin
-   // If the scale is too small, set all values to zero
-   for Index:=0 to GroupSize-1 do begin
-    QGroup^[Index]:=0; // Set to zero if scale is too small
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize]))^:=0; // Set the scale factor to zero
-  end else begin
-   for Index:=0 to GroupSize-1 do begin
-    QGroup^[Index]:=TPasLLMInt8(round(XGroup^[Index]/Scale)); // Round and clamp
-   end;
-   PPasLLMUInt16(Pointer(@QGroup[GroupSize]))^:=ConvertFloat32ToFloat16(Scale); // Store the scale factor in the last two bytes
-  end;
- end;
-
-end;
-
-procedure PascalQuantizeF8E4M3(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  // Convert each float to FP8 E4M3 format
-  PPasLLMUInt8Array(aQ)^[Index]:=ConvertFloat32ToFP8E4M3(PPasLLMFloatArray(aX)^[Index]);
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2 and F16C
-procedure AMD64QuantizeF8E5M2(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_18
-  push rsi
-  push rdi
-  push rbx
-  mov eax, r8d
-  cmp r8d, 3
-  jbe @LBB0_2
-  lea r9, [rdx + rax]
-  lea r10, [rcx + 4*rax]
-  cmp rdx, r10
-  setb r10b
-  cmp rcx, r9
-  setb r9b
-  test r10b, r9b
-  je @LBB0_8
-@LBB0_2:
-  xor esi, esi
-@LBB0_3:
-  mov rdi, rsi
-  test al, 1
-  je @LBB0_5
-  vmovss xmm0, dword ptr [rcx + 4*rsi]
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  vpextrw ebx, xmm0, 0
-  mov byte ptr [rdx + rsi], bh
-  mov rdi, rsi
-  or rdi, 1
-@LBB0_5:
-  lea r8, [rax - 1]
-  cmp rsi, r8
-  je @LBB0_17
-@LBB0_6:
-  vmovss xmm0, dword ptr [rcx + 4*rdi]
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  vpextrw ebx, xmm0, 0
-  mov byte ptr [rdx + rdi], bh
-  vmovss xmm0, dword ptr [rcx + 4*rdi + 4]
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  vpextrw ebx, xmm0, 0
-  mov byte ptr [rdx + rdi + 1], bh
-  add rdi, 2
-  cmp rax, rdi
-  jne @LBB0_6
-@LBB0_17:
-  pop rbx
-  pop rdi
-  pop rsi
-@LBB0_18:
-  vzeroupper
-  jmp @Exit
-@LBB0_8:
-  cmp r8d, 32
-  jae @LBB0_10
-  xor esi, esi
-  jmp @LBB0_14
-@LBB0_10:
-  mov esi, eax
-  and esi, 2147483616
-  xor r8d, r8d
-@LBB0_11:
-  vmovups ymm0, yword ptr [rcx + 4*r8]
-  vmovups ymm1, yword ptr [rcx + 4*r8 + 32]
-{$ifdef fpc}
-  vcvtps2ph xmm0, ymm0, 4
-{$else}
-  db $c4,$e3,$7d,$1d,$c0,$04
-{$endif}
-  vmovups ymm2, yword ptr [rcx + 4*r8 + 64]
-{$ifdef fpc}
-  vcvtps2ph xmm1, ymm1, 4
-{$else}
-  db $c4,$e3,$7d,$1d,$c9,$04
-{$endif}
-  vmovups ymm3, yword ptr [rcx + 4*r8 + 96]
-{$ifdef fpc}
-  vcvtps2ph xmm2, ymm2, 4
-{$else}
-  db $c4,$e3,$7d,$1d,$d2,$04
-{$endif}
-{$ifdef fpc}
-  vcvtps2ph xmm3, ymm3, 4
-{$else}
-  db $c4,$e3,$7d,$1d,$db,$04
-{$endif}
-  vinserti128 ymm2, ymm2, xmm3, 1
-  vpsrlw ymm2, ymm2, 8
-  vinserti128 ymm0, ymm0, xmm1, 1
-  vpsrlw ymm0, ymm0, 8
-  vpackuswb ymm0, ymm0, ymm2
-  vpermq ymm0, ymm0, 216
-  vmovdqu yword ptr [rdx + r8], ymm0
-  add r8, 32
-  cmp rsi, r8
-  jne @LBB0_11
-  cmp esi, eax
-  je @LBB0_17
-  test al, 28
-  je @LBB0_3
-@LBB0_14:
-  mov r8, rsi
-  mov esi, eax
-  and esi, 2147483644
-@LBB0_15:
-  vmovups xmm0, dqword ptr [rcx + 4*r8]
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  vpsrlw xmm0, xmm0, 8
-  vpackuswb xmm0, xmm0, xmm0
-  vmovd dword ptr [rdx + r8], xmm0
-  add r8, 4
-  cmp rsi, r8
-  jne @LBB0_15
-  cmp esi, eax
-  jne @LBB0_3
-  jmp @LBB0_17
-@Exit:
-end;
-{$endif}
-
-procedure PascalQuantizeF8E5M2(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  // Convert each float to FP8 E5M2 format
-  PPasLLMUInt8Array(aQ)^[Index]:=ConvertFloat32ToFP8E5M2(PPasLLMFloatArray(aX)^[Index]);
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64QuantizeBF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_13
-  mov eax, r8d
-  cmp r8d, 3
-  ja @LBB0_3
-  xor r8d, r8d
-  jmp @LBB0_12
-@LBB0_3:
-  cmp r8d, 32
-  jae @LBB0_5
-  xor r8d, r8d
-  jmp @LBB0_9
-@LBB0_5:
-  mov r8d, eax
-  and r8d, 2147483616
-  lea r9d, [rax + rax]
-  and r9d, -64
-  xor r10d, r10d
-@LBB0_6:
-  vmovdqu ymm0, yword ptr [rcx + 2*r10]
-  vmovdqu ymm1, yword ptr [rcx + 2*r10 + 32]
-  vmovdqu ymm2, yword ptr [rcx + 2*r10 + 64]
-  vmovdqu ymm3, yword ptr [rcx + 2*r10 + 96]
-  vpsrld ymm0, ymm0, 16
-  vpsrld ymm1, ymm1, 16
-  vpsrld ymm2, ymm2, 16
-  vpsrld ymm3, ymm3, 16
-  vextracti128 xmm4, ymm0, 1
-  vpackusdw xmm0, xmm0, xmm4
-  vextracti128 xmm4, ymm1, 1
-  vpackusdw xmm1, xmm1, xmm4
-  vextracti128 xmm4, ymm2, 1
-  vpackusdw xmm2, xmm2, xmm4
-  vextracti128 xmm4, ymm3, 1
-  vpackusdw xmm3, xmm3, xmm4
-  vmovdqu dqword ptr [rdx + r10], xmm0
-  vmovdqu dqword ptr [rdx + r10 + 16], xmm1
-  vmovdqu dqword ptr [rdx + r10 + 32], xmm2
-  vmovdqu dqword ptr [rdx + r10 + 48], xmm3
-  add r10, 64
-  cmp r9, r10
-  jne @LBB0_6
-  cmp r8d, eax
-  je @LBB0_13
-  test al, 28
-  je @LBB0_12
-@LBB0_9:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-@LBB0_10:
-  vmovdqu xmm0, dqword ptr [rcx + 4*r9]
-  vpsrld xmm0, xmm0, 16
-  vpackusdw xmm0, xmm0, xmm0
-  vmovq qword ptr [rdx + 2*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_10
-  cmp r8d, eax
-  je @LBB0_13
-@LBB0_12:
-  movzx r9d, word ptr [rcx + 4*r8 + 2]
-  mov word ptr [rdx + 2*r8], r9w
-  inc r8
-  cmp rax, r8
-  jne @LBB0_12
-@LBB0_13:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalQuantizeBF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  // Convert each float to BFloat16 format
-  PPasLLMUInt16Array(aQ)^[Index]:=ConvertFloat32ToBFloat16(PPasLLMFloatArray(aX)^[Index]);
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2 and F16C
-procedure AMD64QuantizeF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_13
-  mov eax, r8d
-  cmp r8d, 3
-  ja @LBB0_3
-  xor r8d, r8d
-  jmp @LBB0_12
-@LBB0_3:
-  cmp r8d, 32
-  jae @LBB0_5
-  xor r8d, r8d
-  jmp @LBB0_9
-@LBB0_5:
-  mov r8d, eax
-  and r8d, 2147483616
-  lea r9d, [rax + rax]
-  and r9d, -64
-  xor r10d, r10d
-@LBB0_6:
-  vmovdqu ymm0, yword ptr [rcx + 2*r10]
-  vmovups ymm1, yword ptr [rcx + 2*r10 + 32]
-  vmovups ymm2, yword ptr [rcx + 2*r10 + 64]
-  vmovups ymm3, yword ptr [rcx + 2*r10 + 96]
-  vcvtps2ph dqword ptr [rdx + r10], ymm0, 4
-  vcvtps2ph dqword ptr [rdx + r10 + 16], ymm1, 4
-  vcvtps2ph dqword ptr [rdx + r10 + 32], ymm2, 4
-  vcvtps2ph dqword ptr [rdx + r10 + 48], ymm3, 4
-  add r10, 64
-  cmp r9, r10
-  jne @LBB0_6
-  cmp r8d, eax
-  je @LBB0_13
-  test al, 28
-  je @LBB0_12
-@LBB0_9:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-@LBB0_10:
-  vmovdqu xmm0, dqword ptr [rcx + 4*r9]
-{$ifdef fpc}
-  vcvtps2ph qword ptr [rdx + 2*r9], xmm0, 4
-{$else}
-  db $c4,$a3,$79,$1d,$04,$4a,$04
-{$endif}
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_10
-  cmp r8d, eax
-  je @LBB0_13
-@LBB0_12:
-  vmovss xmm0, dword ptr [rcx + 4*r8]
-{$ifdef fpc}
-  vcvtps2ph xmm0, xmm0, 4
-{$else}
-  db $c4,$e3,$79,$1d,$c0,$04
-{$endif}
-  vpextrw word ptr [rdx + 2*r8], xmm0, 0
-  inc r8
-  cmp rax, r8
-  jne @LBB0_12
-@LBB0_13:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalQuantizeF16(const aX,aQ:Pointer;const aCount:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aCount-1 do begin
-  // Convert each float to Float16 format
-  PPasLLMUInt16Array(aQ)^[Index]:=ConvertFloat32ToFloat16(PPasLLMFloatArray(aX)^[Index]);
- end;
-end;
-
-// Quantize the given float array into the quantized tensor
-procedure TPasLLMTensor.Quantize(const aX:PPasLLMFloatArray;const aCount:TPasLLMSizeInt);
-begin
- case fDataType of
-  TPasLLMTensorDataType.Q40:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ40(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ40(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q40NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ40NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ40NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q41NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ41NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ41NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q42NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ42NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ42NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q43NL:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ43NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ43NL(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q80:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ80(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ80(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q3F8:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeQ3F8(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ3F8(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q6F16:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    // Use the optimized AMD64 quantization function for better performance
-//  AMD64QuantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-    PascalQuantizeQ6F16(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ6F16(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.Q7F8:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    // Use the optimized AMD64 quantization function for better performance
-//  AMD64QuantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-    PascalQuantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeQ7F8(Pointer(@aX^[0]),Pointer(@PPasLLMInt8Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.F8_E4M3:begin
-   PascalQuantizeF8E4M3(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-  end;  
-  TPasLLMTensorDataType.F8_E5M2:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeF8E5M2(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeF8E5M2(Pointer(@aX^[0]),Pointer(@PPasLLMUInt8Array(fValues)^[0]),aCount);
-   end;   
-  end;
-  TPasLLMTensorDataType.BF16:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeBF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeBF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.F16:begin
-  {$if defined(cpuamd64)}
-   if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-    // Use the optimized AMD64 quantization function for better performance
-    AMD64QuantizeF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end else{$ifend}begin
-    PascalQuantizeF16(Pointer(@aX^[0]),Pointer(@PPasLLMUInt16Array(fValues)^[0]),aCount);
-   end;
-  end;
-  TPasLLMTensorDataType.F32:begin
-   Move(aX^[0],fValues^,aCount*SizeOf(TPasLLMFloat));
-  end;
-  else begin
-  end;
- end;
 end;
 
 { TPasLLMModelWeights }
@@ -13571,14 +4473,23 @@ begin
  fModel:=aModel;
  fPasLLM:=fModel.fPasLLM;
 
+ if assigned(fModel.fLanguageFile) then begin
+  SetLength(fLogits,fModel.fConfiguration.fVocabularySize);
+  exit;
+ end;
+
  case fModel.fConfiguration.fDataType of
   TPasLLMTensorDataType.Q3F8,
   TPasLLMTensorDataType.F8_E5M2:begin
+  {$if defined(cpu386) or defined(cpuamd64) or defined(cpux86_64) or defined(cpux64)}
    if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
     TensorDataType:=TPasLLMTensorDataType.F8_E5M2;
    end else begin
     TensorDataType:=TPasLLMTensorDataType.Q80;
    end;
+  {$else}
+   TensorDataType:=TPasLLMTensorDataType.Q80;
+  {$ifend}
   end;
   else begin
    TensorDataType:=TPasLLMTensorDataType.Q80;
@@ -13678,3092 +4589,108 @@ end;
 
 procedure TPasLLMRunState.Reset;
 begin
+ if length(fKeyCache)=0 then begin
+  exit;
+ end;
  FillChar(fKeyCache[0],Length(fKeyCache)*SizeOf(TPasLLMFloat),#0);
  FillChar(fValueCache[0],Length(fValueCache)*SizeOf(TPasLLMFloat),#0);
 end;
 
 { TPasLLMModel }
 
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64RMSNorm(const aO,aX,aWeight:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;aNormEps:TPasLLMFloat); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=$3f800000;
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r9d, r9d
-  jle @LBB0_26
-  push rsi
-  sub rsp, 48
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  vmovss xmm0, dword ptr [rsp + 96]
-  mov eax, r9d
-  cmp r9d, 3
-  ja @LBB0_3
-  vxorps xmm1, xmm1, xmm1
-  xor r10d, r10d
-  jmp @LBB0_12
-@LBB0_3:
-  cmp r9d, 32
-  jae @LBB0_5
-  vxorps xmm1, xmm1, xmm1
-  xor r10d, r10d
-  jmp @LBB0_9
-@LBB0_5:
-  mov r10d, eax
-  and r10d, 2147483616
-  mov r11d, eax
-  shr r11d, 5
-  and r11d, 67108863
-  shl r11, 7
-  vxorps xmm1, xmm1, xmm1
-  xor esi, esi
-  vxorps xmm2, xmm2, xmm2
-  vxorps xmm3, xmm3, xmm3
-  vxorps xmm4, xmm4, xmm4
-@LBB0_6:
-  vmovups ymm5, yword ptr [rdx + rsi]
-  vmovups ymm6, yword ptr [rdx + rsi + 32]
-  vmovups ymm7, yword ptr [rdx + rsi + 64]
-  vmovups ymm8, yword ptr [rdx + rsi + 96]
-  vmulps ymm5, ymm5, ymm5
-  vaddps ymm1, ymm5, ymm1
-  vmulps ymm5, ymm6, ymm6
-  vaddps ymm2, ymm5, ymm2
-  vmulps ymm5, ymm7, ymm7
-  vaddps ymm3, ymm5, ymm3
-  vmulps ymm5, ymm8, ymm8
-  vaddps ymm4, ymm5, ymm4
-  sub rsi, -128
-  cmp r11, rsi
-  jne @LBB0_6
-  vaddps ymm1, ymm2, ymm1
-  vaddps ymm1, ymm3, ymm1
-  vaddps ymm1, ymm4, ymm1
-  vextractf128 xmm2, ymm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vshufpd xmm2, xmm1, xmm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vmovshdup xmm2, xmm1
-  vaddss xmm1, xmm1, xmm2
-  cmp r10d, eax
-  je @LBB0_13
-  test al, 28
-  je @LBB0_12
-@LBB0_9:
-  mov r11, r10
-  mov r10d, eax
-  and r10d, 2147483644
-  vxorps xmm2, xmm2, xmm2
-  vblendps xmm1, xmm2, xmm1, 1
-@LBB0_10:
-  vmovups xmm2, dqword ptr [rdx + 4*r11]
-  vmulps xmm2, xmm2, xmm2
-  vaddps xmm1, xmm2, xmm1
-  add r11, 4
-  cmp r10, r11
-  jne @LBB0_10
-  vshufpd xmm2, xmm1, xmm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vmovshdup xmm2, xmm1
-  vaddss xmm1, xmm1, xmm2
-  cmp r10d, eax
-  je @LBB0_13
-@LBB0_12:
-  vmovss xmm2, dword ptr [rdx + 4*r10]
-  vmulss xmm2, xmm2, xmm2
-  vaddss xmm1, xmm2, xmm1
-  inc r10
-  cmp rax, r10
-  jne @LBB0_12
-@LBB0_13:
-  vcvtsi2ss xmm2, xmm15, r9d
-  vdivss xmm1, xmm1, xmm2
-  vaddss xmm0, xmm1, xmm0
-  vsqrtss xmm0, xmm0, xmm0
-  cmp r9d, 8
-  jb @LBB0_14
-  mov r9, rcx
-  sub r9, r8
-  cmp r9, 32
-  setb r9b
-  mov r10, rcx
-  sub r10, rdx
-  cmp r10, 32
-  setb r10b
-  or r10b, r9b
-  je @LBB0_17
-@LBB0_14:
-  xor r9d, r9d
-@LBB0_20:
-  mov r10, r9
-  test al, 1
-  je @LBB0_22
-  vmovss xmm1, dword ptr [rdx + 4*r9]
-  vmulss xmm1, xmm1, dword ptr [r8 + 4*r9]
-  vdivss xmm1, xmm1, xmm0
-  vmovss dword ptr [rcx + 4*r9], xmm1
-  mov r10, r9
-  or r10, 1
-@LBB0_22:
-  lea r11, [rax - 1]
-  cmp r9, r11
-  je @LBB0_25
-  vmovss xmm1, dword ptr [rip + LCPI0_0]
-  vdivss xmm0, xmm1, xmm0
-@LBB0_24:
-  vmovss xmm1, dword ptr [rdx + 4*r10]
-  vmulss xmm1, xmm1, dword ptr [r8 + 4*r10]
-  vmulss xmm1, xmm1, xmm0
-  vmovss dword ptr [rcx + 4*r10], xmm1
-  vmovss xmm1, dword ptr [rdx + 4*r10 + 4]
-  vmulss xmm1, xmm1, dword ptr [r8 + 4*r10 + 4]
-  vmulss xmm1, xmm1, xmm0
-  vmovss dword ptr [rcx + 4*r10 + 4], xmm1
-  add r10, 2
-  cmp rax, r10
-  jne @LBB0_24
-  jmp @LBB0_25
-@LBB0_17:
-  mov r9d, eax
-  and r9d, 2147483640
-  vmovss xmm1, dword ptr [rip + LCPI0_0]
-  vdivss xmm1, xmm1, xmm0
-  vbroadcastss ymm1, xmm1
-  xor r10d, r10d
-@LBB0_18:
-  vmovups ymm2, yword ptr [rdx + 4*r10]
-  vmulps ymm2, ymm2, yword ptr [r8 + 4*r10]
-  vmulps ymm2, ymm2, ymm1
-  vmovups yword ptr [rcx + 4*r10], ymm2
-  add r10, 8
-  cmp r9, r10
-  jne @LBB0_18
-  cmp r9d, eax
-  jne @LBB0_20
-@LBB0_25:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  add rsp, 48
-  pop rsi
-@LBB0_26:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalRMSNorm(const aO,aX,aWeight:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aNormEps:TPasLLMFloat);
-var Index:TPasLLMSizeInt;
-    SumSquares:TPasLLMFloat;
+procedure TPasLLMModel.InitializeLanguage(const aMaximumSequenceLength:integer);
+var TextConfig,Generation:TPasJSONItemObject;
+    Stops:TPasJSONItem;
+    ActiveVocabulary:Int64;
+    Index,EOS:integer;
 begin
- SumSquares:=0.0; // Initialize the sum of squares
- for Index:=0 to aSize-1 do begin
-  SumSquares:=SumSquares+sqr(aX^[Index]); // Calculate the sum of squares
- end;
- SumSquares:=1.0/sqrt((SumSquares/aSize)+aNormEps); // Normalize the sum of squares and add a small epsilon to avoid division by zero
- for Index:=0 to aSize-1 do begin
-  aO^[Index]:=aWeight^[Index]*(SumSquares*aX^[Index]); // Normalize and scale the output
- end;
-end;
 
-procedure RMSNorm(const aO,aX,aWeight:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aNormEps:TPasLLMFloat);
-begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-  AMD64RMSNorm(aO,aX,aWeight,aSize,aNormEps);
- end else{$ifend}begin
-  PascalRMSNorm(aO,aX,aWeight,aSize,aNormEps);
+ TextConfig:=fLanguageFile.Config.Properties['text_config'] as TPasJSONItemObject;
+ if (not assigned(TextConfig)) and (fLanguageFile.Architecture='lfm3') then begin
+  TextConfig:=fLanguageFile.Config;
  end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64RMSNormNoWeights(const aO,aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;aNormEps:TPasLLMFloat); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=$3f800000;
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_31
-  sub rsp, 56
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  mov eax, r8d
-  cmp r8d, 3
-  ja @LBB0_4
-  vxorps xmm0, xmm0, xmm0
-  xor r9d, r9d
-  jmp @LBB0_3
-@LBB0_4:
-  cmp r8d, 32
-  jae @LBB0_6
-  vxorps xmm0, xmm0, xmm0
-  xor r9d, r9d
-  jmp @LBB0_10
-@LBB0_6:
-  mov r9d, eax
-  and r9d, 2147483616
-  mov r10d, eax
-  shr r10d, 5
-  and r10d, 67108863
-  shl r10, 7
-  vxorps xmm0, xmm0, xmm0
-  xor r11d, r11d
-  vxorps xmm1, xmm1, xmm1
-  vxorps xmm2, xmm2, xmm2
-  vxorps xmm4, xmm4, xmm4
-@LBB0_7:
-  vmovups ymm5, yword ptr [rdx + r11]
-  vmovups ymm6, yword ptr [rdx + r11 + 32]
-  vmovups ymm7, yword ptr [rdx + r11 + 64]
-  vmovups ymm8, yword ptr [rdx + r11 + 96]
-  vfmadd231ps ymm0, ymm5, ymm5
-  vfmadd231ps ymm1, ymm6, ymm6
-  vfmadd231ps ymm2, ymm7, ymm7
-  vfmadd231ps ymm4, ymm8, ymm8
-  sub r11, -128
-  cmp r10, r11
-  jne @LBB0_7
-  vaddps ymm0, ymm1, ymm0
-  vaddps ymm1, ymm4, ymm2
-  vaddps ymm0, ymm1, ymm0
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vshufpd xmm1, xmm0, xmm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vmovshdup xmm1, xmm0
-  vaddss xmm0, xmm0, xmm1
-  cmp r9d, eax
-  je @LBB0_13
-  test al, 28
-  je @LBB0_3
-@LBB0_10:
-  mov r10, r9
-  mov r9d, eax
-  and r9d, 2147483644
-  vxorps xmm1, xmm1, xmm1
-  vblendps xmm0, xmm1, xmm0, 1
-@LBB0_11:
-  vmovups xmm1, dqword ptr [rdx + 4*r10]
-  vfmadd231ps xmm0, xmm1, xmm1
-  add r10, 4
-  cmp r9, r10
-  jne @LBB0_11
-  vshufpd xmm1, xmm0, xmm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vmovshdup xmm1, xmm0
-  vaddss xmm0, xmm0, xmm1
-  cmp r9d, eax
-  je @LBB0_13
-@LBB0_3:
-  vmovss xmm1, dword ptr [rdx + 4*r9]
-  vfmadd231ss xmm0, xmm1, xmm1
-  inc r9
-  cmp rax, r9
-  jne @LBB0_3
-@LBB0_13:
-  vcvtsi2ss xmm1, xmm15, r8d
-  vdivss xmm0, xmm0, xmm1
-  vaddss xmm0, xmm0, xmm3
-  vsqrtss xmm0, xmm0, xmm0
-  cmp r8d, 4
-  setae r9b
-  mov r10, rcx
-  sub r10, rdx
-  cmp r10, 127
-  seta r10b
-  test r9b, r10b
-  jne @LBB0_21
-  xor r8d, r8d
-  jmp @LBB0_15
-@LBB0_21:
-  cmp r8d, 32
-  jae @LBB0_23
-  xor r8d, r8d
-  jmp @LBB0_27
-@LBB0_23:
-  mov r8d, eax
-  and r8d, 2147483616
-  vmovss xmm1, dword ptr [rip + LCPI0_0]
-  vdivss xmm1, xmm1, xmm0
-  vbroadcastss ymm1, xmm1
-  xor r9d, r9d
-@LBB0_24:
-  vmulps ymm2, ymm1, yword ptr [rdx + 4*r9]
-  vmulps ymm3, ymm1, yword ptr [rdx + 4*r9 + 32]
-  vmulps ymm4, ymm1, yword ptr [rdx + 4*r9 + 64]
-  vmulps ymm5, ymm1, yword ptr [rdx + 4*r9 + 96]
-  vmovups yword ptr [rcx + 4*r9], ymm2
-  vmovups yword ptr [rcx + 4*r9 + 32], ymm3
-  vmovups yword ptr [rcx + 4*r9 + 64], ymm4
-  vmovups yword ptr [rcx + 4*r9 + 96], ymm5
-  add r9, 32
-  cmp r8, r9
-  jne @LBB0_24
-  cmp r8d, eax
-  je @LBB0_30
-  test al, 28
-  je @LBB0_15
-@LBB0_27:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-  vmovss xmm1, dword ptr [rip + LCPI0_0]
-  vdivss xmm1, xmm1, xmm0
-  vbroadcastss xmm1, xmm1
-@LBB0_28:
-  vmulps xmm2, xmm1, dqword ptr [rdx + 4*r9]
-  vmovups dqword ptr [rcx + 4*r9], xmm2
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_28
-  cmp r8d, eax
-  je @LBB0_30
-@LBB0_15:
-  mov r10, rax
-  mov r9, r8
-  and r10, 3
-  je @LBB0_18
-  vmovss xmm1, dword ptr [rip + LCPI0_0]
-  vdivss xmm1, xmm1, xmm0
-  mov r9, r8
-@LBB0_17:
-  vmulss xmm2, xmm1, dword ptr [rdx + 4*r9]
-  vmovss dword ptr [rcx + 4*r9], xmm2
-  inc r9
-  dec r10
-  jne @LBB0_17
-@LBB0_18:
-  sub r8, rax
-  cmp r8, -4
-  ja @LBB0_30
-  vmovss xmm1, dword ptr [rip + LCPI0_0]
-  vdivss xmm0, xmm1, xmm0
-@LBB0_20:
-  vmulss xmm1, xmm0, dword ptr [rdx + 4*r9]
-  vmovss dword ptr [rcx + 4*r9], xmm1
-  vmulss xmm1, xmm0, dword ptr [rdx + 4*r9 + 4]
-  vmovss dword ptr [rcx + 4*r9 + 4], xmm1
-  vmulss xmm1, xmm0, dword ptr [rdx + 4*r9 + 8]
-  vmovss dword ptr [rcx + 4*r9 + 8], xmm1
-  vmulss xmm1, xmm0, dword ptr [rdx + 4*r9 + 12]
-  vmovss dword ptr [rcx + 4*r9 + 12], xmm1
-  add r9, 4
-  cmp rax, r9
-  jne @LBB0_20
-@LBB0_30:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  add rsp, 56
-@LBB0_31:
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalRMSNormNoWeights(const aO,aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aNormEps:TPasLLMFloat);
-var Index:TPasLLMSizeInt;
-    SumSquares:TPasLLMFloat;
-begin
- SumSquares:=0.0; // Initialize the sum of squares
- for Index:=0 to aSize-1 do begin
-  SumSquares:=SumSquares+sqr(aX^[Index]); // Calculate the sum of squares
+ if not assigned(TextConfig) then begin
+  raise EPasLLMInvalidModel.Create('Missing language model text_config');
  end;
- SumSquares:=1.0/sqrt((SumSquares/aSize)+aNormEps); // Normalize the sum of squares and add a small epsilon to avoid division by zero
- for Index:=0 to aSize-1 do begin
-  aO^[Index]:=SumSquares*aX^[Index]; // Normalize and scale the output
- end;
-end;
-
-procedure RMSNormNoWeights(const aO,aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aNormEps:TPasLLMFloat);
-begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-  AMD64RMSNormNoWeights(aO,aX,aSize,aNormEps);
- end else{$ifend}begin
-  PascalRMSNormNoWeights(aO,aX,aSize,aNormEps);
- end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64ClipFloats(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aMin,aMax:TPasLLMFloat); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test edx, edx
-  jle @LBB0_16
-  mov eax, edx
-  cmp edx, 7
-  ja @LBB0_3
-  xor edx, edx
-  jmp @LBB0_12
-@LBB0_3:
-  cmp edx, 32
-  jae @LBB0_5
-  xor edx, edx
-  jmp @LBB0_9
-@LBB0_5:
-  sub rsp, 104
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  mov edx, eax
-  and edx, 2147483616
-  vbroadcastss ymm0, xmm2
-  vbroadcastss ymm1, xmm3
-  mov r8d, eax
-  shr r8d, 5
-  and r8d, 67108863
-  shl r8, 7
-  lea r9, [rcx + 96]
-  xor r10d, r10d
-@LBB0_6:
-  vmovups ymm4, yword ptr [r9 + r10 - 96]
-  vmovups ymm5, yword ptr [r9 + r10 - 64]
-  vmovups ymm6, yword ptr [r9 + r10 - 32]
-  vmovups ymm7, yword ptr [r9 + r10]
-  vcmpltps ymm8, ymm4, ymm0
-  vcmpltps ymm9, ymm5, ymm0
-  vcmpltps ymm10, ymm6, ymm0
-  vcmpltps ymm11, ymm7, ymm0
-  vcmpltps ymm4, ymm1, ymm4
-  vcmpltps ymm5, ymm1, ymm5
-  vcmpltps ymm6, ymm1, ymm6
-  vcmpltps ymm7, ymm1, ymm7
-  vorps ymm4, ymm8, ymm4
-  vorps ymm5, ymm9, ymm5
-  vorps ymm6, ymm10, ymm6
-  vorps ymm7, ymm11, ymm7
-  vblendvps ymm8, ymm1, ymm0, ymm8
-  vblendvps ymm9, ymm1, ymm0, ymm9
-  vblendvps ymm10, ymm1, ymm0, ymm10
-  vblendvps ymm11, ymm1, ymm0, ymm11
-  vmaskmovps yword ptr [r9 + r10 - 96], ymm4, ymm8
-  vmaskmovps yword ptr [r9 + r10 - 64], ymm5, ymm9
-  vmaskmovps yword ptr [r9 + r10 - 32], ymm6, ymm10
-  vmaskmovps yword ptr [r9 + r10], ymm7, ymm11
-  sub r10, -128
-  cmp r8, r10
-  jne @LBB0_6
-  cmp edx, eax
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  lea rsp, [rsp + 104]
-  je @LBB0_16
-  test al, 24
-  je @LBB0_12
-@LBB0_9:
-  mov r8, rdx
-  mov edx, eax
-  and edx, 2147483640
-  vbroadcastss ymm0, xmm2
-  vbroadcastss ymm1, xmm3
-@LBB0_10:
-  vmovups ymm4, yword ptr [rcx + 4*r8]
-  vcmpltps ymm5, ymm4, ymm0
-  vcmpltps ymm4, ymm1, ymm4
-  vorps ymm4, ymm5, ymm4
-  vblendvps ymm5, ymm1, ymm0, ymm5
-  vmaskmovps yword ptr [rcx + 4*r8], ymm4, ymm5
-  add r8, 8
-  cmp rdx, r8
-  jne @LBB0_10
-  cmp edx, eax
-  jne @LBB0_12
-@LBB0_16:
-  vzeroupper
-  jmp @Exit
-@LBB0_14:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-@LBB0_15:
-  inc rdx
-  cmp rax, rdx
-  je @LBB0_16
-@LBB0_12:
-  vmovss xmm1, dword ptr [rcx + 4*rdx]
-  vucomiss xmm2, xmm1
-  vmovaps xmm0, xmm2
-  ja @LBB0_14
-  vucomiss xmm1, xmm3
-  vmovaps xmm0, xmm3
-  ja @LBB0_14
-  jmp @LBB0_15
- @Exit:
-end;
-{$endif}
-
-procedure PascalClipFloats(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aMin,aMax:TPasLLMFloat);
-var Index:TPasLLMSizeInt;
-    Value:TPasLLMFloat;
-begin
- for Index:=0 to aSize-1 do begin
-  Value:=aX^[Index]; // Get the current value
-  if Value<aMin then begin
-   aX^[Index]:=aMin; // Clip to minimum if below threshold
-  end else if Value>aMax then begin
-   aX^[Index]:=aMax; // Clip to maximum if above threshold
+ fConfiguration.fArchitectureName:=fLanguageFile.Architecture;
+ fConfiguration.fDim:=TPasJSON.GetInt64(TextConfig.Properties['hidden_size']);
+ fConfiguration.fHiddenDim:=TPasJSON.GetInt64(TextConfig.Properties['intermediate_size']);
+ fConfiguration.fCountLayers:=TPasJSON.GetInt64(TextConfig.Properties['num_hidden_layers']);
+ fConfiguration.fCountQueryHeads:=TPasJSON.GetInt64(TextConfig.Properties['num_attention_heads']);
+ fConfiguration.fCountKeyValueHeads:=TPasJSON.GetInt64(TextConfig.Properties['num_key_value_heads']);
+ fConfiguration.fHeadDim:=TPasJSON.GetInt64(TextConfig.Properties['head_dim']);
+ fConfiguration.fVocabularySize:=TPasJSON.GetInt64(TextConfig.Properties['vocab_size']);
+ if fLanguageFile.Architecture='inkling2_loop' then begin
+  // The embedding and output tensors include padding beyond the tokenizer and the final logits.
+  ActiveVocabulary:=TPasJSON.GetInt64(TextConfig.Properties['unpadded_vocab_size'],fConfiguration.fVocabularySize);
+  if (ActiveVocabulary<1) or (ActiveVocabulary>fConfiguration.fVocabularySize) then begin
+   raise EPasLLMInvalidModel.Create('Invalid unpadded Inkling vocabulary size');
   end;
+  fConfiguration.fVocabularySize:=ActiveVocabulary;
  end;
-end;
 
-procedure ClipFloats(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aMin,aMax:TPasLLMFloat); overload;
-begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-  AMD64ClipFloats(aX,aSize,aMin,aMax);
- end else{$ifend}begin
-  PascalClipFloats(aX,aSize,aMin,aMax);
+ fConfiguration.fMaximumSequenceLength:=min(Int64(aMaximumSequenceLength),
+   TPasJSON.GetInt64(TextConfig.Properties['max_position_embeddings'],TPasJSON.GetInt64(TextConfig.Properties['model_max_length'])));
+ if (fConfiguration.fDim<=0) or (fConfiguration.fCountLayers<=0) or (fConfiguration.fVocabularySize<=0) or
+    (fConfiguration.fMaximumSequenceLength<=0) then begin
+  raise EPasLLMInvalidModel.Create('Invalid language model dimensions');
  end;
-end;
+ fConfiguration.fCountExperts:=TPasJSON.GetInt64(TextConfig.Properties['num_experts'],TPasJSON.GetInt64(TextConfig.Properties['n_routed_experts'],1));
+ fConfiguration.fCountActiveExperts:=TPasJSON.GetInt64(TextConfig.Properties['num_experts_per_tok'],1);
+ fConfiguration.fChatTemplate:=fLanguageFile.ChatTemplate;
+ fConfiguration.fBeginOfStreamToken:=nil;
+ fConfiguration.fEndOfStreamToken:=nil;
 
-procedure ClipFloats(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aClipValue:TPasLLMFloat); overload;
-begin
- ClipFloats(aX,aSize,-aClipValue,aClipValue); // Call the overloaded method with min and max values
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64AddFloats(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_18
-  mov eax, r8d
-  cmp r8d, 3
-  jbe @LBB0_2
-  lea r9, [rcx + 4*rax]
-  lea r10, [rdx + 4*rax]
-  cmp rcx, r10
-  setb r10b
-  cmp rdx, r9
-  setb r9b
-  test r10b, r9b
-  je @LBB0_9
-@LBB0_2:
-  xor r8d, r8d
-@LBB0_3:
-  mov r10, rax
-  mov r9, r8
-  and r10, 3
-  je @LBB0_6
-  mov r9, r8
-@LBB0_5:
-  vmovss xmm0, dword ptr [rcx + 4*r9]
-  vaddss xmm0, xmm0, dword ptr [rdx + 4*r9]
-  vmovss dword ptr [rcx + 4*r9], xmm0
-  inc r9
-  dec r10
-  jne @LBB0_5
-@LBB0_6:
-  sub r8, rax
-  cmp r8, -4
-  ja @LBB0_18
-@LBB0_7:
-  vmovss xmm0, dword ptr [rcx + 4*r9]
-  vaddss xmm0, xmm0, dword ptr [rdx + 4*r9]
-  vmovss xmm1, dword ptr [rcx + 4*r9 + 4]
-  vmovss dword ptr [rcx + 4*r9], xmm0
-  vaddss xmm0, xmm1, dword ptr [rdx + 4*r9 + 4]
-  vmovss dword ptr [rcx + 4*r9 + 4], xmm0
-  vmovss xmm0, dword ptr [rcx + 4*r9 + 8]
-  vaddss xmm0, xmm0, dword ptr [rdx + 4*r9 + 8]
-  vmovss dword ptr [rcx + 4*r9 + 8], xmm0
-  vmovss xmm0, dword ptr [rcx + 4*r9 + 12]
-  vaddss xmm0, xmm0, dword ptr [rdx + 4*r9 + 12]
-  vmovss dword ptr [rcx + 4*r9 + 12], xmm0
-  add r9, 4
-  cmp rax, r9
-  jne @LBB0_7
-@LBB0_18:
-  vzeroupper
-  jmp @Exit
-@LBB0_9:
-  cmp r8d, 32
-  jae @LBB0_11
-  xor r8d, r8d
-  jmp @LBB0_15
-@LBB0_11:
-  mov r8d, eax
-  and r8d, 2147483616
-  mov r9d, eax
-  shr r9d, 5
-  and r9d, 67108863
-  shl r9, 7
-  xor r10d, r10d
-@LBB0_12:
-  vmovups ymm0, yword ptr [rcx + r10]
-  vmovups ymm1, yword ptr [rcx + r10 + 32]
-  vmovups ymm2, yword ptr [rcx + r10 + 64]
-  vmovups ymm3, yword ptr [rcx + r10 + 96]
-  vaddps ymm0, ymm0, yword ptr [rdx + r10]
-  vaddps ymm1, ymm1, yword ptr [rdx + r10 + 32]
-  vaddps ymm2, ymm2, yword ptr [rdx + r10 + 64]
-  vaddps ymm3, ymm3, yword ptr [rdx + r10 + 96]
-  vmovups yword ptr [rcx + r10], ymm0
-  vmovups yword ptr [rcx + r10 + 32], ymm1
-  vmovups yword ptr [rcx + r10 + 64], ymm2
-  vmovups yword ptr [rcx + r10 + 96], ymm3
-  sub r10, -128
-  cmp r9, r10
-  jne @LBB0_12
-  cmp r8d, eax
-  je @LBB0_18
-  test al, 28
-  je @LBB0_3
-@LBB0_15:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-@LBB0_16:
-  vmovups xmm0, dqword ptr [rcx + 4*r9]
-  vaddps xmm0, xmm0, dqword ptr [rdx + 4*r9]
-  vmovups dqword ptr [rcx + 4*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_16
-  cmp r8d, eax
-  jne @LBB0_3
-  jmp @LBB0_18
-@Exit:
-end;
-{$endif}
-
-procedure PascalAddFloats(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aSize-1 do begin
-  aX^[Index]:=aX^[Index]+aY^[Index]; // Add the values from aX to aY
+ Generation:=fLanguageFile.Config.Properties['generation_config'] as TPasJSONItemObject;
+ Stops:=nil;
+ if assigned(Generation) then begin
+  Stops:=Generation.Properties['eos_token_id'];
  end;
-end;
-
-procedure AddFloats(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt);
-begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-  AMD64AddFloats(aX,aY,aSize);
- end else{$ifend}begin
-  PascalAddFloats(aX,aY,aSize);
+ if not assigned(Stops) then begin
+  Stops:=fLanguageFile.Config.Properties['eos_token_id'];
  end;
-end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64AddFloatsWithFactor(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB1_17
-  mov eax, r8d
-  cmp r8d, 3
-  jbe @LBB1_2
-  lea r9, [rcx + 4*rax]
-  lea r10, [rdx + 4*rax]
-  cmp rcx, r10
-  setb r10b
-  cmp rdx, r9
-  setb r9b
-  test r10b, r9b
-  je @LBB1_8
-@LBB1_2:
-  xor r8d, r8d
-@LBB1_3:
-  mov r9, r8
-  test al, 1
-  je @LBB1_5
-  vmulss xmm0, xmm3, dword ptr [rdx + 4*r8]
-  vaddss xmm0, xmm0, dword ptr [rcx + 4*r8]
-  vmovss dword ptr [rcx + 4*r8], xmm0
-  mov r9, r8
-  or r9, 1
-@LBB1_5:
-  lea r10, [rax - 1]
-  cmp r8, r10
-  je @LBB1_17
-@LBB1_6:
-  vmulss xmm0, xmm3, dword ptr [rdx + 4*r9]
-  vaddss xmm0, xmm0, dword ptr [rcx + 4*r9]
-  vmovss dword ptr [rcx + 4*r9], xmm0
-  vmulss xmm0, xmm3, dword ptr [rdx + 4*r9 + 4]
-  vaddss xmm0, xmm0, dword ptr [rcx + 4*r9 + 4]
-  vmovss dword ptr [rcx + 4*r9 + 4], xmm0
-  add r9, 2
-  cmp rax, r9
-  jne @LBB1_6
-@LBB1_17:
-  vzeroupper
-  jmp @Exit
-@LBB1_8:
-  cmp r8d, 32
-  jae @LBB1_10
-  xor r8d, r8d
-  jmp @LBB1_14
-@LBB1_10:
-  mov r8d, eax
-  and r8d, 2147483616
-  vbroadcastss ymm0, xmm3
-  mov r9d, eax
-  shr r9d, 5
-  and r9d, 67108863
-  shl r9, 7
-  xor r10d, r10d
-@LBB1_11:
-  vmulps ymm1, ymm0, yword ptr [rdx + r10]
-  vmulps ymm2, ymm0, yword ptr [rdx + r10 + 32]
-  vmulps ymm4, ymm0, yword ptr [rdx + r10 + 64]
-  vmulps ymm5, ymm0, yword ptr [rdx + r10 + 96]
-  vaddps ymm1, ymm1, yword ptr [rcx + r10]
-  vaddps ymm2, ymm2, yword ptr [rcx + r10 + 32]
-  vaddps ymm4, ymm4, yword ptr [rcx + r10 + 64]
-  vaddps ymm5, ymm5, yword ptr [rcx + r10 + 96]
-  vmovups yword ptr [rcx + r10], ymm1
-  vmovups yword ptr [rcx + r10 + 32], ymm2
-  vmovups yword ptr [rcx + r10 + 64], ymm4
-  vmovups yword ptr [rcx + r10 + 96], ymm5
-  sub r10, -128
-  cmp r9, r10
-  jne @LBB1_11
-  cmp r8d, eax
-  je @LBB1_17
-  test al, 28
-  je @LBB1_3
-@LBB1_14:
-  mov r9, r8
-  mov r8d, eax
-  and r8d, 2147483644
-  vbroadcastss xmm0, xmm3
-@LBB1_15:
-  vmulps xmm1, xmm0, dqword ptr [rdx + 4*r9]
-  vaddps xmm1, xmm1, dqword ptr [rcx + 4*r9]
-  vmovups dqword ptr [rcx + 4*r9], xmm1
-  add r9, 4
-  cmp r8, r9
-  jne @LBB1_15
-  cmp r8d, eax
-  jne @LBB1_3
-  jmp @LBB1_17
-@Exit:
-end;
-{$endif}
-
-procedure PascalAddFloatsWithFactor(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat);
-var Index:TPasLLMSizeInt;
-begin
- for Index:=0 to aSize-1 do begin
-  aX^[Index]:=aX^[Index]+(aY^[Index]*aScale); // Add the scaled values from aY to aX
+ if not assigned(Stops) then begin
+  Stops:=TextConfig.Properties['eos_token_id'];
  end;
-end;
-
-procedure AddFloatsWithFactor(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat);
-begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-  AMD64AddFloatsWithFactor(aX,aY,aSize,aScale);
- end else{$ifend}begin
-  PascalAddFloatsWithFactor(aX,aY,aSize,aScale);
- end;
-end;
-
-{$ifdef cpuamd64}
-function AMD64Exp(f:TPasLLMFloat):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
-begin
- result:=Exp(f);
-end;
-
-// Needs AVX2
-procedure AMD64SoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI1_0:TPasLLMUInt32=$3f800000;
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push r14
-  push rsi
-  push rdi
-  push rbx
-  sub rsp, 72
-  vmovaps dqword ptr [rsp + 48], xmm7
-  vmovaps dqword ptr [rsp + 32], xmm6
-  mov edi, edx
-  mov rsi, rcx
-  vmovss xmm7, dword ptr [rcx]
-  mov ebx, edx
-  cmp edx, 2
-  jl @LBB1_13
-  mov edx, 1
-  cmp edi, 4
-  jbe @LBB1_7
-  lea rax, [rbx - 1]
-  cmp edi, 33
-  jae @LBB1_8
-  xor ecx, ecx
-  jmp @LBB1_4
-@LBB1_13:
-  cmp edi, 1
-  je @LBB1_14
-  jmp @LBB1_29
-@LBB1_8:
-  mov rcx, rax
-  and rcx, -32
-  vbroadcastss ymm0, xmm7
-  xor edx, edx
-  vmovaps ymm1, ymm0
-  vmovaps ymm2, ymm0
-  vmovaps ymm3, ymm0
-@LBB1_9:
-  vmaxps ymm0, ymm0, yword ptr [rsi + 4*rdx + 4]
-  vmaxps ymm1, ymm1, yword ptr [rsi + 4*rdx + 36]
-  vmaxps ymm2, ymm2, yword ptr [rsi + 4*rdx + 68]
-  vmaxps ymm3, ymm3, yword ptr [rsi + 4*rdx + 100]
-  add rdx, 32
-  cmp rcx, rdx
-  jne @LBB1_9
-  vmaxps ymm0, ymm0, ymm1
-  vmaxps ymm1, ymm2, ymm3
-  vmaxps ymm0, ymm0, ymm1
-  vextractf128 xmm1, ymm0, 1
-  vmaxps xmm0, xmm0, xmm1
-  vshufpd xmm1, xmm0, xmm0, 1
-  vmaxps xmm0, xmm0, xmm1
-  vmovshdup xmm1, xmm0
-  vmaxss xmm7, xmm0, xmm1
-  cmp rax, rcx
-  je @LBB1_14
-  test al, 28
-  je @LBB1_12
-@LBB1_4:
-  mov r8, rax
-  and r8, -4
-  lea rdx, [r8 + 1]
-  vbroadcastss xmm0, xmm7
-@LBB1_5:
-  vmaxps xmm0, xmm0, dqword ptr [rsi + 4*rcx + 4]
-  add rcx, 4
-  cmp r8, rcx
-  jne @LBB1_5
-  vshufpd xmm1, xmm0, xmm0, 1
-  vmaxps xmm0, xmm0, xmm1
-  vmovshdup xmm1, xmm0
-  vmaxss xmm7, xmm0, xmm1
-  cmp rax, r8
-  jne @LBB1_7
-  jmp @LBB1_14
-@LBB1_12:
-  or rcx, 1
-  mov rdx, rcx
-@LBB1_7:
-  vmaxss xmm7, xmm7, dword ptr [rsi + 4*rdx]
-  inc rdx
-  cmp rbx, rdx
-  jne @LBB1_7
-@LBB1_14:
-  vxorps xmm6, xmm6, xmm6
-  xor r14d, r14d
-@LBB1_15:
-  vmovss xmm0, dword ptr [rsi + 4*r14]
-  vsubss xmm0, xmm0, xmm7
-  vzeroupper
-  call AMD64Exp
-  vmovss dword ptr [rsi + 4*r14], xmm0
-  vaddss xmm6, xmm0, xmm6
-  inc r14
-  cmp rbx, r14
-  jne @LBB1_15
-  cmp edi, 3
-  ja @LBB1_20
-  xor eax, eax
-  jmp @LBB1_18
-@LBB1_20:
-  cmp edi, 32
-  jae @LBB1_22
-  xor eax, eax
-  jmp @LBB1_26
-@LBB1_22:
-  mov eax, ebx
-  and eax, 2147483616
-  vmovss xmm0, dword ptr [rip + LCPI1_0]
-  vdivss xmm0, xmm0, xmm6
-  vbroadcastss ymm0, xmm0
-  xor ecx, ecx
-@LBB1_23:
-  vmulps ymm1, ymm0, yword ptr [rsi + 4*rcx]
-  vmulps ymm2, ymm0, yword ptr [rsi + 4*rcx + 32]
-  vmulps ymm3, ymm0, yword ptr [rsi + 4*rcx + 64]
-  vmulps ymm4, ymm0, yword ptr [rsi + 4*rcx + 96]
-  vmovups yword ptr [rsi + 4*rcx], ymm1
-  vmovups yword ptr [rsi + 4*rcx + 32], ymm2
-  vmovups yword ptr [rsi + 4*rcx + 64], ymm3
-  vmovups yword ptr [rsi + 4*rcx + 96], ymm4
-  add rcx, 32
-  cmp rax, rcx
-  jne @LBB1_23
-  cmp eax, ebx
-  je @LBB1_29
-  test bl, 28
-  je @LBB1_18
-@LBB1_26:
-  mov rcx, rax
-  mov eax, ebx
-  and eax, 2147483644
-  vmovss xmm0, dword ptr [rip + LCPI1_0]
-  vdivss xmm0, xmm0, xmm6
-  vbroadcastss xmm0, xmm0
-@LBB1_27:
-  vmulps xmm1, xmm0, dqword ptr [rsi + 4*rcx]
-  vmovups dqword ptr [rsi + 4*rcx], xmm1
-  add rcx, 4
-  cmp rax, rcx
-  jne @LBB1_27
-  cmp eax, ebx
-  je @LBB1_29
-@LBB1_18:
-  vmovss xmm0, dword ptr [rip + LCPI1_0]
-  vdivss xmm0, xmm0, xmm6
-@LBB1_19:
-  vmulss xmm1, xmm0, dword ptr [rsi + 4*rax]
-  vmovss dword ptr [rsi + 4*rax], xmm1
-  inc rax
-  cmp rbx, rax
-  jne @LBB1_19
-@LBB1_29:
-  vmovaps xmm6, dqword ptr [rsp + 32]
-  vmovaps xmm7, dqword ptr [rsp + 48]
-  add rsp, 72
-  pop rbx
-  pop rdi
-  pop rsi
-  pop r14
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalSoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMInt32);
-var Index:TPasLLMSizeInt;
-    MaxValue,Sum:TPasLLMFloat;
-begin
-
- // Find the maximum value in the array for numerical stability
- MaxValue:=aX^[0]; // Initialize the max value to the first element
- for Index:=1 to aSize-1 do begin
-  if MaxValue<aX^[Index] then begin
-   MaxValue:=aX^[Index]; // Update the max value if the current element is greater
+ if Stops is TPasJSONItemArray then begin
+  SetLength(fConfiguration.fEndOfStreamToken,TPasJSONItemArray(Stops).Count);
+  for Index:=0 to high(fConfiguration.fEndOfStreamToken) do begin
+   fConfiguration.fEndOfStreamToken[Index]:=TPasJSON.GetInt64(TPasJSONItemArray(Stops).Items[Index]);
   end;
+ end else if Stops is TPasJSONItemNumber then begin
+  EOS:=TPasJSON.GetInt64(Stops);
+  fConfiguration.fEndOfStreamToken:=[EOS];
  end;
 
- // Exponentiate and sum the values
- Sum:=0.0; // Initialize the sum to zero
- for Index:=0 to aSize-1 do begin
-  aX^[Index]:=exp(aX^[Index]-MaxValue); // Exponentiate the value minus the max value for numerical stability
-  Sum:=Sum+aX^[Index]; // Add the exponentiated value to the sum
+ fWeights:=TPasLLMModelWeights.Create(self);
+ fTokenizer:=TPasLLMTokenizer.Create(self,nil,nil);
+ if fLanguageFile.Architecture='inkling2_loop' then begin
+  fImageToken:=fTokenizer.StringLookup('<|unused_200054|>');
+ end else if fLanguageFile.Architecture='gemma4' then begin
+  fImageToken:=fTokenizer.StringLookup('<|image|>');
+  fAudioToken:=fTokenizer.StringLookup('<|audio|>');
+ end else if fLanguageFile.Architecture='mistral3' then begin
+  fImageToken:=fTokenizer.StringLookup('[IMG]');
+ end else begin
+  fImageToken:=TPasJSON.GetInt64(fLanguageFile.Config.Properties['image_token_id'],fTokenizer.StringLookup('<|image_pad|>'));
+ end;
+ if (fTokenizer.fEOSToken>=0) and (not TPasLLMTokenizer.TokenContains(fConfiguration.fEndOfStreamToken,fTokenizer.fEOSToken)) then begin
+  Index:=length(fConfiguration.fEndOfStreamToken);
+  SetLength(fConfiguration.fEndOfStreamToken,Index+1);
+  fConfiguration.fEndOfStreamToken[Index]:=fTokenizer.fEOSToken;
+ end;
+ if assigned(fLanguageFile.Header) and (fTokenizer.fEOTToken>=0) and
+    (not TPasLLMTokenizer.TokenContains(fConfiguration.fEndOfStreamToken,fTokenizer.fEOTToken)) then begin
+  Index:=length(fConfiguration.fEndOfStreamToken);
+  SetLength(fConfiguration.fEndOfStreamToken,Index+1);
+  fConfiguration.fEndOfStreamToken[Index]:=fTokenizer.fEOTToken;
  end;
 
- // Normalize the output by dividing each value by the sum
- for Index:=0 to aSize-1 do begin
-  aX^[Index]:=aX^[Index]/Sum; // Normalize the output
+ fHash:=TPasLLMHashRapidHash.Process(pointer(fModelFilePath),length(fModelFilePath),fConfiguration.fVocabularySize);
+ for Index:=0 to high(fTokenizer.fVocab) do begin
+  fHash:=TPasLLMHashRapidHash.Process(pointer(fTokenizer.fVocab[Index]),length(fTokenizer.fVocab[Index]),fHash);
  end;
 
-end;
-
-procedure SoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt);
-begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-  AMD64SoftMax(aX,aSize);
- end else{$ifend}begin
-  PascalSoftMax(aX,aSize);
- end;
-end;
-
-function CheckNaNs(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt):Boolean;
-var Index:TPasLLMSizeInt;
-begin
- result:=false;
- for Index:=0 to aSize-1 do begin
-  if IsNaN(aX^[Index]) or IsInfinite(aX^[Index]) then begin
-   result:=true;
-   exit;
-  end;
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64MatMulQ3F8Q80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xInt8=record
-      Values:array[0..15] of TPasLLMInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign4xInt32=record
-      Values:array[0..3] of TPasLLMInt32;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign8xInt32=record
-      Values:array[0..7] of TPasLLMInt32;
-     end {$ifndef fpc}align 16{$endif};
-const LC0:TAlign16xInt8=(Values:(-1,0,-1,4,-1,8,-1,12,-1,-1,-1,-1,-1,-1,-1,-1));
-      LC1:TAlign8xInt32=(Values:(8,11,14,17,20,23,26,29));
-      LC2:TAlign8xInt32=(Values:(1065353216,1061158912,1056964608,1048576000,-2147483648,-1098907648,-1090519040,-1086324736));
-      LC3:TAlign4xInt32=(Values:(1065353216,1065353216,1065353216,1065353216));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rbp
-  mov rbp, rsp
-  push r12
-  push rdi
-  mov rdi, rdx
-  push rsi
-  push rbx
-  sub rsp, 160
-  mov edx, dword ptr [rbp+48]
-  mov eax, dword ptr [rbp+56]
-  and rsp, -32
-  vmovaps dqword ptr [rsp], xmm6
-  vmovaps dqword ptr [rsp+16], xmm7
-  vmovaps dqword ptr [rsp+32], xmm8
-  vmovaps dqword ptr [rsp+48], xmm9
-  vmovaps dqword ptr [rsp+64], xmm10
-  vmovaps dqword ptr [rsp+80], xmm11
-  vmovaps dqword ptr [rsp+96], xmm12
-  vmovaps dqword ptr [rsp+112], xmm13
-  vmovaps dqword ptr [rsp+128], xmm14
-  vmovaps dqword ptr [rsp+144], xmm15
-  cmp edx, eax
-  jg @L10
-  test r9d, r9d
-  lea ebx, [r9+7]
-  db $4c,$63,$d2 // movsx r10, edx
-  vmovdqu ymm9, yword ptr [rip+LC1]
-  cmovns ebx, r9d
-  sub eax, edx
-  vmovups ymm8, yword ptr [rip+LC2]
-  lea r11, [rcx+r10*4]
-  add rax, r10
-  sar ebx, 3
-  lea rsi, [rcx+4+rax*4]
-  lea r12d, [0+rbx*4]
-  imul ebx, edx
-  sal ebx, 2
-@L5:
-  test r9d, r9d
-  jle @L7
-  vxorps xmm13, xmm13, xmm13
-  db $4c,$63,$d3 // movsx r10, ebx
-  mov rax, rdi
-  xor edx, edx
-  vmovaps ymm12, ymm13
-@L4:
-  mov ecx, edx
-  vpmovsxbd ymm4, qword ptr [rax+24]
-  vpxor xmm6, xmm6, xmm6
-  add edx, 32
-  sar ecx, 3
-  vpinsrw xmm5, xmm6, word ptr [rax+32], 0
-  vpmovsxbd ymm6, qword ptr [rax+16]
-  add rax, 34
-  lea rcx, [r8+rcx*4]
-  vcvtdq2ps ymm4, ymm4
-  vpmovsxbd ymm10, qword ptr [rax-34]
-  vpmovsxbd ymm11, qword ptr [rax-26]
-  vmovdqu xmm0, dqword ptr [rcx+r10]
-  vcvtdq2ps ymm6, ymm6
-  vcvtph2ps xmm5, xmm5
-  vbroadcastss ymm5, xmm5
-  vcvtdq2ps ymm10, ymm10
-  vcvtdq2ps ymm11, ymm11
-  vpshufb xmm1, xmm0, dqword ptr [rip+LC0]
-  vinserti128 ymm0, ymm0, xmm0, 1
-  vpshufd ymm3, ymm0, 0
-  vpshufd ymm2, ymm0, 85
-  vpshufd ymm7, ymm0, 170
-  vcvtph2ps xmm1, xmm1
-  vpshufd ymm0, ymm0, 255
-  vpsrlvd ymm7, ymm7, ymm9
-  vinserti128 ymm1, ymm1, xmm1, 1
-  vpsrlvd ymm0, ymm0, ymm9
-  vpsrlvd ymm3, ymm3, ymm9
-  vpermilps ymm14, ymm1, 85
-  vpermps ymm7, ymm7, ymm8
-  vpsrlvd ymm2, ymm2, ymm9
-  vpermilps ymm15, ymm1, 255
-  vmulps ymm6, ymm6, ymm7
-  vpermps ymm0, ymm0, ymm8
-  vpermps ymm3, ymm3, ymm8
-  vmulps ymm4, ymm4, ymm0
-  vpermps ymm2, ymm2, ymm8
-  vmulps ymm3, ymm10, ymm3
-  vpermilps ymm10, ymm1, 0
-  vpermilps ymm1, ymm1, 170
-  vmulps ymm2, ymm11, ymm2
-  vmulps ymm1, ymm1, ymm6
-  vmulps ymm4, ymm4, ymm15
-  vfmadd132ps ymm3, ymm1, ymm10
-  vfmadd132ps ymm2, ymm4, ymm14
-  vfmadd231ps ymm12, ymm5, ymm3
-  vfmadd231ps ymm13, ymm5, ymm2
-  cmp r9d, edx
-  jg @L4
-  vaddps ymm12, ymm12, ymm13
-@L3:
-  vextractf128 xmm0, ymm12, 1
-  add r11, 4
-  add ebx, r12d
-  vaddps xmm0, xmm0, xmm12
-  vdpps xmm0, xmm0, dqword ptr [rip+LC3], 241
-  vmovss dword ptr [r11-4], xmm0
-  cmp r11, rsi
-  jne @L5
-  vzeroupper
-@L10:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp+16]
-  vmovaps xmm8, dqword ptr [rsp+32]
-  vmovaps xmm9, dqword ptr [rsp+48]
-  vmovaps xmm10, dqword ptr [rsp+64]
-  vmovaps xmm11, dqword ptr [rsp+80]
-  vmovaps xmm12, dqword ptr [rsp+96]
-  vmovaps xmm13, dqword ptr [rsp+112]
-  vmovaps xmm14, dqword ptr [rsp+128]
-  vmovaps xmm15, dqword ptr [rsp+144]
-  lea rsp, [rbp-32]
-  pop rbx
-  pop rsi
-  pop rdi
-  pop r12
-  pop rbp
-  jmp @Exit
-@L7:
-  vxorps xmm12, xmm12, xmm12
-  jmp @L3
-@Exit:
-end;
-
-procedure AMD64MatMulQ3F8F8E5M2(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign16xUInt8=record
-      Values:array[0..15] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign8xUInt32=record
-      Values:array[0..7] of TPasLLMUInt32;
-     end {$ifndef fpc}align 16{$endif};     
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3f800000); // 1.0
-      LCPI0_4:TAlign16xUInt8=(Values:(128,0,128,4,128,8,128,12,0,0,0,0,0,0,0,0));
-      LCPI0_2:TAlign8xUInt32=(Values:(8,11,14,17,20,23,26,29));
-      LCPI0_3:TAlign8xUInt32=(Values:($3f800000,$3f400000,$3f000000,$3e800000,$80000000,$be800000,$bf000000,$bf400000));
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$if true}
-  push rsi
-  push rdi
-  sub rsp, 152
-  vmovaps dqword ptr [rsp + 128], xmm14
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  mov eax, dword ptr [rsp + 216]
-  mov r10d, dword ptr [rsp + 208]
-  lea r11d, [r9 + 7]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_15
-  test r9d, r9d
-  jle @LBB0_6
-  sar r11d, 3
-  shl r11d, 2
-  inc eax
-  mov r9d, r9d
-  movsxd r10, r10d
-  mov r11d, r11d
-  mov rsi, r10
-  imul rsi, r11
-  add r8, rsi
-  vmovq xmm0, qword ptr [rip + LCPI0_4]
-  vmovdqu ymm1, yword ptr [rip + LCPI0_2]
-  vmovdqu ymm2, yword ptr [rip + LCPI0_3]
-  vbroadcastss xmm3, dword ptr [rip + LCPI0_0]
-@LBB0_3:
-  vxorps xmm4, xmm4, xmm4
-  mov rsi, r8
-  xor edi, edi
-  vxorps xmm5, xmm5, xmm5
-  vxorps xmm6, xmm6, xmm6
-  vxorps xmm7, xmm7, xmm7
-@LBB0_4:
-  vpmovzxbw ymm8, dqword ptr [rdx + rdi]
-  vpmovzxbw ymm9, dqword ptr [rdx + rdi + 16]
-  vpsllw ymm10, ymm8, 8
-  vcvtph2ps ymm11, xmm10
-  vpsllw ymm8, ymm9, 8
-  vextracti128 xmm9, ymm10, 1
-  vcvtph2ps ymm12, xmm9
-  vcvtph2ps ymm9, xmm8
-  vmovdqu xmm10, dqword ptr [rsi]
-  vpshufb xmm10, xmm10, xmm0
-  vcvtph2ps xmm10, xmm10
-  vpbroadcastd ymm13, dword ptr [rsi]
-  vpsrlvd ymm13, ymm13, ymm1
-  vpermd ymm13, ymm13, ymm2
-  vbroadcastss ymm14, xmm10
-  vmulps ymm13, ymm14, ymm13
-  vfmadd231ps ymm4, ymm11, ymm13
-  vpbroadcastd ymm11, dword ptr [rsi + 4]
-  vpsrlvd ymm11, ymm11, ymm1
-  vpermd ymm11, ymm11, ymm2
-  vmovshdup xmm13, xmm10
-  vbroadcastss ymm13, xmm13
-  vmulps ymm11, ymm13, ymm11
-  vfmadd231ps ymm5, ymm12, ymm11
-  vpbroadcastd ymm11, dword ptr [rsi + 8]
-  vpsrlvd ymm11, ymm11, ymm1
-  vpermd ymm11, ymm11, ymm2
-  vshufpd xmm12, xmm10, xmm10, 1
-  vbroadcastss ymm12, xmm12
-  vmulps ymm11, ymm12, ymm11
-  vfmadd231ps ymm6, ymm9, ymm11
-  vpbroadcastd ymm9, dword ptr [rsi + 12]
-  vpsrlvd ymm9, ymm9, ymm1
-  vpermd ymm9, ymm9, ymm2
-  vshufps xmm10, xmm10, xmm10, 255
-  vbroadcastss ymm10, xmm10
-  vmulps ymm9, ymm10, ymm9
-  vextracti128 xmm8, ymm8, 1
-  vcvtph2ps ymm8, xmm8
-  vfmadd231ps ymm7, ymm8, ymm9
-  add rdi, 32
-  add rsi, 16
-  cmp rdi, r9
-  jb @LBB0_4
-  vaddps ymm6, ymm6, ymm7
-  vaddps ymm4, ymm5, ymm4
-  vaddps ymm4, ymm6, ymm4
-  vextractf128 xmm5, ymm4, 1
-  vaddps xmm4, xmm4, xmm5
-  vdpps xmm4, xmm4, xmm3, 241
-  vmovss dword ptr [rcx + 4*r10], xmm4
-  inc r10
-  add r8, r11
-  cmp eax, r10d
-  jne @LBB0_3
-  jmp @LBB0_15
-@LBB0_6:
-  vbroadcastss xmm0, dword ptr [rip + LCPI0_0]
-  vxorps xmm1, xmm1, xmm1
-  vdpps xmm0, xmm1, xmm0, 241
-  movsxd r9, r10d
-  cmp esi, 2
-  ja @LBB0_10
-  mov r11, r9
-  jmp @LBB0_8
-@LBB0_10:
-  lea rdx, [rsi + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp esi, 31
-  jae @LBB0_16
-  xor r10d, r10d
-  jmp @LBB0_12
-@LBB0_16:
-  mov r10, rdx
-  and r10, r8
-  vbroadcastss ymm1, xmm0
-  lea r11, [rcx + 4*r9]
-  add r11, 96
-  xor esi, esi
-@LBB0_17:
-  vmovups yword ptr [r11 + 4*rsi - 96], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 64], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 32], ymm1
-  vmovups yword ptr [r11 + 4*rsi], ymm1
-  add rsi, 32
-  cmp r10, rsi
-  jne @LBB0_17
-  cmp rdx, r10
-  je @LBB0_15
-  test dl, 28
-  je @LBB0_20
-@LBB0_12:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r9]
-  vbroadcastss xmm1, xmm0
-  lea r9, [rcx + 4*r9]
-@LBB0_13:
-  vmovups dqword ptr [r9 + 4*r10], xmm1
-  add r10, 4
-  cmp r8, r10
-  jne @LBB0_13
-  cmp rdx, r8
-  jne @LBB0_8
-  jmp @LBB0_15
-@LBB0_20:
-  add r10, r9
-  mov r11, r10
-@LBB0_8:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_9:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_9
-@LBB0_15:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  vmovaps xmm14, dqword ptr [rsp + 128]
-  add rsp, 152
-  pop rdi
-  pop rsi
-  vzeroupper
- {$else} 
-  push rsi
-  push rdi
-  sub rsp, 120
-  vmovdqa dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  mov eax, dword ptr [rsp + 184]
-  mov r10d, dword ptr [rsp + 176]
-  lea r11d, [r9 + 7]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_15
-  test r9d, r9d
-  jle @LBB0_6
-  sar r11d, 3
-  shl r11d, 2
-  inc eax
-  mov r9d, r9d
-  movsxd r10, r10d
-  mov r11d, r11d
-  mov rsi, r10
-  imul rsi, r11
-  add r8, rsi
-  vmovq xmm0, qword ptr [rip + LCPI0_4]
-  vmovdqu ymm1, yword ptr [rip + LCPI0_2]
-  vmovdqu ymm2, yword ptr [rip + LCPI0_3]
-  vbroadcastss xmm3, dword ptr [rip + LCPI0_0]
-@LBB0_3:
-  vxorps xmm4, xmm4, xmm4
-  mov rsi, r8
-  xor edi, edi
-  vxorps xmm5, xmm5, xmm5
-@LBB0_4:
-  vpmovzxbw ymm6, dqword ptr [rdx + rdi]
-  vpmovzxbw ymm7, dqword ptr [rdx + rdi + 16]
-  vpsllw ymm6, ymm6, 8
-  vcvtph2ps ymm8, xmm6
-  vextracti128 xmm6, ymm6, 1
-  vcvtph2ps ymm6, xmm6
-  vpsllw ymm7, ymm7, 8
-  vcvtph2ps ymm9, xmm7
-  vextracti128 xmm7, ymm7, 1
-  vcvtph2ps ymm7, xmm7
-  vmovdqu xmm10, dqword ptr [rsi]
-  vpshufb xmm10, xmm10, xmm0
-  vcvtph2ps xmm10, xmm10
-  vpbroadcastd ymm11, dword ptr [rsi]
-  vpsrlvd ymm11, ymm11, ymm1
-  vpermd ymm11, ymm11, ymm2
-  vpbroadcastd ymm12, dword ptr [rsi + 4]
-  vmulps ymm8, ymm11, ymm8
-  vpsrlvd ymm11, ymm12, ymm1
-  vpermd ymm11, ymm11, ymm2
-  vmulps ymm6, ymm11, ymm6
-  vpbroadcastd ymm11, dword ptr [rsi + 8]
-  vpsrlvd ymm11, ymm11, ymm1
-  vpermd ymm11, ymm11, ymm2
-  vmulps ymm9, ymm11, ymm9
-  vpbroadcastd ymm11, dword ptr [rsi + 12]
-  vpsrlvd ymm11, ymm11, ymm1
-  vpermd ymm11, ymm11, ymm2
-  vmulps ymm7, ymm11, ymm7
-  vbroadcastss ymm11, xmm10
-  vfmadd213ps ymm11, ymm8, ymm4
-  vmovshdup xmm4, xmm10
-  vbroadcastss ymm8, xmm4
-  vfmadd213ps ymm8, ymm6, ymm5
-  vshufpd xmm4, xmm10, xmm10, 1
-  vbroadcastss ymm4, xmm4
-  vfmadd213ps ymm4, ymm9, ymm11
-  vshufps xmm5, xmm10, xmm10, 255
-  vbroadcastss ymm5, xmm5
-  vfmadd213ps ymm5, ymm7, ymm8
-  add rdi, 32
-  add rsi, 16
-  cmp rdi, r9
-  jb @LBB0_4
-  vaddps ymm4, ymm4, ymm5
-  vextractf128 xmm5, ymm4, 1
-  vaddps xmm4, xmm4, xmm5
-  vdpps xmm4, xmm4, xmm3, 241
-  vmovss dword ptr [rcx + 4*r10], xmm4
-  inc r10
-  add r8, r11
-  cmp eax, r10d
-  jne @LBB0_3
-  jmp @LBB0_15
-@LBB0_6:
-  vbroadcastss xmm0, dword ptr [rip + LCPI0_0]
-  vxorps xmm1, xmm1, xmm1
-  vdpps xmm0, xmm1, xmm0, 241
-  movsxd r9, r10d
-  cmp esi, 2
-  ja @LBB0_10
-  mov r11, r9
-  jmp @LBB0_8
-@LBB0_10:
-  lea rdx, [rsi + 1]
-  movabs r8, 8589934560
-  cmp esi, 31
-  jae @LBB0_16
-  xor r10d, r10d
-  jmp @LBB0_12
-@LBB0_16:
-  mov r10, rdx
-  and r10, r8
-  vbroadcastss ymm1, xmm0
-  lea r11, [rcx + 4*r9]
-  add r11, 96
-  xor esi, esi
-@LBB0_17:
-  vmovups yword ptr [r11 + 4*rsi - 96], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 64], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 32], ymm1
-  vmovups yword ptr [r11 + 4*rsi], ymm1
-  add rsi, 32
-  cmp r10, rsi
-  jne @LBB0_17
-  cmp rdx, r10
-  je @LBB0_15
-  test dl, 28
-  je @LBB0_20
-@LBB0_12:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r9]
-  vbroadcastss xmm1, xmm0
-  lea r9, [rcx + 4*r9]
-@LBB0_13:
-  vmovups dqword ptr [r9 + 4*r10], xmm1
-  add r10, 4
-  cmp r8, r10
-  jne @LBB0_13
-  cmp rdx, r8
-  jne @LBB0_8
-  jmp @LBB0_15
-@LBB0_20:
-  add r10, r9
-  mov r11, r10
-@LBB0_8:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_9:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_9
-@LBB0_15:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  add rsp, 120
-  pop rdi
-  pop rsi
-  vzeroupper
-{$ifend}
-end;
-
-procedure AMD64MatMulQ40Q80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_3:TPasLLMUInt8=TPasLLMUInt8($0f); // Nibble mask
-      LCPI0_4:TPasLLMUInt8=TPasLLMUInt8($f8); // -8
-      LCPI0_5:TPasLLMUInt16=TPasLLMUInt16($0001); // One
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  push rdi
-  push rbx
-  sub rsp, 32
-  vmovdqa dqword ptr [rsp + 16], xmm7
-  vmovdqa dqword ptr [rsp], xmm6
-  mov eax, dword ptr [rsp + 104]
-  mov r10d, dword ptr [rsp + 96]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_20
-  movsxd r10, r10d
-  cmp r9d, 31
-  jle @LBB0_2
-  sar r11d, 5
-  lea r9d, [r11 + r11]
-  lea r9d, [r9 + 8*r9]
-  mov r9d, r9d
-  inc eax
-  vpbroadcastb ymm0, byte ptr [rip + LCPI0_3]
-  vpbroadcastb ymm1, byte ptr [rip + LCPI0_4]
-  vpbroadcastw ymm2, word ptr [rip + LCPI0_5]
-@LBB0_17:
-  mov rsi, r10
-  imul rsi, r9
-  add rsi, r8
-  vxorps xmm3, xmm3, xmm3
-  mov edi, r11d
-  mov rbx, rdx
-@LBB0_18:
-  vmovdqu xmm4, dqword ptr [rsi]
-  vpsrlw xmm5, xmm4, 4
-  vpunpckhbw xmm6, xmm4, xmm5
-  vpunpcklbw xmm4, xmm4, xmm5
-  vinserti128 ymm4, ymm4, xmm6, 1
-  vpand ymm4, ymm4, ymm0
-  vpaddb ymm4, ymm4, ymm1
-  vpinsrw xmm5, xmm0, word ptr [rsi + 16], 0
-  vcvtph2ps xmm5, xmm5
-  vpinsrw xmm6, xmm0, word ptr [rbx + 32], 0
-  vcvtph2ps xmm6, xmm6
-  vmovdqu ymm7, yword ptr [rbx]
-  vmulss xmm5, xmm6, xmm5
-  vbroadcastss ymm5, xmm5
-  vpsignb ymm6, ymm4, ymm4
-  vpsignb ymm4, ymm7, ymm4
-  vpmaddubsw ymm4, ymm6, ymm4
-  vpmaddwd ymm4, ymm4, ymm2
-  vcvtdq2ps ymm4, ymm4
-  vfmadd231ps ymm3, ymm5, ymm4
-  add rsi, 18
-  add rbx, 34
-  dec edi
-  jne @LBB0_18
-  vextractf128 xmm4, ymm3, 1
-  vaddps xmm3, xmm4, xmm3
-  vshufpd xmm4, xmm3, xmm3, 1
-  vaddps xmm3, xmm4, xmm3
-  vmovshdup xmm4, xmm3
-  vaddss xmm3, xmm3, xmm4
-  vmovss dword ptr [rcx + 4*r10], xmm3
-  inc r10
-  cmp eax, r10d
-  jne @LBB0_17
-  jmp @LBB0_20
-@LBB0_2:
-  cmp esi, 2
-  ja @LBB0_6
-  mov r11, r10
-  jmp @LBB0_4
-@LBB0_6:
-  lea rdx, [rsi + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp esi, 31
-  jae @LBB0_11
-  xor r9d, r9d
-  jmp @LBB0_8
-@LBB0_11:
-  mov r9, rdx
-  and r9, r8
-  lea r11, [rcx + 4*r10]
-  add r11, 96
-  xor esi, esi
-  vpxor xmm0, xmm0, xmm0
-@LBB0_12:
-  vmovdqu yword ptr [r11 + 4*rsi - 96], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi - 64], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi - 32], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi], ymm0
-  add rsi, 32
-  cmp r9, rsi
-  jne @LBB0_12
-  cmp rdx, r9
-  je @LBB0_20
-  test dl, 28
-  je @LBB0_15
-@LBB0_8:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r10]
-  lea r10, [rcx + 4*r10]
-  vpxor xmm0, xmm0, xmm0
-@LBB0_9:
-  vmovdqu dqword ptr [r10 + 4*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_9
-  cmp rdx, r8
-  jne @LBB0_4
-  jmp @LBB0_20
-@LBB0_15:
-  add r9, r10
-  mov r11, r9
-@LBB0_4:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_5:
-  mov dword ptr [rcx + 4*rdx], 0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_5
-@LBB0_20:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  add rsp, 32
-  pop rbx
-  pop rdi
-  pop rsi
-  vzeroupper
-end;
-
-procedure AMD64MatMulQ40NLQ80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign32xUInt8=record
-      Values:array[0..31] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_1:TAlign32xUInt8=(Values:(129,129,155,178,199,217,233,246,0,10,23,39,57,78,101,127,
-                                      129,129,155,178,199,217,233,246,0,10,23,39,57,78,101,127));
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_4:TPasLLMUInt8=TPasLLMUInt8($0f); 
-      LCPI0_5:TPasLLMUInt16=TPasLLMUInt16($0001);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  push rdi
-  push rbx
-  sub rsp, 48
-  vmovdqa dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovdqa dqword ptr [rsp], xmm6
-  mov eax, dword ptr [rsp + 120]
-  mov r10d, dword ptr [rsp + 112]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_20
-  movsxd r10, r10d
-  cmp r9d, 31
-  jle @LBB0_2
-  sar r11d, 5
-  lea r9d, [r11 + r11]
-  lea r9d, [r9 + 8*r9]
-  mov r9d, r9d
-  inc eax
-  vpbroadcastb ymm0, byte ptr [rip + LCPI0_4]
-  vmovdqu ymm1, yword ptr [rip + LCPI0_1]
-  vmovss xmm2, dword ptr [rip + LCPI0_2]
-  vpbroadcastw ymm3, word ptr [rip + LCPI0_5]
-@LBB0_17:
-  mov rsi, r10
-  imul rsi, r9
-  add rsi, r8
-  vxorps xmm4, xmm4, xmm4
-  mov edi, r11d
-  mov rbx, rdx
-@LBB0_18:
-  vmovdqu xmm5, dqword ptr [rsi]
-  vpsrlw xmm6, xmm5, 4
-  vpunpckhbw xmm7, xmm5, xmm6
-  vpunpcklbw xmm5, xmm5, xmm6
-  vinserti128 ymm5, ymm5, xmm7, 1
-  vpand ymm5, ymm5, ymm0
-  vpshufb ymm5, ymm1, ymm5
-  vmovdqu ymm6, yword ptr [rbx]
-  vpinsrw xmm7, xmm0, word ptr [rsi + 16], 0
-  vcvtph2ps xmm7, xmm7
-  vpinsrw xmm8, xmm0, word ptr [rbx + 32], 0
-  vcvtph2ps xmm8, xmm8
-  vmulss xmm7, xmm8, xmm7
-  vmulss xmm7, xmm7, xmm2
-  vbroadcastss ymm7, xmm7
-  vpsignb ymm8, ymm5, ymm5
-  vpsignb ymm5, ymm6, ymm5
-  vpmaddubsw ymm5, ymm8, ymm5
-  vpmaddwd ymm5, ymm5, ymm3
-  vcvtdq2ps ymm5, ymm5
-  vfmadd231ps ymm4, ymm7, ymm5
-  add rsi, 18
-  add rbx, 34
-  dec edi
-  jne @LBB0_18
-  vextractf128 xmm5, ymm4, 1
-  vaddps xmm4, xmm5, xmm4
-  vshufpd xmm5, xmm4, xmm4, 1
-  vaddps xmm4, xmm5, xmm4
-  vmovshdup xmm5, xmm4
-  vaddss xmm4, xmm4, xmm5
-  vmovss dword ptr [rcx + 4*r10], xmm4
-  inc r10
-  cmp eax, r10d
-  jne @LBB0_17
-  jmp @LBB0_20
-@LBB0_2:
-  cmp esi, 2
-  ja @LBB0_6
-  mov r11, r10
-  jmp @LBB0_4
-@LBB0_6:
-  lea rdx, [rsi + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp esi, 31
-  jae @LBB0_11
-  xor r9d, r9d
-  jmp @LBB0_8
-@LBB0_11:
-  mov r9, rdx
-  and r9, r8
-  lea r11, [rcx + 4*r10]
-  add r11, 96
-  xor esi, esi
-  vpxor xmm0, xmm0, xmm0
-@LBB0_12:
-  vmovdqu yword ptr [r11 + 4*rsi - 96], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi - 64], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi - 32], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi], ymm0
-  add rsi, 32
-  cmp r9, rsi
-  jne @LBB0_12
-  cmp rdx, r9
-  je @LBB0_20
-  test dl, 28
-  je @LBB0_15
-@LBB0_8:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r10]
-  lea r10, [rcx + 4*r10]
-  vpxor xmm0, xmm0, xmm0
-@LBB0_9:
-  vmovdqu dqword ptr [r10 + 4*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_9
-  cmp rdx, r8
-  jne @LBB0_4
-  jmp @LBB0_20
-@LBB0_15:
-  add r9, r10
-  mov r11, r9
-@LBB0_4:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_5:
-  mov dword ptr [rcx + 4*rdx], 0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_5
-@LBB0_20:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  add rsp, 48
-  pop rbx
-  pop rdi
-  pop rsi
-  vzeroupper
-end;
-
-procedure AMD64MatMulQ41NLQ80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-{$ifdef fpc}{$push}{$codealign recordmin=16}{$codealign constmin=16}{$codealign varmin=16}{$codealign localmin=16}{$endif}
-type TAlign32xUInt8=record
-      Values:array[0..31] of TPasLLMUInt8;
-     end {$ifndef fpc}align 16{$endif};
-     TAlign32xInt8=record
-      Values:array[0..31] of TPasLLMInt8;
-     end {$ifndef fpc}align 16{$endif};
-const LCPI0_1:TAlign32xInt8=(Values:(-127,-127,-93,-65,-41,-23,-10,-3,0,3,10,23,41,65,93,127,
-                                     -127,-127,-93,-65,-41,-23,-10,-3,0,3,10,23,41,65,93,127));
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_4:TPasLLMUInt8=TPasLLMUInt8($0f); 
-      LCPI0_5:TPasLLMUInt16=TPasLLMUInt16($0001);
-{$ifdef fpc}{$pop}{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  push rdi
-  push rbx
-  sub rsp, 48
-  vmovdqa dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovdqa dqword ptr [rsp], xmm6
-  mov eax, dword ptr [rsp + 120]
-  mov r10d, dword ptr [rsp + 112]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_20
-  movsxd r10, r10d
-  cmp r9d, 31
-  jle @LBB0_2
-  sar r11d, 5
-  lea r9d, [r11 + r11]
-  lea r9d, [r9 + 8*r9]
-  mov r9d, r9d
-  inc eax
-  vpbroadcastb ymm0, byte ptr [rip + LCPI0_4]
-  vmovdqu ymm1, yword ptr [rip + LCPI0_1]
-  vmovss xmm2, dword ptr [rip + LCPI0_2]
-  vpbroadcastw ymm3, word ptr [rip + LCPI0_5]
-@LBB0_17:
-  mov rsi, r10
-  imul rsi, r9
-  add rsi, r8
-  vxorps xmm4, xmm4, xmm4
-  mov edi, r11d
-  mov rbx, rdx
-@LBB0_18:
-  vmovdqu xmm5, dqword ptr [rsi]
-  vpsrlw xmm6, xmm5, 4
-  vpunpckhbw xmm7, xmm5, xmm6
-  vpunpcklbw xmm5, xmm5, xmm6
-  vinserti128 ymm5, ymm5, xmm7, 1
-  vpand ymm5, ymm5, ymm0
-  vpshufb ymm5, ymm1, ymm5
-  vmovdqu ymm6, yword ptr [rbx]
-  vpinsrw xmm7, xmm0, word ptr [rsi + 16], 0
-  vcvtph2ps xmm7, xmm7
-  vpinsrw xmm8, xmm0, word ptr [rbx + 32], 0
-  vcvtph2ps xmm8, xmm8
-  vmulss xmm7, xmm8, xmm7
-  vmulss xmm7, xmm7, xmm2
-  vbroadcastss ymm7, xmm7
-  vpsignb ymm8, ymm5, ymm5
-  vpsignb ymm5, ymm6, ymm5
-  vpmaddubsw ymm5, ymm8, ymm5
-  vpmaddwd ymm5, ymm5, ymm3
-  vcvtdq2ps ymm5, ymm5
-  vfmadd231ps ymm4, ymm7, ymm5
-  add rsi, 18
-  add rbx, 34
-  dec edi
-  jne @LBB0_18
-  vextractf128 xmm5, ymm4, 1
-  vaddps xmm4, xmm5, xmm4
-  vshufpd xmm5, xmm4, xmm4, 1
-  vaddps xmm4, xmm5, xmm4
-  vmovshdup xmm5, xmm4
-  vaddss xmm4, xmm4, xmm5
-  vmovss dword ptr [rcx + 4*r10], xmm4
-  inc r10
-  cmp eax, r10d
-  jne @LBB0_17
-  jmp @LBB0_20
-@LBB0_2:
-  cmp esi, 2
-  ja @LBB0_6
-  mov r11, r10
-  jmp @LBB0_4
-@LBB0_6:
-  lea rdx, [rsi + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp esi, 31
-  jae @LBB0_11
-  xor r9d, r9d
-  jmp @LBB0_8
-@LBB0_11:
-  mov r9, rdx
-  and r9, r8
-  lea r11, [rcx + 4*r10]
-  add r11, 96
-  xor esi, esi
-  vpxor xmm0, xmm0, xmm0
-@LBB0_12:
-  vmovdqu yword ptr [r11 + 4*rsi - 96], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi - 64], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi - 32], ymm0
-  vmovdqu yword ptr [r11 + 4*rsi], ymm0
-  add rsi, 32
-  cmp r9, rsi
-  jne @LBB0_12
-  cmp rdx, r9
-  je @LBB0_20
-  test dl, 28
-  je @LBB0_15
-@LBB0_8:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r10]
-  lea r10, [rcx + 4*r10]
-  vpxor xmm0, xmm0, xmm0
-@LBB0_9:
-  vmovdqu dqword ptr [r10 + 4*r9], xmm0
-  add r9, 4
-  cmp r8, r9
-  jne @LBB0_9
-  cmp rdx, r8
-  jne @LBB0_4
-  jmp @LBB0_20
-@LBB0_15:
-  add r9, r10
-  mov r11, r9
-@LBB0_4:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_5:
-  mov dword ptr [rcx + 4*rdx], 0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_5
-@LBB0_20:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  add rsp, 48
-  pop rbx
-  pop rdi
-  pop rsi
-  vzeroupper
-end;
-
-procedure AMD64MatMulQ42NLQ80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_2:array[0..15] of TPasLLMUInt8=(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15);
-      LCPI0_3:array[0..15] of TPasLLMUInt8=(248,248,248,248,248,248,248,248,248,248,248,248,248,248,248,248);
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  push rdi
-  push rbx
-  sub rsp, 224
-  vmovaps dqword ptr [rsp + 208], xmm15
-  vmovaps dqword ptr [rsp + 192], xmm14
-  vmovaps dqword ptr [rsp + 176], xmm13
-  vmovaps dqword ptr [rsp + 160], xmm12
-  vmovaps dqword ptr [rsp + 144], xmm11
-  vmovaps dqword ptr [rsp + 128], xmm10
-  vmovaps dqword ptr [rsp + 112], xmm9
-  vmovaps dqword ptr [rsp + 96], xmm8
-  vmovaps dqword ptr [rsp + 80], xmm7
-  vmovaps dqword ptr [rsp + 64], xmm6
-  mov eax, dword ptr [rsp + 296]
-  mov r10d, dword ptr [rsp + 288]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_13
-  cmp r9d, 32
-  jl @LBB0_6
-  sar r11d, 5
-  lea r9d, [r11 + r11]
-  lea esi, [r9 + 8*r9]
-  movsxd r9, r10d
-  mov r10d, esi
-  inc eax
-  mov r11d, r11d
-  mov rsi, r9
-  imul rsi, r10
-  add r8, rsi
-  add r8, 17
-  mov rsi, r11
-  shl rsi, 5
-  lea r11, [rsi + 2*r11]
-  vmovss xmm2, dword ptr [rip + LCPI0_0]
-  vmovss xmm3, dword ptr [rip + LCPI0_1]
-  vmovdqu xmm4, dqword ptr [rip + LCPI0_2]
-  vmovdqu xmm5, dqword ptr [rip + LCPI0_3]
-  vbroadcastss ymm15, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_5]
-@LBB0_3:
-  vxorps xmm7, xmm7, xmm7
-  mov rsi, r8
-  xor edi, edi
-  vxorps xmm11, xmm11, xmm11
-  vxorps xmm8, xmm8, xmm8
-  vxorps xmm9, xmm9, xmm9
-@LBB0_4:
-  vmovups yword ptr [rsp], ymm11
-  vmovups yword ptr [rsp + 32], ymm7
-  movsx ebx, byte ptr [rsi]
-  vxorps xmm13, xmm13, xmm13
-  vcvtsi2ss xmm10, xmm13, ebx
-  movzx ebx, byte ptr [rsi - 1]
-  vmulss xmm10, xmm10, xmm2
-  vbroadcastss ymm11, xmm10
-  vsubss xmm10, xmm3, xmm10
-  vbroadcastss ymm10, xmm10
-  vmovdqu xmm12, dqword ptr [rsi - 17]
-  vpsrlw xmm13, xmm12, 4
-  vpand xmm12, xmm12, xmm4
-  vpand xmm13, xmm13, xmm4
-  vpunpcklbw xmm14, xmm12, xmm13
-  vpunpckhbw xmm12, xmm12, xmm13
-  vpaddb xmm13, xmm14, xmm5
-  vpaddb xmm7, xmm12, xmm5
-  vpshufd xmm12, xmm13, 238
-  vpmovsxbd ymm13, xmm13
-  vcvtdq2ps ymm13, ymm13
-  vpmovsxbd ymm12, xmm12
-  vcvtdq2ps ymm12, ymm12
-  vpmovsxbd ymm14, xmm7
-  vcvtdq2ps ymm14, ymm14
-  vmulps ymm0, ymm13, ymm15
-  vmulps ymm1, ymm12, ymm15
-  vmovdqa xmm5, xmm4
-  vmovaps xmm4, xmm3
-  vmovaps xmm3, xmm2
-  vmulps ymm2, ymm14, ymm15
-  vandps ymm12, ymm0, ymm6
-  vmulps ymm13, ymm11, ymm0
-  vmulps ymm13, ymm13, ymm12
-  vandps ymm12, ymm1, ymm6
-  vfmadd231ps ymm13, ymm10, ymm0
-  vmulps ymm0, ymm11, ymm1
-  vmulps ymm12, ymm12, ymm0
-  vandps ymm0, ymm2, ymm6
-  vfmadd231ps ymm12, ymm10, ymm1
-  vmulps ymm1, ymm11, ymm2
-  vmulps ymm14, ymm1, ymm0
-  vmovd xmm0, ebx
-  vpslld xmm0, xmm0, 8
-  vcvtph2ps xmm0, xmm0
-  vpshufd xmm1, xmm7, 238
-  vmovups ymm7, yword ptr [rsp + 32]
-  vpmovsxbd ymm1, xmm1
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm1, ymm15, ymm1
-  vfmadd231ps ymm14, ymm10, ymm2
-  vandps ymm2, ymm1, ymm6
-  vmulps ymm11, ymm11, ymm1
-  vmulps ymm2, ymm11, ymm2
-  vpinsrw xmm11, xmm0, word ptr [rdx + rdi + 32], 0
-  vfmadd231ps ymm2, ymm10, ymm1
-  vcvtph2ps xmm1, xmm11
-  vmovups ymm11, yword ptr [rsp]
-  vmulss xmm0, xmm0, xmm1
-  vpmovsxbd ymm1, qword ptr [rdx + rdi]
-  vcvtdq2ps ymm1, ymm1
-  vbroadcastss ymm0, xmm0
-  vmulps ymm1, ymm0, ymm1
-  vfmadd231ps ymm7, ymm13, ymm1
-  vpmovsxbd ymm1, qword ptr [rdx + rdi + 8]
-  vpmovsxbd ymm10, qword ptr [rdx + rdi + 16]
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm1, ymm0, ymm1
-  vfmadd231ps ymm11, ymm12, ymm1
-  vcvtdq2ps ymm1, ymm10
-  vmulps ymm1, ymm0, ymm1
-  vfmadd231ps ymm8, ymm14, ymm1
-  vpmovsxbd ymm1, qword ptr [rdx + rdi + 24]
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm0, ymm0, ymm1
-  vfmadd231ps ymm9, ymm2, ymm0
-  vmovaps xmm2, xmm3
-  vmovaps xmm3, xmm4
-  vmovdqa xmm4, xmm5
-  vmovdqu xmm5, dqword ptr [rip + LCPI0_3]
-  add rdi, 34
-  add rsi, 18
-  cmp r11, rdi
-  jne @LBB0_4
-  vaddps ymm0, ymm8, ymm9
-  vaddps ymm1, ymm11, ymm7
-  vaddps ymm0, ymm0, ymm1
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vmovss dword ptr [rcx + 4*r9], xmm0
-  inc r9
-  add r8, r10
-  cmp eax, r9d
-  jne @LBB0_3
-  jmp @LBB0_13
-@LBB0_6:
-  vxorps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  movsxd r9, r10d
-  cmp esi, 3
-  jae @LBB0_8
-  mov r11, r9
-  jmp @LBB0_19
-@LBB0_8:
-  lea rdx, [rsi + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp esi, 31
-  jae @LBB0_14
-  xor r10d, r10d
-  jmp @LBB0_10
-@LBB0_14:
-  mov r10, rdx
-  and r10, r8
-  vbroadcastss ymm1, xmm0
-  lea r11, [rcx + 4*r9]
-  add r11, 96
-  xor esi, esi
-@LBB0_15:
-  vmovups yword ptr [r11 + 4*rsi - 96], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 64], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 32], ymm1
-  vmovups yword ptr [r11 + 4*rsi], ymm1
-  add rsi, 32
-  cmp r10, rsi
-  jne @LBB0_15
-  cmp rdx, r10
-  je @LBB0_13
-  test dl, 28
-  je @LBB0_18
-@LBB0_10:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r9]
-  vbroadcastss xmm1, xmm0
-  lea r9, [rcx + 4*r9]
-@LBB0_11:
-  vmovups dqword ptr [r9 + 4*r10], xmm1
-  add r10, 4
-  cmp r8, r10
-  jne @LBB0_11
-  cmp rdx, r8
-  je @LBB0_13
-@LBB0_19:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_20:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_20
-@LBB0_13:
-  vmovaps xmm6, dqword ptr [rsp + 64]
-  vmovaps xmm7, dqword ptr [rsp + 80]
-  vmovaps xmm8, dqword ptr [rsp + 96]
-  vmovaps xmm9, dqword ptr [rsp + 112]
-  vmovaps xmm10, dqword ptr [rsp + 128]
-  vmovaps xmm11, dqword ptr [rsp + 144]
-  vmovaps xmm12, dqword ptr [rsp + 160]
-  vmovaps xmm13, dqword ptr [rsp + 176]
-  vmovaps xmm14, dqword ptr [rsp + 192]
-  vmovaps xmm15, dqword ptr [rsp + 208]
-  add rsp, 224
-  pop rbx
-  pop rdi
-  pop rsi
-  vzeroupper
-  jmp @Exit
-@LBB0_18:
-  add r10, r9
-  mov r11, r10
-  jmp @LBB0_19
-@Exit:
-end;
-
-procedure AMD64MatMulQ43NLQ80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3c010204);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($3e124925);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_2:array[0..15] of TPasLLMUInt8=(15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15);
-      LCPI0_3:array[0..15] of TPasLLMUInt8=(248,248,248,248,248,248,248,248,248,248,248,248,248,248,248,248);
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  push rdi
-  push rbx
-  sub rsp, 192
-  vmovdqa dqword ptr [rsp + 176], xmm15
-  vmovaps dqword ptr [rsp + 160], xmm14
-  vmovaps dqword ptr [rsp + 144], xmm13
-  vmovaps dqword ptr [rsp + 128], xmm12
-  vmovaps dqword ptr [rsp + 112], xmm11
-  vmovaps dqword ptr [rsp + 96], xmm10
-  vmovaps dqword ptr [rsp + 80], xmm9
-  vmovaps dqword ptr [rsp + 64], xmm8
-  vmovaps dqword ptr [rsp + 48], xmm7
-  vmovaps dqword ptr [rsp + 32], xmm6
-  mov eax, dword ptr [rsp + 264]
-  mov r10d, dword ptr [rsp + 256]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_13
-  cmp r9d, 32
-  jl @LBB0_6
-  sar r11d, 5
-  lea r9d, [r11 + 8*r11]
-  lea esi, [r11 + 2*r9]
-  movsxd r9, r10d
-  mov r10d, esi
-  inc eax
-  mov r11d, r11d
-  mov rsi, r9
-  imul rsi, r10
-  add r8, rsi
-  add r8, 18
-  mov rsi, r11
-  shl rsi, 5
-  lea r11, [rsi + 2*r11]
-  vmovss xmm2, dword ptr [rip + LCPI0_0]
-  vmovss xmm3, dword ptr [rip + LCPI0_1]
-  vmovdqu xmm4, dqword ptr [rip + LCPI0_2]
-  vmovdqu xmm15, dqword ptr [rip + LCPI0_3]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_5]
-@LBB0_3:
-  vxorps xmm7, xmm7, xmm7
-  mov rsi, r8
-  xor edi, edi
-  vxorps xmm11, xmm11, xmm11
-  vxorps xmm8, xmm8, xmm8
-  vxorps xmm9, xmm9, xmm9
-@LBB0_4:
-  vmovups yword ptr [rsp], ymm11
-  movsx ebx, byte ptr [rsi]
-  vxorps xmm13, xmm13, xmm13
-  vcvtsi2ss xmm10, xmm13, ebx
-  vmulss xmm10, xmm10, xmm2
-  vbroadcastss ymm11, xmm10
-  vsubss xmm10, xmm3, xmm10
-  vbroadcastss ymm10, xmm10
-  vmovdqu xmm12, dqword ptr [rsi - 18]
-  vpsrlw xmm13, xmm12, 4
-  vpand xmm12, xmm12, xmm4
-  vpand xmm13, xmm13, xmm4
-  vpunpcklbw xmm14, xmm12, xmm13
-  vpunpckhbw xmm12, xmm12, xmm13
-  vpaddb xmm13, xmm14, xmm15
-  vmovaps ymm4, ymm7
-  vmovdqa xmm7, xmm15
-  vpaddb xmm15, xmm12, xmm15
-  vpshufd xmm12, xmm13, 238
-  vpmovsxbd ymm13, xmm13
-  vcvtdq2ps ymm13, ymm13
-  vpmovsxbd ymm12, xmm12
-  vcvtdq2ps ymm12, ymm12
-  vpmovsxbd ymm14, xmm15
-  vcvtdq2ps ymm14, ymm14
-  vmulps ymm0, ymm13, ymm5
-  vmulps ymm1, ymm12, ymm5
-  vmovaps xmm3, xmm2
-  vmulps ymm2, ymm14, ymm5
-  vandps ymm12, ymm0, ymm6
-  vmulps ymm13, ymm11, ymm0
-  vmulps ymm13, ymm13, ymm12
-  vandps ymm12, ymm1, ymm6
-  vfmadd231ps ymm13, ymm10, ymm0
-  vmulps ymm0, ymm11, ymm1
-  vmulps ymm12, ymm12, ymm0
-  vandps ymm0, ymm2, ymm6
-  vfmadd231ps ymm12, ymm10, ymm1
-  vmulps ymm1, ymm11, ymm2
-  vmulps ymm14, ymm1, ymm0
-  vpinsrw xmm0, xmm0, word ptr [rsi - 2], 0
-  vcvtph2ps xmm0, xmm0
-  vpshufd xmm1, xmm15, 238
-  vmovdqa xmm15, xmm7
-  vmovaps ymm7, ymm4
-  vpmovsxbd ymm1, xmm1
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm1, ymm1, ymm5
-  vfmadd231ps ymm14, ymm10, ymm2
-  vandps ymm2, ymm1, ymm6
-  vmulps ymm11, ymm11, ymm1
-  vmulps ymm2, ymm11, ymm2
-  vpinsrw xmm11, xmm0, word ptr [rdx + rdi + 32], 0
-  vfmadd231ps ymm2, ymm10, ymm1
-  vcvtph2ps xmm1, xmm11
-  vmovups ymm11, yword ptr [rsp]
-  vmulss xmm0, xmm1, xmm0
-  vpmovsxbd ymm1, qword ptr [rdx + rdi]
-  vcvtdq2ps ymm1, ymm1
-  vbroadcastss ymm0, xmm0
-  vmulps ymm1, ymm0, ymm1
-  vfmadd231ps ymm7, ymm13, ymm1
-  vpmovsxbd ymm1, qword ptr [rdx + rdi + 8]
-  vpmovsxbd ymm10, qword ptr [rdx + rdi + 16]
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm1, ymm0, ymm1
-  vfmadd231ps ymm11, ymm12, ymm1
-  vcvtdq2ps ymm1, ymm10
-  vmulps ymm1, ymm0, ymm1
-  vfmadd231ps ymm8, ymm14, ymm1
-  vpmovsxbd ymm1, qword ptr [rdx + rdi + 24]
-  vcvtdq2ps ymm1, ymm1
-  vmulps ymm0, ymm0, ymm1
-  vfmadd231ps ymm9, ymm2, ymm0
-  vmovaps xmm2, xmm3
-  vmovss xmm3, dword ptr [rip + LCPI0_1]
-  vmovdqu xmm4, dqword ptr [rip + LCPI0_2]
-  add rdi, 34
-  add rsi, 19
-  cmp r11, rdi
-  jne @LBB0_4
-  vaddps ymm0, ymm8, ymm9
-  vaddps ymm1, ymm11, ymm7
-  vaddps ymm0, ymm0, ymm1
-  vextractf128 xmm1, ymm0, 1
-  vaddps xmm0, xmm0, xmm1
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vmovss dword ptr [rcx + 4*r9], xmm0
-  inc r9
-  add r8, r10
-  cmp eax, r9d
-  jne @LBB0_3
-  jmp @LBB0_13
-@LBB0_6:
-  vxorps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  movsxd r9, r10d
-  cmp esi, 3
-  jae @LBB0_8
-  mov r11, r9
-  jmp @LBB0_19
-@LBB0_8:
-  lea rdx, [rsi + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp esi, 31
-  jae @LBB0_14
-  xor r10d, r10d
-  jmp @LBB0_10
-@LBB0_14:
-  mov r10, rdx
-  and r10, r8
-  vbroadcastss ymm1, xmm0
-  lea r11, [rcx + 4*r9]
-  add r11, 96
-  xor esi, esi
-@LBB0_15:
-  vmovups yword ptr [r11 + 4*rsi - 96], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 64], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 32], ymm1
-  vmovups yword ptr [r11 + 4*rsi], ymm1
-  add rsi, 32
-  cmp r10, rsi
-  jne @LBB0_15
-  cmp rdx, r10
-  je @LBB0_13
-  test dl, 28
-  je @LBB0_18
-@LBB0_10:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r9]
-  vbroadcastss xmm1, xmm0
-  lea r9, [rcx + 4*r9]
-@LBB0_11:
-  vmovups dqword ptr [r9 + 4*r10], xmm1
-  add r10, 4
-  cmp r8, r10
-  jne @LBB0_11
-  cmp rdx, r8
-  je @LBB0_13
-@LBB0_19:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_20:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_20
-@LBB0_13:
-  vmovaps xmm6, dqword ptr [rsp + 32]
-  vmovaps xmm7, dqword ptr [rsp + 48]
-  vmovaps xmm8, dqword ptr [rsp + 64]
-  vmovaps xmm9, dqword ptr [rsp + 80]
-  vmovaps xmm10, dqword ptr [rsp + 96]
-  vmovaps xmm11, dqword ptr [rsp + 112]
-  vmovaps xmm12, dqword ptr [rsp + 128]
-  vmovaps xmm13, dqword ptr [rsp + 144]
-  vmovaps xmm14, dqword ptr [rsp + 160]
-  vmovaps xmm15, dqword ptr [rsp + 176]
-  add rsp, 192
-  pop rbx
-  pop rdi
-  pop rsi
-  vzeroupper
-  jmp @Exit
-@LBB0_18:
-  add r10, r9
-  mov r11, r10
-  jmp @LBB0_19
-@Exit:
-end;
-
-procedure AMD64MatMulQ80Q80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const One:TPasLLMUInt16=1;
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-{$if true}
-  push rsi
-  push rdi
-  mov eax, dword ptr [rsp + 64]
-  mov r10d, dword ptr [rsp + 56]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  cmp r10d, eax
-  jg @LBB0_6
-  test r9d, r9d
-  jle @LBB0_7
-  mov esi, r11d
-  sar esi, 5
-  and r11d, -32
-  lea r11d, [r11 + 2*rsi]
-  movsxd r10, r10d
-  mov r11d, r11d
-  inc eax
-  mov rsi, r10
-  imul rsi, r11
-  add r8, rsi
-  vpbroadcastw ymm0, word ptr [rip + One]
-@LBB0_3:
-  xor esi, esi
-  vxorps xmm1, xmm1, xmm1
-  xor edi, edi
-@LBB0_4:
-  vmovdqu ymm2, yword ptr [rdx + rsi]
-  vmovdqu ymm3, yword ptr [r8 + rsi]
-  vpsignb ymm4, ymm2, ymm2
-  vpsignb ymm2, ymm3, ymm2
-  vpmaddubsw ymm2, ymm4, ymm2
-  vpmaddwd ymm2, ymm2, ymm0
-  vcvtdq2ps ymm2, ymm2
-  vpinsrw xmm3, xmm0, word ptr [rdx + rsi + 32], 0
-  vcvtph2ps xmm3, xmm3
-  vpinsrw xmm4, xmm0, word ptr [r8 + rsi + 32], 0
-  vcvtph2ps xmm4, xmm4
-  vmulss xmm3, xmm4, xmm3
-  vbroadcastss ymm3, xmm3
-  vfmadd231ps ymm1, ymm2, ymm3
-  add edi, 32
-  add rsi, 34
-  cmp edi, r9d
-  jl @LBB0_4
-  vextractf128 xmm2, ymm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vhaddps xmm1, xmm1, xmm1
-  vhaddps xmm1, xmm1, xmm1
-  vmovss dword ptr [rcx + 4*r10], xmm1
-  inc r10
-  add r8, r11
-  cmp eax, r10d
-  jne @LBB0_3
-  jmp @LBB0_6
-@LBB0_7:
-  vxorps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  movsxd rdx, r10d
-  lea rcx, [rcx + 4*rdx]
-  sub eax, r10d
-  inc eax
-  xor edx, edx
-@LBB0_8:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_8
-@LBB0_6:
-  pop rdi
-  pop rsi
-  vzeroupper
-{$else}  
-  push rsi
-  push rdi
-  mov eax, dword ptr [rsp + 64]
-  mov r10d, dword ptr [rsp + 56]
-  lea r11d, [r9 + 31]
-  test r9d, r9d
-  cmovns r11d, r9d
-  mov esi, eax
-  sub esi, r10d
-  jl @LBB0_15
-  test r9d, r9d
-  jle @LBB0_6
-  mov esi, r11d
-  sar esi, 5
-  and r11d, -32
-  lea r11d, [r11 + 2*rsi]
-  movsxd r10, r10d
-  mov r11d, r11d
-  inc eax
-  mov rsi, r10
-  imul rsi, r11
-  add r8, rsi
-  vpbroadcastw ymm0, word ptr [rip + One]
-@LBB0_3:
-  xor esi, esi
-  vxorps xmm1, xmm1, xmm1
-  xor edi, edi
-@LBB0_4:
-  vmovdqu ymm2, yword ptr [rdx + rsi]
-  vmovdqu ymm3, yword ptr [r8 + rsi]
-  vpsignb ymm4, ymm2, ymm2
-  vpsignb ymm2, ymm3, ymm2
-  vpmaddubsw ymm2, ymm4, ymm2
-  vpmaddwd ymm2, ymm2, ymm0
-  vcvtdq2ps ymm2, ymm2
-  vpinsrw xmm3, xmm0, word ptr [rdx + rsi + 32], 0
-  vcvtph2ps xmm3, xmm3
-  vpinsrw xmm4, xmm0, word ptr [r8 + rsi + 32], 0
-  vcvtph2ps xmm4, xmm4
-  vmulss xmm3, xmm4, xmm3
-  vbroadcastss ymm3, xmm3
-  vfmadd231ps ymm1, ymm2, ymm3
-  add edi, 32
-  add rsi, 34
-  cmp edi, r9d
-  jl @LBB0_4
-  vextractf128 xmm2, ymm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vhaddps xmm1, xmm1, xmm1
-  vhaddps xmm1, xmm1, xmm1
-  vmovss dword ptr [rcx + 4*r10], xmm1
-  inc r10
-  add r8, r11
-  cmp eax, r10d
-  jne @LBB0_3
-  jmp @LBB0_15
-@LBB0_6:
-  vxorps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  vhaddps xmm0, xmm0, xmm0
-  movsxd r9, r10d
-  cmp esi, 2
-  ja @LBB0_10
-  mov r11, r9
-  jmp @LBB0_8
-@LBB0_10:
-  lea rdx, [rsi + 1]
-  movabs r8, 8589934560
-  cmp esi, 31
-  jae @LBB0_16
-  xor r10d, r10d
-  jmp @LBB0_12
-@LBB0_16:
-  mov r10, rdx
-  and r10, r8
-  vbroadcastss ymm1, xmm0
-  lea r11, [rcx + 4*r9]
-  add r11, 96
-  xor esi, esi
-@LBB0_17:
-  vmovups yword ptr [r11 + 4*rsi - 96], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 64], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 32], ymm1
-  vmovups yword ptr [r11 + 4*rsi], ymm1
-  add rsi, 32
-  cmp r10, rsi
-  jne @LBB0_17
-  cmp rdx, r10
-  je @LBB0_15
-  test dl, 28
-  je @LBB0_20
-@LBB0_12:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r9]
-  vbroadcastss xmm1, xmm0
-  lea r9, [rcx + 4*r9]
-@LBB0_13:
-  vmovups dqword ptr [r9 + 4*r10], xmm1
-  add r10, 4
-  cmp r8, r10
-  jne @LBB0_13
-  cmp rdx, r8
-  jne @LBB0_8
-  jmp @LBB0_15
-@LBB0_20:
-  add r10, r9
-  mov r11, r10
-@LBB0_8:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_9:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_9
-@LBB0_15:
-  pop rdi
-  pop rsi
-  vzeroupper
-{$ifend}  
-end;
-
-procedure AMD64MatMulF8E5M2F8E5M2(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3f800000); // 1.0
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  sub rsp, 96
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovdqa dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  mov eax, dword ptr [rsp + 152]
-  mov r11d, dword ptr [rsp + 144]
-  mov r10d, eax
-  sub r10d, r11d
-  jl @LBB0_15
-  test r9d, r9d
-  jle @LBB0_6
-  movsxd r10, r11d
-  mov r11d, r9d
-  inc eax
-  mov rsi, r10
-  imul rsi, r11
-  add r8, rsi
-  vbroadcastss xmm0, dword ptr [rip + LCPI0_0]
-@LBB0_3:
-  vxorps xmm1, xmm1, xmm1
-  xor esi, esi
-  vxorps xmm2, xmm2, xmm2
-  vxorps xmm3, xmm3, xmm3
-  vxorps xmm4, xmm4, xmm4
-@LBB0_4:
-  vpmovzxbw ymm5, dqword ptr [rdx + rsi]
-  vpmovzxbw ymm6, dqword ptr [rdx + rsi + 16]
-  vpsllw ymm5, ymm5, 8
-  vcvtph2ps ymm7, xmm5
-  vextracti128 xmm5, ymm5, 1
-  vcvtph2ps ymm5, xmm5
-  vpsllw ymm6, ymm6, 8
-  vcvtph2ps ymm8, xmm6
-  vextracti128 xmm6, ymm6, 1
-  vcvtph2ps ymm6, xmm6
-  vpmovzxbw ymm9, dqword ptr [r8 + rsi]
-  vpmovzxbw ymm10, dqword ptr [r8 + rsi + 16]
-  vpsllw ymm9, ymm9, 8
-  vpsllw ymm10, ymm10, 8
-  vcvtph2ps ymm11, xmm9
-  vfmadd231ps ymm1, ymm7, ymm11
-  vextracti128 xmm7, ymm9, 1
-  vcvtph2ps ymm7, xmm7
-  vcvtph2ps ymm9, xmm10
-  vfmadd231ps ymm2, ymm5, ymm7
-  vextracti128 xmm5, ymm10, 1
-  vcvtph2ps ymm5, xmm5
-  vfmadd231ps ymm3, ymm8, ymm9
-  vfmadd231ps ymm4, ymm6, ymm5
-  add rsi, 32
-  cmp esi, r9d
-  jl @LBB0_4
-  vaddps ymm3, ymm3, ymm4
-  vaddps ymm1, ymm2, ymm1
-  vaddps ymm1, ymm3, ymm1
-  vextractf128 xmm2, ymm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vdpps xmm1, xmm1, xmm0, 241
-  vmovss dword ptr [rcx + 4*r10], xmm1
-  inc r10
-  add r8, r11
-  cmp eax, r10d
-  jne @LBB0_3
-  jmp @LBB0_15
-@LBB0_6:
-  vbroadcastss xmm0, dword ptr [rip + LCPI0_0]
-  vxorps xmm1, xmm1, xmm1
-  vdpps xmm0, xmm1, xmm0, 241
-  movsxd r9, r11d
-  cmp r10d, 2
-  ja @LBB0_10
-  mov r11, r9
-  jmp @LBB0_8
-@LBB0_10:
-  lea rdx, [r10 + 1]
-{$ifdef fpc}
-  movabs r8, 8589934560
-{$else}
-  mov r8, 8589934560
-{$endif}
-  cmp r10d, 31
-  jae @LBB0_16
-  xor r10d, r10d
-  jmp @LBB0_12
-@LBB0_16:
-  mov r10, rdx
-  and r10, r8
-  vbroadcastss ymm1, xmm0
-  lea r11, [rcx + 4*r9]
-  add r11, 96
-  xor esi, esi
-@LBB0_17:
-  vmovups yword ptr [r11 + 4*rsi - 96], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 64], ymm1
-  vmovups yword ptr [r11 + 4*rsi - 32], ymm1
-  vmovups yword ptr [r11 + 4*rsi], ymm1
-  add rsi, 32
-  cmp r10, rsi
-  jne @LBB0_17
-  cmp rdx, r10
-  je @LBB0_15
-  test dl, 28
-  je @LBB0_20
-@LBB0_12:
-  add r8, 28
-  and r8, rdx
-  lea r11, [r8 + r9]
-  vbroadcastss xmm1, xmm0
-  lea r9, [rcx + 4*r9]
-@LBB0_13:
-  vmovups dqword ptr [r9 + 4*r10], xmm1
-  add r10, 4
-  cmp r8, r10
-  jne @LBB0_13
-  cmp rdx, r8
-  jne @LBB0_8
-  jmp @LBB0_15
-@LBB0_20:
-  add r10, r9
-  mov r11, r10
-@LBB0_8:
-  lea rcx, [rcx + 4*r11]
-  sub eax, r11d
-  inc eax
-  xor edx, edx
-@LBB0_9:
-  vmovss dword ptr [rcx + 4*rdx], xmm0
-  inc rdx
-  cmp eax, edx
-  jne @LBB0_9
-@LBB0_15:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  add rsp, 96
-  pop rsi
-  vzeroupper
- end;
-{$endif}
-
-type TMatMulProc=function(const aXOut,aX,aW:Pointer;const aN,aA,aB:TPasLLMInt32):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
-
-     TDotProduct=function(const aW:Pointer;const aX:Pointer;const Count:TPasLLMInt32):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
-
-     // Unknown, I8, U8, Q3F8, Q6F16, Q7F8, Q40, Q40NL, Q41NL, Q42NL, Q43NL, Q80, F8_E4M3, F8_E5M2, BF16, F16, F32
-     TTensorDataTypeMatMulProcMatrix=array[TPasLLMTensorDataType,TPasLLMTensorDataType] of TMatMulProc;
-     TTensorDataTypeDotProductMatrix=array[TPasLLMTensorDataType,TPasLLMTensorDataType] of TDotProduct;
-
-var TensorDataTypeMatMulProcMatrix:TTensorDataTypeMatMulProcMatrix;
-    TensorDataTypeDotProductMatrix:TTensorDataTypeDotProductMatrix;
-
-procedure InitializeTensorDataTypeMatrices;
-var DataTypeX,DataTypeW:TPasLLMTensorDataType;
-    MatMulProc:TMatMulProc;
-    DotProduct:TDotProduct;
-begin
- FillChar(TensorDataTypeMatMulProcMatrix,SizeOf(TTensorDataTypeMatMulProcMatrix),#0);
- FillChar(TensorDataTypeDotProductMatrix,SizeOf(TTensorDataTypeDotProductMatrix),#0);
- for DataTypeX:=Low(TPasLLMTensorDataType) to High(TPasLLMTensorDataType) do begin
-  for DataTypeW:=Low(TPasLLMTensorDataType) to High(TPasLLMTensorDataType) do begin
-   case DataTypeX of
-    TPasLLMTensorDataType.Q80:begin
-     case DataTypeW of
-      TPasLLMTensorDataType.F8_E5M2:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=nil;
-        DotProduct:=@AMD64DotProductF8E5M2Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductF8E5M2Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q80:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ80Q80;
-        DotProduct:=@AMD64DotProductQ80Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ80Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q40:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ40Q80;
-        DotProduct:=@AMD64DotProductQ40Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ40Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q40NL:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ40NLQ80;
-        DotProduct:=@AMD64DotProductQ40NLQ80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ40NLQ80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q41NL:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ41NLQ80;
-        DotProduct:=@AMD64DotProductQ41NLQ80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ41NLQ80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q42NL:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ42NLQ80;
-        DotProduct:=@AMD64DotProductQ42NLQ80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ42NLQ80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q43NL:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ43NLQ80;
-        DotProduct:=@AMD64DotProductQ43NLQ80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ43NLQ80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q3F8:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ3F8Q80;
-        DotProduct:=@AMD64DotProductQ3F8Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ3F8Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q6F16:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=nil;
-//      DotProduct:=@AMD64DotProductQ6F16Q80;
-        DotProduct:=@PascalDotProductQ6F16Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ6F16Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.Q7F8:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=nil;
-//      DotProduct:=@AMD64DotProductQ7F8Q80;
-        DotProduct:=@PascalDotProductQ7F8Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ7F8Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.BF16:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=nil;
-        DotProduct:=@AMD64DotProductBF16Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductBF16Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.F16:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=nil;
-        DotProduct:=@AMD64DotProductF16Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductF16Q80;
-       end;
-      end;
-      TPasLLMTensorDataType.F32:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=nil;
-        DotProduct:=@AMD64DotProductF32Q80;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductF32Q80;
-       end;
-      end;
-      else begin
-       MatMulProc:=nil;
-       DotProduct:=nil;
-      end;
-     end;
-    end;
-    TPasLLMTensorDataType.F8_E5M2:begin
-     case DataTypeW of
-      TPasLLMTensorDataType.Q3F8:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulQ3F8F8E5M2;
-        DotProduct:=@AMD64DotProductQ3F8F8E5M2;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductQ3F8F8E5M2;
-       end;
-      end;
-      TPasLLMTensorDataType.F8_E5M2:begin
-      {$if defined(cpuamd64)}
-       if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask or PasLLMCPUFeatures_X86_F16C_Mask) then begin
-        MatMulProc:=@AMD64MatMulF8E5M2F8E5M2;
-        DotProduct:=@AMD64DotProductF8E5M2F8E5M2;
-       end else{$ifend}begin
-        MatMulProc:=nil;
-        DotProduct:=@PascalDotProductF8E5M2F8E5M2;
-       end;
-      end;
-      else begin
-       MatMulProc:=nil;
-       DotProduct:=nil;
-      end;
-     end;
-    end;
-    else begin
-     MatMulProc:=nil;
-     DotProduct:=nil;
-    end;
-   end;
-   TensorDataTypeMatMulProcMatrix[DataTypeX,DataTypeW]:=MatMulProc;
-   TensorDataTypeDotProductMatrix[DataTypeX,DataTypeW]:=DotProduct;
-  end;
- end;
-end;
-
-procedure QuantizedMatMul(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32);
-var Index,Mul:TPasLLMSizeInt;
-    MatMulProc:TMatMulProc;
-    DotProduct:TDotProduct;
-    XQ,WQ:Pointer;
-    WDataTypeData:PPasLLMDataTypeData;
-begin
- if (aN>0) and (aA>=0) and (aA<=aB) then begin
-  MatMulProc:=TensorDataTypeMatMulProcMatrix[aX.fDataType,aW.fDataType];
-  if assigned(MatMulProc) then begin
-   // Use optimized matrix multiplication procedure
-   MatMulProc(aXOut,aX.fValues,aW.fValues,aN,aA,aB);
- //ClearNaNs(@aXOut^[aA],(aB-aA)+1);
-  end else begin
-   // Otherwise, use a dot product for each output element
-   DotProduct:=TensorDataTypeDotProductMatrix[aX.fDataType,aW.fDataType];
-   if assigned(DotProduct) then begin
-    WDataTypeData:=@PasLLMTensorDataTypes[aW.fDataType];
-    Mul:=(aN div WDataTypeData^.GroupSize)*WDataTypeData^.GroupBytes;
-    XQ:=aX.fValues;
-    WQ:=aW.fValues;
-    for Index:=aA to aB do begin
-     aXOut^[Index]:={FlushNaNToZero}(DotProduct(@PPasLLMUInt8Array(WQ)^[Index*Mul],XQ,aN));
-    end;
-   end;
-  end;
- end;
 end;
 
 constructor TPasLLMModel.Create(const aPasLLM:TPasLLM;const aModelFilePath:TPasLLMUTF8String;const aMaximumSequenceLength:TPasLLMInt32);
@@ -16967,13 +4894,13 @@ function ParseIntArray(const aString:TPasLLMUTF8String):TPasLLMInt32DynamicArray
      inc(Index);
     end;
 
+    ValueString:='';
     if (Index<=Len) and ((aString[Index]='"') or (aString[Index]='''')) then begin
 
      // Single string literal
 
      inc(Index); // Skip the opening quote
 
-     ValueString:='';
      EscapeNext:=false;
      while (Index<=Len) and ((EscapeNext) or ((aString[Index]<>'"') and (aString[Index]<>''''))) do begin
       if EscapeNext then begin
@@ -17090,6 +5017,7 @@ function ParseIntArray(const aString:TPasLLMUTF8String):TPasLLMInt32DynamicArray
    end;
 
    ExpectedLength:=1;
+   FillChar(Shapes,SizeOf(Shapes),#0);
    JSONSubItem:=JSONItemObject.Properties['shape'];
    if assigned(JSONSubItem) and (JSONSubItem is TPasJSONItemArray) then begin
     JSONSubItemArray:=TPasJSONItemArray(JSONSubItem);
@@ -17186,16 +5114,25 @@ begin
 
  fConfiguration:=TPasLLMConfiguration.Create;
 
- fModelFilePath:=aModelFilePath;
+ fImageToken:=-1;
+ fAudioToken:=-1;
+ fLanguageFile:=TPasLLMLanguageFile.Open(aModelFilePath,fPasLLM.fVisionProjector);
+ if assigned(fLanguageFile) then begin
+  fModelFilePath:=ExpandFileName(aModelFilePath);
+  InitializeLanguage(aMaximumSequenceLength);
+  exit;
+ end;
+
+ fModelFilePath:=fPasLLM.PrepareModelFile(aModelFilePath);
 
 {$ifdef LoadModelIntoMemory}
 
  fFileStream:=TMemoryStream.Create;
 
 {$ifdef fpc}
- TMemoryStream(fFileStream).LoadFromFile(aModelFilePath);
+ TMemoryStream(fFileStream).LoadFromFile(fModelFilePath);
 {$else}
- FileStream:=TFileStream.Create(aModelFilePath,fmOpenRead or fmShareDenyNone);
+ FileStream:=TFileStream.Create(fModelFilePath,fmOpenRead or fmShareDenyNone);
  try
   FileStream.Seek(0,soBeginning);
   Remain:=FileStream.Size;
@@ -17217,7 +5154,7 @@ begin
 
 {$else}
 
- fFileStream:=TPasLLMFileMappedStream.Create(aModelFilePath,fmOpenRead or fmShareDenyNone); // Create a file mapped stream for the checkpoint file
+ fFileStream:=TPasLLMFileMappedStream.Create(fModelFilePath,fmOpenRead or fmShareDenyNone); // Create a file mapped stream for the checkpoint file
 
  fData:=TPasLLMFileMappedStream(fFileStream).Memory; // Get the memory mapped data pointer
  if not assigned(fData) then begin
@@ -17925,7 +5862,15 @@ end;
 
 destructor TPasLLMModel.Destroy;
 begin
+ // Device copies of the weights, before the mapped file goes
+ if assigned(fPasLLM) and assigned(fPasLLM.fVulkanContext) then begin
+  TPasLLMVulkanContext(fPasLLM.fVulkanContext).ReleaseWeights(self);
+ end;
+ if assigned(fPasLLM) and assigned(fPasLLM.fMetalContext) then begin
+  TPasLLMGPUContext(fPasLLM.fMetalContext).ReleaseWeights(self);
+ end;
  FreeAndNil(fTokenizer);
+ FreeAndNil(fLanguageFile);
  FreeAndNil(fWeights); // Free the weights of the model
  FreeAndNil(fFileStream); // Free the file mapped stream
  FreeAndNil(fConfiguration);
@@ -17957,6 +5902,40 @@ begin
 
  fModel:=aModel;
 
+ if assigned(fModel.fLanguageFile) then begin
+  fLanguageTokenizer:=TPasLLMLanguageTokenizer.Create(fModel.fLanguageFile,fModel.fConfiguration.fVocabularySize);
+  SetLength(fVocab,fModel.fConfiguration.fVocabularySize);
+  for Index:=0 to high(fVocab) do begin
+   fVocab[Index]:=fLanguageTokenizer.Vocabulary.Text(Index);
+  end;
+  InitializeModel;
+  if fModel.fLanguageFile.Architecture='inkling2_loop' then begin
+   fEOSToken:=StringLookup('<|content_model_end_sampling|>');
+  end else if fModel.fLanguageFile.Architecture='lfm3' then begin
+   fModel.fConfiguration.fBOSToken:='<|startoftext|>';
+   fModel.fConfiguration.fEOSToken:='<|im_end|>';
+  end else if fModel.fLanguageFile.Architecture='mistral3' then begin
+   fModel.fConfiguration.fBOSToken:='<s>';
+   fModel.fConfiguration.fEOSToken:='</s>';
+   fToolCallBeginToken:=StringLookup('[TOOL_CALLS]');
+  end else if fModel.fLanguageFile.Architecture='gemma4' then begin
+   fModel.fConfiguration.fBOSToken:='<bos>';
+   fModel.fConfiguration.fEOSToken:='<eos>';
+   fEOTToken:=StringLookup('<turn|>');
+   fToolCallBeginToken:=StringLookup('<|tool_call>');
+   fToolCallEndToken:=StringLookup('<tool_call|>');
+   fToolResponseBeginToken:=StringLookup('<|tool_response>');
+   fToolResponseEndToken:=StringLookup('<tool_response|>');
+   fStartOfThinkToken:=StringLookup('<|channel>');
+   fEndOfThinkToken:=StringLookup('<channel|>');
+  end;
+  if fModel.fConfiguration.fBOSToken<>'' then begin
+   fBOSToken:=StringLookup(fModel.fConfiguration.fBOSToken);
+   fEOSToken:=StringLookup(fModel.fConfiguration.fEOSToken);
+  end;
+  exit;
+ end;
+
  SetLength(fVocab,fModel.fConfiguration.fVocabularySize); // Set the length of the vocabulary to the vocabulary size from the configuration
  SetLength(fVocabScores,fModel.fConfiguration.fVocabularySize); // Set the length of the vocabulary scores to the vocabulary size from the configuration
 
@@ -17985,6 +5964,7 @@ end;
 
 destructor TPasLLMTokenizer.Destroy;
 begin
+ FreeAndNil(fLanguageTokenizer);
  fVocab:=nil;
  fVocabScores:=nil;
 //FreeAndNil(fVocabStringTree);
@@ -18228,6 +6208,35 @@ begin
 
 end;
 
+function TPasLLMTokenizer.EncodeChat(const aMessages:TPasJSONItemArray):TPasLLMInt32DynamicArray;
+var Template:TPinjaChatTemplate;
+    Inputs:TPinjaChatTemplateInputs;
+    Count:TPasLLMSizeInt;
+begin
+
+ if not assigned(aMessages) then begin
+  raise EArgumentException.Create('Missing chat messages');
+ end;
+ Template:=PasLLMOpenChatTemplate(fChatTemplate);
+ try
+  Inputs:=TPinjaChatTemplateInputs.Create;
+  try
+   Inputs.Messages:=aMessages.Clone;
+   Inputs.BosToken:=fModel.fConfiguration.fBOSToken;
+   Inputs.EosToken:=fModel.fConfiguration.fEOSToken;
+   Inputs.AddGenerationPrompt:=true;
+   result:=nil;
+   Encode(PasLLMRenderChatTemplate(Template,Inputs),fModelTemplate<>TPasLLMModelTemplate.CHATML,false,result,Count);
+   SetLength(result,Count);
+  finally
+   Inputs.Free;
+  end;
+ finally
+  Template.Free;
+ end;
+
+end;
+
 class function TPasLLMTokenizer.TokenContains(const aTokenIDs:TPasLLMInt32DynamicArray;const aToken:TPasLLMInt32):Boolean;
 var Index:TPasLLMSizeInt;
 begin
@@ -18243,6 +6252,10 @@ end;
 function TPasLLMTokenizer.Decode(const aPrevious:TPasLLMUTF8String;const aPreviousToken,aToken:TPasLLMInt32):TPasLLMUTF8String; // Decode the given token into a UTF-8 string, using the previous token for context
 var ByteValue,Code:TPasLLMUInt32;
 begin
+ if assigned(fLanguageTokenizer) then begin
+  result:=fLanguageTokenizer.Vocabulary.Text(aToken);
+  exit;
+ end;
  result:=fVocab[aToken]; // Get the token string from the vocabulary
  if (aPreviousToken=fBOSToken) and (length(result)>0) and (result[1]=' ') then begin
   result:=Copy(result,2,length(result)-1); // Strip leading whitespace if the previous token is BOS (1)
@@ -18291,6 +6304,12 @@ end;
 
 function TPasLLMTokenizer.StringLookup(const aString:TPasLLMUTF8String):TPasLLMInt32; // Lookup the string in the vocabulary and return its ID, or -1 if not found
 begin
+ if assigned(fLanguageTokenizer) then begin
+  if not fLanguageTokenizer.Vocabulary.TryToken(aString,result) then begin
+   result:=-1;
+  end;
+  exit;
+ end;
  result:=fVocabHashMap[aString];
 end;
 (*var LowIndex,HighIndex,MidIndex:TPasLLMInt32;
@@ -18860,6 +6879,26 @@ var Position,Len,ScanPosition,ScanLength,UntilPosition,
     OpeningChar,ClosingChar:AnsiChar;
 begin
 
+ if assigned(fLanguageTokenizer) then begin
+  aTokens:=fLanguageTokenizer.Encode(aString);
+  aCountToken:=length(aTokens);
+  if aBOS and (fModel.fConfiguration.fBOSToken<>'') and (fBOSToken>=0) and
+     ((aCountToken=0) or (aTokens[0]<>fBOSToken)) then begin
+   SetLength(aTokens,aCountToken+1);
+   if aCountToken>0 then begin
+    Move(aTokens[0],aTokens[1],aCountToken*SizeOf(aTokens[0]));
+   end;
+   aTokens[0]:=fBOSToken;
+   inc(aCountToken);
+  end;
+  if aEOS and (fEOSToken>=0) then begin
+   SetLength(aTokens,aCountToken+1);
+   aTokens[aCountToken]:=fEOSToken;
+   inc(aCountToken);
+  end;
+  exit;
+ end;
+
  aCountToken:=0; // If the string is empty, set the token count to 0
 
  if length(aString)=0 then begin
@@ -19236,9 +7275,11 @@ begin
   // Decrement the count for the oldest token  
   dec(fTokenCounts[OldToken]); 
 
-  // Clear the bit for the oldest token in the bitmap
-  BitIndex:=OldToken shr 5; // Calculate the index in the bitmap array
-  fTokenBitmap[BitIndex]:=fTokenBitmap[BitIndex] and not (TPasLLMUInt32(1) shl (OldToken and 31)); // Clear the bit for the oldest token
+  // Keep the remaining occurrences eligible for frequency and presence penalties.
+  if fTokenCounts[OldToken]=0 then begin
+   BitIndex:=OldToken shr 5;
+   fTokenBitmap[BitIndex]:=fTokenBitmap[BitIndex] and not (TPasLLMUInt32(1) shl (OldToken and 31));
+  end;
 
  end;
 
@@ -19489,11 +7530,26 @@ end;
 
 // Sample the next token based on the logits (probabilities) provided in `aLogits`.
 function TPasLLMSampler.Sample(const aLogits:PPasLLMFloatArray):TPasLLMInt32;
+begin
+ result:=SampleWithLoopPenalty(aLogits,-1,0);
+end;
+
+function TPasLLMSampler.SampleWithLoopPenalty(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32):TPasLLMInt32;
 var Index,VocabularySize:TPasLLMInt32;
     Coin:TPasLLMFloat;
 begin
 
  VocabularySize:=fModelInferenceInstance.fModel.fConfiguration.fVocabularySize; // Get the vocabulary size from the model configuration
+
+ // The logit mask of the instance sees the logits before every sampling
+ if assigned(fModelInferenceInstance.fOnLogitMask) then begin
+  fModelInferenceInstance.fOnLogitMask(fModelInferenceInstance,aLogits,VocabularySize);
+ end;
+
+ // Leave constrained tokens masked and let the usual sampler rank the alternatives.
+ if (aToken>=0) and (aToken<VocabularySize) then begin
+  aLogits^[aToken]:=aLogits^[aToken]-aPenalty;
+ end;
 
  if IsZero(fTemperature) then begin
 
@@ -19508,7 +7564,7 @@ begin
   end;
 
   // Apply softmax to the logits to get the probabilities for next token
-  SoftMax(aLogits,VocabularySize);
+  VocabularySoftMax(aLogits,VocabularySize,fPasLLM.fPasMPInstance);
 
   // Flip a (float) coin (this is our source of entropy for sampling)
   Coin:=fModelInferenceInstance.fPCG32.GetFloatAbs; // Get a random float in [0, 1)
@@ -19720,25 +7776,49 @@ constructor TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.Creat
 begin
  inherited Create;
  fName:=aName;
- fValue:=aValue;
+ fValue:=TPasJSONItemString.Create(aValue);
+end;
+
+constructor TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.Create(const aName:TPasLLMUTF8String;const aValue:TPasJSONItem);
+begin
+ inherited Create;
+ fName:=aName;
+ if assigned(aValue) then begin
+  fValue:=aValue.Clone;
+ end else begin
+  fValue:=TPasJSONItemString.Create('');
+ end;
 end;
 
 constructor TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.Create(const aJSON:TPasJSONItem);
-var ItemObject:TPasJSONItemObject;
-begin 
- inherited Create;
- fName:='';
- fValue:='';
- if assigned(aJSON) and (aJSON is TPasJSONItemObject) then begin
-  ItemObject:=TPasJSONItemObject(aJSON);
-  fName:=TPasJSON.GetString(ItemObject.Properties['name'],'');
-  fValue:=TPasJSON.GetString(ItemObject.Properties['value'],'');
+begin
+ if aJSON is TPasJSONItemObject then begin
+  Create(TPasJSON.GetString(TPasJSONItemObject(aJSON).Properties['name']),TPasJSONItemObject(aJSON).Properties['value']);
+ end else begin
+  Create('','');
  end;
 end;
 
 destructor TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.Destroy;
 begin
+ FreeAndNil(fValue);
  inherited Destroy;
+end;
+
+// Keep the text accessor for callbacks while preserving the original JSON type in tool history.
+function TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.GetValue:TPasLLMUTF8String;
+begin
+ if fValue is TPasJSONItemString then begin
+  result:=TPasJSON.GetString(fValue);
+ end else begin
+  result:=TPasJSON.Stringify(fValue);
+ end;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.SetValue(const aValue:TPasLLMUTF8String);
+begin
+ FreeAndNil(fValue);
+ fValue:=TPasJSONItemString.Create(aValue);
 end;
 
 function TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.ToJSON:TPasJSONItemObject;
@@ -19746,7 +7826,7 @@ begin
  result:=TPasJSONItemObject.Create;
  try
   result.Add('name',TPasJSONItemString.Create(fName));
-  result.Add('value',TPasJSONItemString.Create(fValue));
+  result.Add('value',fValue.Clone);
  except
   FreeAndNil(result);
   raise;
@@ -19761,6 +7841,9 @@ begin
  fName:=aName;
  fID:=aID;
  fArguments:=aArguments;
+ if not assigned(fArguments) then begin
+  fArguments:=TArguments.Create(true);
+ end;
 end;
 
 constructor TPasLLMModelInferenceInstance.TChatSession.TToolCall.Create(const aJSON:TPasJSONItem);
@@ -19807,7 +7890,7 @@ begin
     fArguments.Add(
      TPasLLMModelInferenceInstance.TChatSession.TToolCall.TArgument.Create(
       Trim(ArgumentsObject.Keys[Index]),
-      TPasJSON.GetString(ArgumentsObject.Values[Index],'')
+      ArgumentsObject.Values[Index]
      )
     );
    end;
@@ -19862,7 +7945,7 @@ begin
     for Index:=0 to fArguments.Count-1 do begin
      Argument:=fArguments[Index];
      if assigned(Argument) then begin
-      ArgumentsObject.Add(Argument.Name,TPasJSONItemString.Create(Argument.Value));
+      ArgumentsObject.Add(Argument.Name,Argument.fValue.Clone);
      end;
     end;
    finally
@@ -19882,17 +7965,7 @@ begin
     FunctionObject.Add('name',TPasJSONItemString.Create(fName));
     FunctionObject.Add('id',TPasJSONItemString.Create(fID));
 
-    ArgumentsObject:=TPasJSONItemObject.Create;
-    try
-     for Index:=0 to fArguments.Count-1 do begin
-      Argument:=fArguments[Index];
-      if assigned(Argument) then begin
-       ArgumentsObject.Add(Argument.Name,TPasJSONItemString.Create(Argument.Value));
-      end;
-     end;
-    finally
-     FunctionObject.Add('arguments',ArgumentsObject);
-    end;
+    FunctionObject.Add('arguments',ArgumentsObject.Clone);
 
    finally
     result.Add('function',FunctionObject);
@@ -19976,12 +8049,13 @@ end;
 
 { TPasLLMModelInferenceInstance.TChatSession.TTool.TArgument }
 
-constructor TPasLLMModelInferenceInstance.TChatSession.TTool.TArgument.Create(const aName:TPasLLMUTF8String;const aDescription:TPasLLMUTF8String;const aExample:TPasLLMUTF8String);
+constructor TPasLLMModelInferenceInstance.TChatSession.TTool.TArgument.Create(const aName:TPasLLMUTF8String;const aDescription:TPasLLMUTF8String;const aExample:TPasLLMUTF8String;const aRequired:boolean);
 begin
  inherited Create;
  fName:=aName;
  fDescription:=aDescription;
  fExample:=aExample;
+ fRequired:=aRequired;
 end;
 
 destructor TPasLLMModelInferenceInstance.TChatSession.TTool.TArgument.Destroy;
@@ -20030,9 +8104,61 @@ end;
 
 destructor TPasLLMModelInferenceInstance.TChatSession.TTool.Destroy;
 begin
+ FreeAndNil(fInputSchema);
  FreeAndNil(fMCPBinding);
  FreeAndNil(fArguments);
  inherited Destroy;
+end;
+
+// Describe local string arguments or preserve the types and constraints supplied by a remote tool.
+function TPasLLMModelInferenceInstance.TChatSession.TTool.ParameterSchema:TPasJSONItemObject;
+var Properties,Definition:TPasJSONItemObject;
+    Required:TPasJSONItemArray;
+    Argument:TArgument;
+    Index:TPasLLMSizeInt;
+begin
+
+ if assigned(fInputSchema) then begin
+  result:=TPasJSONItemObject(fInputSchema.Clone);
+  exit;
+ end;
+
+ result:=TPasJSONItemObject.Create;
+ try
+
+  // Keep the property names and descriptions attached to their declared types.
+  result.Add('type',TPasJSONItemString.Create('object'));
+  Properties:=TPasJSONItemObject.Create;
+  result.Add('properties',Properties);
+  Required:=nil;
+
+  for Index:=0 to fArguments.Count-1 do begin
+   Argument:=fArguments[Index];
+   if assigned(Argument) and (Argument.fName<>'') then begin
+
+    Definition:=TPasJSONItemObject.Create;
+    Properties.Add(Argument.fName,Definition);
+    Definition.Add('type',TPasJSONItemString.Create('string'));
+    if Argument.fDescription<>'' then begin
+     Definition.Add('description',TPasJSONItemString.Create(Argument.fDescription));
+    end;
+
+    if Argument.fRequired then begin
+     if not assigned(Required) then begin
+      Required:=TPasJSONItemArray.Create;
+      result.Add('required',Required);
+     end;
+     Required.Add(TPasJSONItemString.Create(Argument.fName));
+    end;
+
+   end;
+  end;
+
+ except
+  FreeAndNil(result);
+  raise;
+ end;
+
 end;
 
 procedure TPasLLMModelInferenceInstance.TChatSession.TTool.GenerateID;
@@ -20059,6 +8185,9 @@ begin
       HexChars[(Value shr 0) and $0f];
 end;
 
+const MarkdownThinkBegin='<think>';
+      MarkdownThinkEnd='</think>'#10#10;
+
 { TPasLLMModelInferenceInstance.TChatSession.TMessage }
 
 constructor TPasLLMModelInferenceInstance.TChatSession.TMessage.Create(const aRole:TPasLLMUTF8String;aContent:TPasLLMUTF8String);
@@ -20078,6 +8207,15 @@ begin
  inherited Destroy;
 end;
 
+function TPasLLMModelInferenceInstance.TChatSession.TMessage.MarkdownContent:TPasLLMUTF8String;
+begin
+ if (fRole='assistant') and (fReasoningContent<>'') then begin
+  result:=((MarkdownThinkBegin+fReasoningContent)+MarkdownThinkEnd)+fContent;
+ end else begin
+  result:=fContent;
+ end;
+end;
+
 function TPasLLMModelInferenceInstance.TChatSession.TMessage.ToJSON(const aForChatTemplate:Boolean):TPasJSONItemObject;
 var ToolCallsArray:TPasJSONItemArray;
     Index:TPasLLMInt32;
@@ -20086,6 +8224,9 @@ begin
  try
   result.Add('role',TPasJSONItemString.Create(fRole));
   result.Add('content',TPasJSONItemString.Create(fContent));
+  if fReasoningContent<>'' then begin
+   result.Add('reasoning_content',TPasJSONItemString.Create(fReasoningContent));
+  end;
   result.Add('timestamp',TPasJSONItemNumber.Create(fTimeStamp));
   
   if length(fToolName)>0 then begin
@@ -20125,6 +8266,7 @@ begin
  fRole:=TPasJSON.GetString(aJSON.Properties['role'],'');
 
  fContent:=TPasJSON.GetString(aJSON.Properties['content'],'');
+ fReasoningContent:=TPasJSON.GetString(aJSON.Properties['reasoning_content'],'');
 
  fTimeStamp:=TPasJSON.GetNumber(aJSON.Properties['timestamp'],Now);
 
@@ -20171,6 +8313,9 @@ begin
  inherited Create;
  fOwner:=aOwner;
  fTitle:='';
+ fSeparateReasoning:=assigned(fOwner) and assigned(fOwner.fLanguage) and
+                     ((pos('reasoning_content',fOwner.fModel.fTokenizer.fChatTemplate)>0) or
+                      (fOwner.fModel.fConfiguration.fArchitectureName='gemma4'));
  fTimeStamp:=Now;
  fMessages:=TMessages.Create(true);
  fLastState:=TState.Unknown;
@@ -20178,6 +8323,7 @@ begin
  fSystemPrompt:='';
  fCurrentPosition:=0;
  fThinkMode:=TPinjaChatTemplateThinkMode.Auto;
+ fAvoidRepetitionLoops:=true;
  fThinking:=false;
  fOutputThinking:=false;
  fInToolCall:=false;
@@ -20251,11 +8397,49 @@ begin
 end;
 
 function TPasLLMModelInferenceInstance.TChatSession.ToolOnWebSearch(const aChatSession:TChatSession;const aToolCall:TPasLLMModelInferenceInstance.TChatSession.TToolCall;const aToolResult:TChatSession.TToolResult):Boolean;
+var Index:TPasLLMSizeInt;
+    Argument:TToolCall.TArgument;
+    Value:TPasJSONItem;
+    Query:TPasLLMUTF8String;
+begin
+
+ // Prefer the declared argument. A list containing one string identifies the same single search.
+ Value:=nil;
+ for Index:=0 to aToolCall.fArguments.Count-1 do begin
+  Argument:=aToolCall.fArguments[Index];
+  if assigned(Argument) then begin
+   if Argument.fName='query' then begin
+    Value:=Argument.fValue;
+    break;
+   end else if (Argument.fName='queries') and (Argument.fValue is TPasJSONItemArray) then begin
+    if TPasJSONItemArray(Argument.fValue).Count=1 then begin
+     Value:=TPasJSONItemArray(Argument.fValue).Items[0];
+    end;
+   end;
+  end;
+ end;
+
+ if Value is TPasJSONItemString then begin
+  Query:=Trim(TPasJSONItemString(Value).Value);
+  if Query<>'' then begin
+   result:=ExecuteWebSearch(Query,aToolResult);
+   exit;
+  end;
+ end;
+
+ // Return enough information for the model to retry separate searches.
+ aToolResult.IsError:=true;
+ aToolResult.Content:='websearch requires one non-empty string named "query". Use one call per search.';
+ result:=true;
+
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.ExecuteWebSearch(const aQuery:TPasLLMUTF8String;const aToolResult:TToolResult):boolean;
 {$if declared(THTTPSend)}
 {$undef UseDuckDuckGo}
 {$if defined(UseDuckDuckGo)}
 var HTTPSender:THTTPSend;
-    RawByteStringData,QueryString,URL,IAJSON,HTMLDocument:RawByteString;
+    RawByteStringData,URL,IAJSON,HTMLDocument:RawByteString;
 
  function URLEncode(const aValue:RawByteString):RawByteString;
  const HexChars:array[0..15] of AnsiChar=('0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f');
@@ -20523,8 +8707,7 @@ function URLDecode(const aValue:RawByteString):RawByteString;
 begin
  result:=false;
 
- QueryString:=Trim(aToolCall.GetArgumentValue('query'));
- if length(QueryString)>0 then begin
+ if length(aQuery)>0 then begin
 
   try
 
@@ -20534,7 +8717,7 @@ begin
     // 1) Try DuckDuckGo Instant Answer JSON API
     HTTPSender.MimeType:='application/json';
     HTTPSender.Headers.Add('Accept: application/json');
-    URL:='https://api.duckduckgo.com/?q='+URLEncode(QueryString)+'&format=json&no_html=1&no_redirect=1&skip_disambig=1';
+    URL:='https://api.duckduckgo.com/?q='+URLEncode(aQuery)+'&format=json&no_html=1&no_redirect=1&skip_disambig=1';
     HTTPSender.Document.Clear;
     if HTTPSender.HTTPMethod('GET',UTF8Encode(URL)) then begin
      IAJSON:='';
@@ -20557,7 +8740,7 @@ begin
      HTTPSender.Headers.Clear;
      HTTPSender.MimeType:='text/html';
      HTTPSender.Headers.Add('Accept: text/html');
-     URL:='https://html.duckduckgo.com/html/?q='+URLEncode(QueryString);
+     URL:='https://html.duckduckgo.com/html/?q='+URLEncode(aQuery);
      HTTPSender.Document.Clear;
      if HTTPSender.HTTPMethod('GET',UTF8Encode(URL)) then begin
       HTMLDocument:='';
@@ -20565,7 +8748,7 @@ begin
        SetLength(HTMLDocument,HTTPSender.Document.Size);
        System.Move(HTTPSender.Document.Memory^,HTMLDocument[1],HTTPSender.Document.Size);
       end;
-      RawByteStringData:=ParseDuckDuckGoHTMLToJSON(HTMLDocument,QueryString);
+      RawByteStringData:=ParseDuckDuckGoHTMLToJSON(HTMLDocument,aQuery);
 {$if declared(UTF8Decode) and not defined(fpc)}
       aToolResult.Content:=UTF8Decode(RawByteStringData);
 {$else}
@@ -20592,11 +8775,10 @@ end;
 {$else}
 var HTTPSender:THTTPSend;
     JSONItemObject:TPasJSONItemObject;
-    RawByteStringData,QueryString:RawByteString;
+    RawByteStringData:RawByteString;
 begin
  result:=false;
- QueryString:=Trim(aToolCall.GetArgumentValue('query'));
- if (length(fTavilyKey)>0) and (length(QueryString)>0) then begin
+ if (length(fTavilyKey)>0) and (length(aQuery)>0) then begin
   try
    HTTPSender:=THTTPSend.Create;
    try
@@ -20605,7 +8787,7 @@ begin
     HTTPSender.Headers.Add('Authorization: Bearer '+fTavilyKey);
     JSONItemObject:=TPasJSONItemObject.Create;
     try
-     JSONItemObject.Add('query',TPasJSONItemString.Create(QueryString));
+     JSONItemObject.Add('query',TPasJSONItemString.Create(aQuery));
      JSONItemObject.Add('include_answer',TPasJSONItemString.Create('basic'));
      JSONItemObject.Add('search_depth',TPasJSONItemString.Create('basic'));
      HTTPSender.Document.Clear;
@@ -20668,7 +8850,8 @@ begin
   Tool:=TTool.Create;
   try
    Tool.Name:='websearch';
-   Tool.Arguments.Add(TPasLLMModelInferenceInstance.TChatSession.TTool.TArgument.Create('query','Search query'));
+   Tool.Description:='Search the web. Use one query per call.';
+   Tool.Arguments.Add(TTool.TArgument.Create('query','Search query','',true));
    Tool.OnMethodCall:=ToolOnWebSearch;
   finally
    AddTool(Tool);
@@ -20796,8 +8979,12 @@ begin
          ImportedTool.fOnMethodCall:=ToolOnMCPCall;
          ImportedTool.fMCPBinding:=TMCPToolBinding.Create(aServerID,RemoteToolName);
          // Parse input schema for arguments
-         JSONInputSchema:=JSONToolObject.Properties['input_schema'];
+         JSONInputSchema:=JSONToolObject.Properties['inputSchema'];
+         if not (JSONInputSchema is TPasJSONItemObject) then begin
+          JSONInputSchema:=JSONToolObject.Properties['input_schema'];
+         end;
          if assigned(JSONInputSchema) and (JSONInputSchema is TPasJSONItemObject) then begin
+          ImportedTool.fInputSchema:=TPasJSONItemObject(JSONInputSchema.Clone);
           if TPasJSON.GetString(TPasJSONItemObject(JSONInputSchema).Properties['type'],'')='object' then begin
            JSONInputSchemaProperties:=TPasJSONItemObject(JSONInputSchema).Properties['properties'];
            if assigned(JSONInputSchemaProperties) and (JSONInputSchemaProperties is TPasJSONItemObject) then begin
@@ -20913,7 +9100,7 @@ begin
      if assigned(aToolCall.fArguments) then begin
       for ArgumentIndex:=0 to aToolCall.fArguments.Count-1 do begin
        Argument:=aToolCall.fArguments.Items[ArgumentIndex];
-       ArgumentsJSONObject.Add(Argument.fName,TPasJSONItemString.Create(Argument.fValue));
+       ArgumentsJSONObject.Add(Argument.fName,Argument.fValue.Clone);
       end;
      end;
 
@@ -21044,6 +9231,7 @@ end;
 
 procedure TPasLLMModelInferenceInstance.TChatSession.Reset;
 begin
+ fUserTurnStart:=0;
  fTitle:='';
  fTimeStamp:=Now;
  fMessages.Clear;
@@ -21080,6 +9268,12 @@ begin
 
  if fState<>aNewState then begin
 
+  // Finish the visible thought if generation stops between its native delimiters.
+  if (fState=TState.GeneratingAssistantAnswer) and (aNewState in [TState.Aborted,TState.Terminated]) and
+     fThinking and assigned(fOwner) and (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop') then begin
+   SetInklingThinking(false);
+  end;
+
   fLastState:=fState;
   fState:=aNewState;
   
@@ -21099,6 +9293,7 @@ end;
 procedure TPasLLMModelInferenceInstance.TChatSession.AddUserMessage(const aMessage:TPasLLMUTF8String);
 var Message:TMessage;
 begin
+ fUserTurnStart:=fCurrentPosition;
  Message:=TMessage.Create('user',aMessage);
  try
   fMessages.Add(Message);
@@ -21144,13 +9339,228 @@ begin
  result:=Message;
 end;
 
+// Separate the generated channel header from the thought, including headers split across tokens.
+function TPasLLMModelInferenceInstance.TChatSession.GemmaThoughtDelta(const aToken:TPasLLMInt32;const aText:TPasLLMUTF8String):TPasLLMUTF8String;
+const Header='thought'#10;
+var Size:TPasLLMSizeInt;
+begin
+
+ if aToken=fOwner.fModel.fTokenizer.fStartOfThinkToken then begin
+  fGemmaThoughtHeaderLength:=0;
+  result:=MarkdownThinkBegin;
+  exit;
+ end;
+
+ if aToken=fOwner.fModel.fTokenizer.fEndOfThinkToken then begin
+
+  // Preserve an incomplete literal prefix and remove the template's final framing newline.
+  result:=copy(Header,1,Max(0,fGemmaThoughtHeaderLength));
+  fGemmaThoughtHeaderLength:=-1;
+  if assigned(fAssistantMessage) then begin
+   fAssistantMessage.fReasoningContent:=fAssistantMessage.fReasoningContent+result;
+   Size:=length(fAssistantMessage.fReasoningContent);
+   if (Size>0) and (fAssistantMessage.fReasoningContent[Size]=#10) then begin
+    SetLength(fAssistantMessage.fReasoningContent,Size-1);
+   end;
+  end;
+  result:=result+MarkdownThinkEnd;
+  exit;
+
+ end;
+
+ result:=aText;
+ if fThinking and (fGemmaThoughtHeaderLength>=0) then begin
+
+  // Hold only a matching prefix. Release ordinary text as soon as it differs.
+  result:=copy(Header,1,fGemmaThoughtHeaderLength)+result;
+  if (length(result)<length(Header)) and (copy(Header,1,length(result))=result) then begin
+   fGemmaThoughtHeaderLength:=length(result);
+   result:='';
+   exit;
+  end;
+
+  fGemmaThoughtHeaderLength:=-1;
+  if copy(result,1,length(Header))=Header then begin
+   Delete(result,1,length(Header));
+  end;
+
+ end;
+
+end;
+
+// Inkling frames both reasoning and ordinary text as model messages.
+procedure TPasLLMModelInferenceInstance.TChatSession.SetInklingThinking(const aThinking:boolean);
+begin
+
+ if fThinking=aThinking then begin
+  exit;
+ end;
+ fThinking:=aThinking;
+
+ if fUseMarkdownThinkTags and assigned(fOnOutput) then begin
+  if aThinking then begin
+   fOnOutput(self,MarkdownThinkBegin);
+  end else begin
+   fOnOutput(self,MarkdownThinkEnd);
+  end;
+ end;
+
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.RepeatedContinuation(out aPenalty:TPasLLMInt32):TPasLLMInt32;
+const MaxPeriod=128;
+      MinTokens=24;
+      ReentryTokens=8;
+      ReentryWindow=128;
+      InitialPenalty=4;
+      MaxPenalty=32;
+var Count,Available,Period,Required,Limit,Matched,Next,Best,First:TPasLLMInt32;
+
+ // Compare the current suffix to the tokens directly before a candidate continuation.
+ function MatchLength(const aNext,aLimit:TPasLLMInt32):TPasLLMInt32;
+ var Tail,Previous:TPasLLMInt32;
+ begin
+
+  Tail:=Count;
+  Previous:=aNext;
+  result:=0;
+  while result<aLimit do begin
+   dec(Tail);
+   dec(Previous);
+   if fTokenList.fTokens[Tail]<>fTokenList.fTokens[Previous] then begin
+    break;
+   end;
+   inc(result);
+  end;
+
+ end;
+
+begin
+
+ result:=-1;
+ aPenalty:=0;
+ Count:=fTokenList.Count;
+ Available:=Count-fRepetitionStart;
+ if (not fAvoidRepetitionLoops) or fInToolCall or (Available<MinTokens) then begin
+  exit;
+ end;
+
+ // At lag P, two periods of matching pairs establish three consecutive copies.
+ for Period:=1 to Min(MaxPeriod,Available div 3) do begin
+  Required:=Max(Period*2,MinTokens-Period);
+  Limit:=Min(Available-Period,Required+(MaxPenalty-InitialPenalty));
+  Matched:=MatchLength(Count-Period,Limit);
+
+  // Only the token that extends this exact suffix loses weight, progressively if it still wins.
+  if Matched>=Required then begin
+   fLoopEnd:=Count;
+   fLoopPeriod:=Period;
+   aPenalty:=InitialPenalty+(Matched-Required);
+   result:=fTokenList.fTokens[Count-Period];
+   exit;
+  end;
+
+ end;
+
+ // Check each phase of the last confirmed cycle when the answer starts to return to it.
+ if (fLoopPeriod>0) and (Count>fLoopEnd) and ((Count-fLoopEnd)<=ReentryWindow) then begin
+  First:=fLoopEnd-Max(3*fLoopPeriod,MinTokens);
+  Best:=ReentryTokens-1;
+  for Next:=fLoopEnd-fLoopPeriod to fLoopEnd-1 do begin
+   Limit:=Min(Min(Count-fLoopEnd,Next-First),MinTokens);
+   Matched:=MatchLength(Next,Limit);
+
+   if Matched>Best then begin
+    Best:=Matched;
+    result:=fTokenList.fTokens[Next];
+    aPenalty:=InitialPenalty+(Matched-ReentryTokens);
+   end else if (Matched=Best) and (result>=0) and (result<>fTokenList.fTokens[Next]) then begin
+    // The matching fragment can lead to different tokens within this passage.
+    result:=-1;
+   end;
+
+  end;
+ end;
+
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.ProcessPromptTokens(const aTool:boolean);
+var Batch,Index:TPasLLMInt32;
+    StartTime:TPasLLMUInt64;
+begin
+
+ // The next token is pending. Leave the last prompt token for the next state to evaluate.
+ Batch:=1;
+ if fNextToken>=0 then begin
+
+  if (fPromptIndex>0) and (fPromptIndex<fCountPromptTokens) and (fPromptTokens[fPromptIndex-1]=fNextToken) then begin
+   Batch:=fOwner.PromptBatchCount(fCountPromptTokens-fPromptIndex,fCurrentPosition);
+   if fMaxSteps>0 then begin
+    Batch:=min(Batch,fMaxSteps-fCurrentStep);
+   end;
+  end;
+
+  StartTime:=GetCurrentTime;
+  if Batch>1 then begin
+   fOwner.ForwardTokens(copy(fPromptTokens,fPromptIndex-1,Batch),fCurrentPosition,[]);
+  end else begin
+   fOwner.Forward(fNextToken,fCurrentPosition,true);
+  end;
+
+  inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
+  inc(fPromptAccumulatedTokens,Batch);
+  inc(fCurrentPosition,Batch);
+  inc(fCurrentStep,Batch);
+
+ end;
+
+ // An exhausted tool turn returns to dispatch. An empty user prompt requests new input.
+ if fPromptIndex>=fCountPromptTokens then begin
+  if aTool then begin
+   SetState(TState.SetupToolPromptProcessing);
+  end else begin
+   SetState(TState.UserInput);
+  end;
+  exit;
+ end;
+
+ // Publish the consumed history and the one pending token before notifying the caller.
+ for Index:=1 to Batch do begin
+
+  fNextToken:=fPromptTokens[fPromptIndex];
+  inc(fPromptIndex);
+  fTokenList.Add(fNextToken);
+  fPreviousToken:=fNextToken;
+
+  if (not aTool) and (fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0) then begin
+   if fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken then begin
+    fOutputThinking:=true;
+   end else if fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken then begin
+    fOutputThinking:=false;
+   end;
+  end;
+
+ end;
+
+ if fPromptIndex=fCountPromptTokens then begin
+  if aTool then begin
+   SetState(TState.SetupToolPromptProcessing);
+  end else begin
+   SetState(TState.SetupAssistantAnswerGenerating);
+  end;
+ end;
+
+end;
+
 function TPasLLMModelInferenceInstance.TChatSession.Step:Boolean;
 var UserPrompt,RenderedPrompt:TPasLLMUTF8String;
-    Token:TPasLLMInt32;
+    StoreOutput:Boolean;
+    Token,LoopToken,LoopPenalty,Batch:TPasLLMInt32;
     StartTime:TPasLLMUInt64;
     Logits:PPasLLMFloatArray;
-    Output:TPasLLMUTF8String;
+    Output,DisplayOutput:TPasLLMUTF8String;
     Index:TPasLLMInt32;
+    Window,Budget:TPasLLMSizeInt;
     ToolCall:TToolCall;
     ToolResult:TToolResult;
     Tool:TTool;
@@ -21190,21 +9600,27 @@ begin
 
   TState.ProcessingPlaybackTokens:begin
 
-   // Process one playback token
+   // Replay one bounded part of the saved history per step.
 
    if fPlaybackPromptTokenIndex<fCountPlaybackPromptTokens then begin
 
-    Token:=fPlaybackPromptTokens[fPlaybackPromptTokenIndex];
-    inc(fPlaybackPromptTokenIndex);
-    
-    // Forward the model
-    StartTime:=GetCurrentTime;
-    fOwner.Forward(Token,fCurrentPosition,true);
-    inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
-    inc(fPromptAccumulatedTokens);
+    Batch:=fOwner.PromptBatchCount(fCountPlaybackPromptTokens-fPlaybackPromptTokenIndex,fCurrentPosition);
+    if fMaxSteps>0 then begin
+     Batch:=min(Batch,fMaxSteps-fCurrentStep);
+    end;
 
-    inc(fCurrentPosition);
-    inc(fCurrentStep);
+    StartTime:=GetCurrentTime;
+    if Batch>1 then begin
+     fOwner.ForwardTokens(copy(fPlaybackPromptTokens,fPlaybackPromptTokenIndex,Batch),fCurrentPosition,[]);
+    end else begin
+     fOwner.Forward(fPlaybackPromptTokens[fPlaybackPromptTokenIndex],fCurrentPosition,true);
+    end;
+    inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
+    inc(fPromptAccumulatedTokens,Batch);
+
+    inc(fPlaybackPromptTokenIndex,Batch);
+    inc(fCurrentPosition,Batch);
+    inc(fCurrentStep,Batch);
 
     if fPlaybackPromptTokenIndex<fCountPlaybackPromptTokens then begin
 
@@ -21334,14 +9750,29 @@ begin
   TState.SetupUserPromptProcessing:begin
 
    // Setup prompt processing
+   if assigned(fOwner.fLanguage) then begin
+    fOnlyLastMessage:=false;
+   end;
    RenderedPrompt:=RenderPromptWithTools(fOnlyLastMessage);
    fOnlyLastMessage:=true;
 // writeln(RenderedPrompt);
 
+   // ChatML templates supply the opening role token themselves.
    fCountPromptTokens:=0;
-   fOwner.fModel.fTokenizer.Encode(RenderedPrompt,true,false,fPromptTokens,fCountPromptTokens);
+   fOwner.fModel.fTokenizer.Encode(RenderedPrompt,fOwner.fModel.fTokenizer.fModelTemplate<>TPasLLMModelTemplate.CHATML,
+                                   false,fPromptTokens,fCountPromptTokens);
 
    fPromptIndex:=0;
+   if assigned(fOwner.fLanguage) then begin
+    // Reuse the evaluated conversation up to the first token changed by the checkpoint template.
+    fCurrentPosition:=fOwner.fLanguage.CommonPrefix(fPromptTokens,fCountPromptTokens-1);
+    fOwner.fLanguage.Seek(fCurrentPosition);
+    fTokenList.Clear;
+    while fPromptIndex<fCurrentPosition do begin
+     fTokenList.Add(fPromptTokens[fPromptIndex]);
+     inc(fPromptIndex);
+    end;
+   end;
    fLastSamplerOutput:=false;
    fAssistantMessage:=nil;
    fToolMessage:=nil;
@@ -21361,65 +9792,19 @@ begin
   /////////////////////////////////////////////////////////////////////////////////
 
   TState.ProcessingUserPromptToken:begin
-
-   // Process one user prompt token
-
-   if fNextToken>=0 then begin
-
-    Token:=fNextToken;
-
-    // Forward the model
-    StartTime:=GetCurrentTime;
-    fOwner.Forward(Token,fCurrentPosition,true);
-    inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
-    inc(fPromptAccumulatedTokens);
-
-    inc(fCurrentPosition);
-    inc(fCurrentStep);
-
-   end;
-
-   if fPromptIndex<fCountPromptTokens then begin
-
-    Token:=fPromptTokens[fPromptIndex];
-    inc(fPromptIndex);
-
-    if fPromptIndex>=fCountPromptTokens then begin
-     SetState(TState.SetupAssistantAnswerGenerating);
-    end;
-
-    fNextToken:=Token;
-
-    fTokenList.Add(fNextToken);
-
-    fPreviousToken:=fNextToken;
-
-    // Toggle the thinking state based on the current token
-    if (fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0) then begin
-     if fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken then begin
-      fOutputThinking:=true;
-     end else if fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken then begin
-      fOutputThinking:=false;
-     end;
-    end;
-
-    result:=true;
-
-   end else begin
-
-    SetState(TState.UserInput);
-    result:=true;
-
-   end;
-
+   ProcessPromptTokens(false);
+   result:=true;
   end;
 
   /////////////////////////////////////////////////////////////////////////////////
 
   TState.SetupAssistantAnswerGenerating:begin
 
+   fRepetitionStart:=fTokenList.Count;
+   fLoopPeriod:=0;
    fInToolCall:=false;
    fToolCallContent:='';
+   fGemmaThoughtHeaderLength:=-1;
 
    fAssistantMessage:=TMessage.Create('assistant','');
    try
@@ -21440,11 +9825,15 @@ begin
     if (fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0) then begin
      fPreviousToken:=fOwner.fModel.fTokenizer.fStartOfThinkToken;
      Output:=fOwner.fModel.fTokenizer.fVocab[fOwner.fModel.fTokenizer.fStartOfThinkToken];
-     if assigned(fAssistantMessage) then begin
+     if assigned(fAssistantMessage) and (not fSeparateReasoning) then begin
       fAssistantMessage.fContent:=fAssistantMessage.fContent+Output;
      end;
      if assigned(fOnOutput) then begin
-      fOnOutput(self,Output);
+      if fUseMarkdownThinkTags and (fOwner.fModel.fConfiguration.fArchitectureName='gemma4') then begin
+       fOnOutput(self,MarkdownThinkBegin);
+      end else begin
+       fOnOutput(self,Output);
+      end;
      end;
     end;
    end else begin
@@ -21481,7 +9870,8 @@ begin
     end;
 //  StartTime:=GetCurrentTime;
     fOwner.fSamplerPenalties.Apply(Logits);
-    fNextToken:=fOwner.fSampler.Sample(Logits);
+    LoopToken:=RepeatedContinuation(LoopPenalty);
+    fNextToken:=fOwner.fSampler.SampleWithLoopPenalty(Logits,LoopToken,LoopPenalty);
 //  writeln(fNextToken);
     fOwner.fSamplerPenalties.Accept(fNextToken);
     inc(fOutputAccumulatedTime,GetCurrentTime-StartTime);
@@ -21493,11 +9883,14 @@ begin
 
      // Check for end of stream tokens
      if TPasLLMTokenizer.TokenContains(fOwner.fModel.fConfiguration.fEndOfStreamToken,fNextToken) or
+        (fToolsEnabled and (fOwner.fModel.fConfiguration.fArchitectureName='gemma4') and
+         (fPendingToolCalls.Count>0) and (fNextToken=fOwner.fModel.fTokenizer.fToolResponseBeginToken)) or
         ((length(fOwner.fModel.fConfiguration.fEndOfStreamToken)=0) and
          (((fOwner.fModel.fTokenizer.fEOSToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fEOSToken)) or
           ((fOwner.fModel.fTokenizer.fEOTToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fEOTToken)))) then begin
 
-      if fThinking then begin
+      if fThinking and (not fSeparateReasoning) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0) and
+         (fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') then begin
 
        // Workaround for faulty thinking token handling
        fThinking:=false;
@@ -21513,6 +9906,14 @@ begin
       end else begin
 
        // End of turn, record assistant message and check for pending tool calls
+       if fThinking and (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop') then begin
+        SetInklingThinking(false);
+       end;
+
+       if fInToolCall then begin
+        FinishToolCall;
+       end;
+
        if assigned(fAssistantMessage) then begin
         fAssistantMessage.fContent:=fAssistantMessage.fContent+#10;
        end;
@@ -21523,11 +9924,6 @@ begin
        // Reset for next turn
        fAssistantMessage:=nil;
        fToolMessage:=nil;
-
-       if fInToolCall then begin
-        fInToolCall:=false;
-        AddToolCall(Trim(fToolCallContent));
-       end;
 
        // Check if we have pending tool calls
        if fPendingToolCalls.Count>0 then begin
@@ -21544,6 +9940,19 @@ begin
       // Decode and output the token
       Output:=fOwner.fModel.fTokenizer.SafeString(fOwner.fModel.fTokenizer.Decode(fPreviousOutput,Token,fNextToken));
       fPreviousOutput:=Copy(fPreviousOutput+Output,1,64);
+
+      // Inkling emits a role and a content kind before each answer or reasoning segment.
+      if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
+       if Output='<|content_thinking|>' then begin
+        SetInklingThinking(true);
+        Output:='';
+       end else if (Output='<|content_text|>') or (Output='<|end_message|>') then begin
+        SetInklingThinking(false);
+        Output:='';
+       end else if Output='<|message_model|>' then begin
+        Output:='';
+       end;
+      end;
 
       // Toggle the thinking state based on the current token
       if ((fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0)) and
@@ -21568,17 +9977,23 @@ begin
       end;
 
       // Tool call processing
-      if fToolsEnabled then begin
+      StoreOutput:=true;
+      if fToolsEnabled and (not fThinking) then begin
        if (fOwner.fModel.fTokenizer.fToolCallBeginToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallBeginToken) then begin
-        // Beginning of tool call, reset thinking state
+        if fInToolCall and (fOwner.fModel.fConfiguration.fArchitectureName='mistral3') then begin
+         FinishToolCall;
+        end;
+
+        // Keep the opening position until the complete call can be validated.
         fInToolCall:=true;
         fToolCallContent:='';
-       end else if (fOwner.fModel.fTokenizer.fToolCallEndToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallEndToken) then begin
-        // End of tool call, reset thinking state
-        if fInToolCall then begin
-         AddToolCall(Trim(fToolCallContent));
+        if assigned(fAssistantMessage) then begin
+         fToolCallStart:=length(fAssistantMessage.fContent);
         end;
-        fInToolCall:=false;
+       end else if (fOwner.fModel.fTokenizer.fToolCallEndToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallEndToken) then begin
+        if fInToolCall then begin
+         StoreOutput:=not FinishToolCall;
+        end;
        end else if fInToolCall then begin
         fToolCallContent:=fToolCallContent+Output;
        end;
@@ -21586,13 +10001,31 @@ begin
 
       if length(Output)>0 then begin
 
+       // Keep the native token for callbacks and use only the thought body in structured history.
+       if fOwner.fModel.fConfiguration.fArchitectureName='gemma4' then begin
+        DisplayOutput:=GemmaThoughtDelta(fNextToken,Output);
+       end else begin
+        DisplayOutput:=Output;
+       end;
+
        // Accumulate assistant output for message recording
-       if assigned(fAssistantMessage) then begin
-        fAssistantMessage.fContent:=fAssistantMessage.fContent+Output;
+       // Templates with a reasoning field supply the delimiters when rendering the history.
+       if assigned(fAssistantMessage) and StoreOutput and
+          ((not fSeparateReasoning) or ((fNextToken<>fOwner.fModel.fTokenizer.fStartOfThinkToken) and
+                                        (fNextToken<>fOwner.fModel.fTokenizer.fEndOfThinkToken))) then begin
+        if fThinking and (fSeparateReasoning or (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop')) then begin
+         fAssistantMessage.fReasoningContent:=fAssistantMessage.fReasoningContent+DisplayOutput;
+        end else begin
+         fAssistantMessage.fContent:=fAssistantMessage.fContent+Output;
+        end;
        end;
 
        if assigned(fOnOutput) then begin
-        fOnOutput(self,Output);
+        if not fUseMarkdownThinkTags then begin
+         fOnOutput(self,Output);
+        end else if DisplayOutput<>'' then begin
+         fOnOutput(self,DisplayOutput);
+        end;
        end;
 
        // Fire token generated event
@@ -21638,6 +10071,10 @@ begin
     if assigned(ToolCall) then begin
      try
       Tool:=FindTool(ToolCall.fName);
+      if assigned(Tool) and (not Tool.Enabled) then begin
+       Tool:=nil;
+      end;
+
       if assigned(Tool) and assigned(Tool.fOnFunctionCall) then begin
        ToolResult:=TToolResult.Create(ToolCall.fName,ToolCall.fID,'',false);
        try
@@ -21703,6 +10140,18 @@ begin
 
      try
 
+      // Share the available context between outstanding replies and leave room for framing and the answer.
+      if ToolResult.ToolName='websearch' then begin
+       Window:=fOwner.fModel.fConfiguration.fMaximumSequenceLength;
+       Budget:=Max(0,(Window-(Window div 4))-Max(0,fCurrentPosition-fUserTurnStart));
+       Index:=fMessages.Count;
+       while (Index>0) and (fMessages[Index-1].Role='tool') do begin
+        dec(Index);
+       end;
+       Budget:=Min(Window div 2,Budget div ((1+fToolResults.Count)+(fMessages.Count-Index)));
+       ToolResult.Content:=FitWebSearchResult(ToolResult.Content,Budget);
+      end;
+
       fToolMessage:=AddToolMessage(ToolResult.ToolName,ToolResult.ToolCallID,ToolResult.Content);
 
       if assigned(fOnSideTurn) then begin
@@ -21719,18 +10168,26 @@ begin
         fOnOutput(self,Output);
        end;
 
-       if assigned(fOnMessage) then begin
-        fOnMessage(self,fToolMessage);
-       end;
+      end;
 
+      // A checkpoint template can look back to the user request and group several tool replies.
+      // Render once after the last reply and reuse the same evaluated prefix as for a user turn.
+      if assigned(fOwner.fLanguage) then begin
+       if fToolResults.Count=0 then begin
+        SetState(TState.SetupUserPromptProcessing);
+       end;
+       result:=true;
+       exit;
       end;
 
       // Setup prompt processing
       RenderedPrompt:=RenderPromptWithTools(true);
 //    writeln(RenderedPrompt);
 
+      // The rendered tool turn carries the same ChatML role framing as a user turn.
       fCountPromptTokens:=0;
-      fOwner.fModel.fTokenizer.Encode(RenderedPrompt,true,false,fPromptTokens,fCountPromptTokens);
+      fOwner.fModel.fTokenizer.Encode(RenderedPrompt,fOwner.fModel.fTokenizer.fModelTemplate<>TPasLLMModelTemplate.CHATML,
+                                      false,fPromptTokens,fCountPromptTokens);
 
       fPromptIndex:=0;
       fLastSamplerOutput:=false;
@@ -21770,48 +10227,8 @@ begin
   /////////////////////////////////////////////////////////////////////////////////
 
   TState.ProcessingToolPromptToken:begin
-
-   // Process one user prompt token
-
-   if fNextToken>=0 then begin
-
-    Token:=fNextToken;
-
-    // Forward the model
-    StartTime:=GetCurrentTime;
-    fOwner.Forward(Token,fCurrentPosition,true);
-    inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
-    inc(fPromptAccumulatedTokens);
-
-    inc(fCurrentPosition);
-    inc(fCurrentStep);
-
-   end;
-
-   if fPromptIndex<fCountPromptTokens then begin
-
-    Token:=fPromptTokens[fPromptIndex];
-    inc(fPromptIndex);
-
-    if fPromptIndex>=fCountPromptTokens then begin
-     SetState(TState.SetupToolPromptProcessing);
-    end;
-
-    fNextToken:=Token;
-
-    fTokenList.Add(fNextToken);
-
-    fPreviousToken:=fNextToken;
-
-    result:=true;
-
-   end else begin
-
-    SetState(TState.SetupToolPromptProcessing);
-    result:=true;
-
-   end;
-
+   ProcessPromptTokens(true);
+   result:=true;
   end;
 
   /////////////////////////////////////////////////////////////////////////////////
@@ -22170,7 +10587,8 @@ var MessagesArray:TPasJSONItemArray;
     MessageObject:TPasJSONItemObject;
     TokenListArray:TPasJSONItemArray;
     Message:TMessage;
-    Index,Version,Token:TPasLLMInt32;
+    Index,Version:TPasLLMInt32;
+    Token:TPasLLMInt64;
 begin
  ClearMessages;
  
@@ -22225,23 +10643,25 @@ begin
   end;
  end;
 
-// Load token list if present
- if assigned(aJSONObject.Properties['token_list']) and (aJSONObject.Properties['token_list'] is TPasJSONItemArray) then begin
+ // Only restore IDs that the active model can replay. Older autosaves can contain another tokenizer's IDs.
+ fSavedHash:=StringToUInt64(TPasJSON.GetString(aJSONObject.Properties['model_hash'],''));
+ fPlaybackTokenList.Clear;
+ fSavedTokenList.Clear;
+
+ if assigned(fOwner) and (fSavedHash=fOwner.fModel.fHash) and
+    (aJSONObject.Properties['token_list'] is TPasJSONItemArray) then begin
   TokenListArray:=TPasJSONItemArray(aJSONObject.Properties['token_list']);
-  fPlaybackTokenList.Clear;
-  fSavedTokenList.Clear;
   for Index:=0 to TokenListArray.Count-1 do begin
-   Token:=TPasJSON.GetInt64(TokenListArray.Items[Index],0);
+   Token:=TPasJSON.GetInt64(TokenListArray.Items[Index],-1);
+   if (Token<0) or (Token>=fOwner.fModel.fConfiguration.fVocabularySize) then begin
+    fPlaybackTokenList.Clear;
+    fSavedTokenList.Clear;
+    break;
+   end;
    fPlaybackTokenList.Add(Token);
    fSavedTokenList.Add(Token);
   end;
- end else begin
-  fPlaybackTokenList.Clear; 
-  fSavedTokenList.Clear;
  end;
-
- // Load saved hash for model compatibility check
- fSavedHash:=StringToUInt64(TPasJSON.GetString(aJSONObject.Properties['model_hash'],''));
 
  // Prepare session for continuation if needed
  PrepareSessionContinuation;
@@ -22400,13 +10820,13 @@ begin
   
   if assigned(fOnOutput) then begin
    
-   Str((fPromptAccumulatedTokens/(fPromptAccumulatedTime*1e-6)):0:2,Output); // Format the achieved tokens per second
+   Str(GetPromptTokensPerSecond:0:2,Output);
    fOnOutput(self,'Achieved prompt tokens per second: '+Output+#10); // Print achieved tokens per second
    
-   Str((fOutputAccumulatedTokens/(fOutputAccumulatedTime*1e-6)):0:2,Output); // Format the achieved tokens per second
+   Str(GetOutputTokensPerSecond:0:2,Output);
    fOnOutput(self,'Achieved output tokens per second: '+Output+#10); // Print achieved tokens per second
    
-   Str(((fPromptAccumulatedTokens+fOutputAccumulatedTokens)/(Max(1,(fPromptAccumulatedTime+fOutputAccumulatedTime)*1e-6))):0:2,Output); // Format the total achieved tokens per second
+   Str(GetTokensPerSecond:0:2,Output);
    fOnOutput(self,'Achieved total tokens per second: '+Output+#10); // Print total achieved tokens per second
 
    if assigned(fOnSideTurn) then begin
@@ -22441,11 +10861,13 @@ begin
  result:='';
  
  if not assigned(fChatTemplate) then begin
-  fChatTemplate:=TPinjaChatTemplate.Create(fOwner.fModel.fTokenizer.fChatTemplate,'','');
+  fChatTemplate:=PasLLMOpenChatTemplate(fOwner.fModel.fTokenizer.fChatTemplate);
  end;
  
  ChatTemplateInputs:=TPinjaChatTemplateInputs.Create;
  try
+  ChatTemplateInputs.BosToken:=fOwner.fModel.fConfiguration.fBOSToken;
+  ChatTemplateInputs.EosToken:=fOwner.fModel.fConfiguration.fEOSToken;
 
   JSONTools:=TPasJSONItemArray.Create;
   try
@@ -22461,6 +10883,7 @@ begin
        JSONToolFunction:=TPasJSONItemObject.Create;
        try
         JSONToolFunction.Add('name',TPasJSONItemString.Create(Tool.fName));
+        JSONToolFunction.Add('parameters',Tool.ParameterSchema);
         if length(Tool.fDescription)>0 then begin
          JSONToolFunction.Add('description',TPasJSONItemString.Create(Tool.fDescription));
         end;
@@ -22530,6 +10953,9 @@ begin
      try
       JSONMessage.Add('role',TPasJSONItemString.Create(Message.Role));
       JSONMessage.Add('content',TPasJSONItemString.Create(Message.Content));
+      if Message.ReasoningContent<>'' then begin
+       JSONMessage.Add('reasoning_content',TPasJSONItemString.Create(Message.ReasoningContent));
+      end;
 
       if length(Message.ToolName)>0 then begin
        JSONMessage.Add('name',TPasJSONItemString.Create(Message.ToolName));
@@ -22570,7 +10996,7 @@ begin
      ChatTemplateInputs.Tools:=fAvailableTools.Clone;
     end;
 
-    result:=fChatTemplate.Apply(ChatTemplateInputs);
+    result:=PasLLMRenderChatTemplate(fChatTemplate,ChatTemplateInputs);
 
    finally
     FreeAndNil(JSONMessages);
@@ -22586,36 +11012,207 @@ begin
 
 end;
 
-procedure TPasLLMModelInferenceInstance.TChatSession.AddToolCall(const aContent:TPasLLMUTF8String); // Parse and process tool calls from model output
-var JSONItem,JSONItemArrayItem:TPasJSONItem;
-    JSONItemArray:TPasJSONItemArray;
-    Index:TPasLLMSizeInt;
-    ToolCall:TToolCall;
+function TPasLLMModelInferenceInstance.TChatSession.FitWebSearchResult(const aContent:TPasLLMUTF8String;const aBudget:TPasLLMSizeInt):TPasLLMUTF8String;
+var Parsed:TPasJSONItem;
+    Search,Compact,Source,Hit:TPasJSONItemObject;
+    Sources,Hits:TPasJSONItemArray;
+    Tokens:TPasLLMInt32DynamicArray;
+    Count,SourceCount,ExcerptSize,Index:TPasLLMSizeInt;
+
+ function Fits(const aText:TPasLLMUTF8String):boolean;
+ begin
+  if length(aText)<=aBudget then begin
+   result:=true;
+   exit;
+  end;
+
+  fOwner.fModel.fTokenizer.Encode(aText,false,false,Tokens,Count);
+  result:=Count<=aBudget;
+ end;
+
+ // Keep both ends of a snippet, including forecast tables and dates at its end.
+ function Excerpt(const aText:TPasLLMUTF8String):TPasLLMUTF8String;
+ var Left,Right:TPasLLMSizeInt;
+ begin
+  if length(aText)<=ExcerptSize then begin
+   result:=aText;
+   exit;
+  end;
+
+  Left:=ExcerptSize div 2;
+  while (Left>0) and ((ord(aText[Left+1]) and $c0)=$80) do begin
+   dec(Left);
+  end;
+
+  Right:=(length(aText)-Left)+1;
+  while (Right<=length(aText)) and ((ord(aText[Right]) and $c0)=$80) do begin
+   inc(Right);
+  end;
+
+  result:=copy(aText,1,Left)+' […] '+copy(aText,Right,Left);
+ end;
+
+ procedure AddExcerpt(const aFrom,aTo:TPasJSONItemObject;const aKey:TPasLLMUTF8String);
+ var Item:TPasJSONItem;
+ begin
+  Item:=aFrom.Properties[aKey];
+  if Item is TPasJSONItemString then begin
+   aTo.Add(aKey,TPasJSONItemString.Create(Excerpt(TPasJSON.GetString(Item))));
+  end;
+ end;
+
 begin
- JSONItem:=TPasJSON.Parse(aContent);
+
+ result:=aContent;
+ if Fits(result) then begin
+  exit;
+ end;
+
+ // Only search-provider responses with a ranked result list have this representation.
  try
-  if assigned(JSONItem) then begin
-   if JSONItem is TPasJSONItemArray then begin
-    JSONItemArray:=TPasJSONItemArray(JSONItem);
-    for Index:=0 to JSONItemArray.Count-1 do begin
-     JSONItemArrayItem:=JSONItemArray.Items[Index];
-     if assigned(JSONItemArrayItem) and (JSONItemArrayItem is TPasJSONItemObject) then begin
-      ToolCall:=TToolCall.Create(TPasJSONItemObject(JSONItemArrayItem));
-      if assigned(ToolCall) then begin
-       fPendingToolCalls.Add(ToolCall);
+  Parsed:=TPasJSON.Parse(aContent,[],TPasJSONEncoding.UTF8);
+ except
+  on EPasJSONSyntaxError do begin
+   exit;
+  end;
+ end;
+ try
+  if not (Parsed is TPasJSONItemObject) then begin
+   exit;
+  end;
+  Search:=TPasJSONItemObject(Parsed);
+  if not (Search.Properties['results'] is TPasJSONItemArray) then begin
+   exit;
+  end;
+
+  Sources:=TPasJSONItemArray(Search.Properties['results']);
+  SourceCount:=Min(5,Sources.Count);
+  ExcerptSize:=Min(2048,Max(32,aBudget));
+  repeat
+
+   // Preserve the ranking and complete citation URLs. Omit transport metadata.
+   Compact:=TPasJSONItemObject.Create;
+   try
+    AddExcerpt(Search,Compact,'query');
+    AddExcerpt(Search,Compact,'answer');
+    Hits:=TPasJSONItemArray.Create;
+    Compact.Add('results',Hits);
+    for Index:=0 to SourceCount-1 do begin
+     if Sources.Items[Index] is TPasJSONItemObject then begin
+      Source:=TPasJSONItemObject(Sources.Items[Index]);
+      Hit:=TPasJSONItemObject.Create;
+      Hits.Add(Hit);
+      AddExcerpt(Source,Hit,'title');
+      if Source.Properties['url'] is TPasJSONItemString then begin
+       Hit.Add('url',Source.Properties['url'].Clone);
       end;
+      AddExcerpt(Source,Hit,'published_date');
+      AddExcerpt(Source,Hit,'content');
      end;
     end;
-   end else if JSONItem is TPasJSONItemObject then begin
-    ToolCall:=TToolCall.Create(TPasJSONItemObject(JSONItem));
-    if assigned(ToolCall) then begin
-     fPendingToolCalls.Add(ToolCall);
-    end;
+    result:=TPasJSON.Stringify(Compact);
+   finally
+    FreeAndNil(Compact);
    end;
+
+   if Fits(result) then begin
+    exit;
+   end;
+   // Keep the highest-ranked evidence legible before shortening every source.
+   if SourceCount>2 then begin
+    dec(SourceCount);
+   end else if ExcerptSize>128 then begin
+    ExcerptSize:=ExcerptSize div 2;
+   end else if SourceCount>0 then begin
+    dec(SourceCount);
+   end else begin
+    result:='';
+    exit;
+   end;
+
+  until false;
+ finally
+  FreeAndNil(Parsed);
+ end;
+
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.FinishToolCall:Boolean;
+var Content:TPasLLMUTF8String;
+    JSONItem:TPasJSONItem;
+    Index:TPasLLMSizeInt;
+
+ procedure Queue(const aItem:TPasJSONItem);
+ var Call:TToolCall;
+ begin
+
+  if not (aItem is TPasJSONItemObject) then begin
+   exit;
+  end;
+  Call:=TToolCall.Create(aItem);
+  try
+   if Call.Name='' then begin
+    exit;
+   end;
+
+   // The message owns its copy after the dispatcher consumes the queued call.
+   if assigned(fAssistantMessage) then begin
+    fAssistantMessage.AddToolCall(TToolCall.Create(aItem));
+   end;
+   fPendingToolCalls.Add(Call);
+   Call:=nil;
+   result:=true;
+  finally
+   FreeAndNil(Call);
+  end;
+
+ end;
+
+begin
+
+ result:=false;
+ fInToolCall:=false;
+ fRepetitionStart:=fTokenList.Count;
+ fLoopPeriod:=0;
+ Content:=Trim(fToolCallContent);
+ fToolCallContent:='';
+ if Content='' then begin
+  exit;
+ end;
+
+ if Content[1]='<' then begin
+  JSONItem:=PasLLMParseQwenToolCall(Content);
+ end else if fOwner.fModel.fConfiguration.fArchitectureName='mistral3' then begin
+  JSONItem:=PasLLMParseTaggedToolCall(Content,false);
+ end else if fOwner.fModel.fConfiguration.fArchitectureName='gemma4' then begin
+  JSONItem:=PasLLMParseTaggedToolCall(Content,true);
+ end else begin
+  try
+   JSONItem:=TPasJSON.Parse(Content,[TPasJSONModeFlag.Comments],TPasJSONEncoding.UTF8);
+  except
+   on EPasJSONSyntaxError do begin
+    exit;
+   end;
+  end;
+ end;
+
+ try
+  if JSONItem is TPasJSONItemArray then begin
+   for Index:=0 to TPasJSONItemArray(JSONItem).Count-1 do begin
+    Queue(TPasJSONItemArray(JSONItem).Items[Index]);
+   end;
+  end else begin
+   Queue(JSONItem);
+  end;
+
+  // Valid calls are rendered from tool_calls. Keep unrecognized text in the answer.
+  if result and assigned(fAssistantMessage) then begin
+   SetLength(fAssistantMessage.fContent,fToolCallStart);
   end;
  finally
   FreeAndNil(JSONItem);
  end;
+
 end;
 
 procedure TPasLLMModelInferenceInstance.TChatSession.AddToolResultMessage(const aToolResult:TToolResult);
@@ -22738,9 +11335,16 @@ begin
 
   end;
 
+  // An immediate autosave needs the entire newly tokenized history, including both assistant channels.
+  for TokenIndex:=0 to fCountPlaybackPromptTokens-1 do begin
+   fTokenList.Add(fPlaybackPromptTokens[TokenIndex]);
+  end;
+
  end;
 
  // Simple setup after replaying all messages
+ fRepetitionStart:=fTokenList.Count;
+ fLoopPeriod:=0;
  fPromptIndex:=0;
  fCurrentPosition:=0;
  fNextToken:=0;
@@ -22761,6 +11365,7 @@ end;
 { TPasLLMModelInferenceInstance }
 
 constructor TPasLLMModelInferenceInstance.Create(const aModel:TPasLLMModel;const aSeed:TPasLLMUInt64);
+var LayerIndex,ExpertIndex:TPasLLMSizeInt;
 begin
  inherited Create; // Call the inherited constructor
 
@@ -22773,6 +11378,45 @@ begin
  fSamplerPenalties:=TPasLLMSamplerPenalties.Create(fPasLLM,fModel.fConfiguration); // Create the sampler penalties instance
 
  fSampler:=TPasLLMSampler.Create(self); // Create the sampler instance
+
+ // Graph of the forward pass with its backend
+ fGraph:=TPasLLMGraph.Create;
+ if assigned(fModel.fLanguageFile) then begin
+  fLanguage:=TPasLLMLanguageSession.Create(fModel.fLanguageFile,fModel.fConfiguration.fDim,fModel.fConfiguration.fMaximumSequenceLength);
+ end;
+ SelectBackend(fPasLLM.fBackendType);
+
+ // Initialize per-instance graph inputs and outputs.
+ fGraphTokens:=nil;
+ SetLength(fGraphTokens,1);
+//fUseGraph:=true;
+ fGraphReferenceBackend:=nil;
+ fGraphCompareReport:=TStringList.Create;
+ fAllLogits:=nil;
+ fHiddenStates:=nil;
+ fCountHiddenStates:=0;
+ fCausalAttention:=true;
+ fOnLogitMask:=nil;
+
+ // Expert weights regrouped per layer for the expert MatMuls of the graph
+ fGraphExperts1:=nil;
+ fGraphExperts2:=nil;
+ fGraphExperts3:=nil;
+ if (fModel.fConfiguration.fCountExperts>1) and (length(fModel.fWeights.fW1)>=fModel.fConfiguration.fCountExperts) then begin
+  SetLength(fGraphExperts1,fModel.fConfiguration.fCountLayers);
+  SetLength(fGraphExperts2,fModel.fConfiguration.fCountLayers);
+  SetLength(fGraphExperts3,fModel.fConfiguration.fCountLayers);
+  for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
+   SetLength(fGraphExperts1[LayerIndex],fModel.fConfiguration.fCountExperts);
+   SetLength(fGraphExperts2[LayerIndex],fModel.fConfiguration.fCountExperts);
+   SetLength(fGraphExperts3[LayerIndex],fModel.fConfiguration.fCountExperts);
+   for ExpertIndex:=0 to fModel.fConfiguration.fCountExperts-1 do begin
+    fGraphExperts1[LayerIndex][ExpertIndex]:=fModel.fWeights.fW1[ExpertIndex][LayerIndex];
+    fGraphExperts2[LayerIndex][ExpertIndex]:=fModel.fWeights.fW2[ExpertIndex][LayerIndex];
+    fGraphExperts3[LayerIndex][ExpertIndex]:=fModel.fWeights.fW3[ExpertIndex][LayerIndex];
+   end;
+  end;
+ end;
 
  if assigned(fPasLLM.fPasMPInstance) then begin
   fJobManager:=nil;//TPasLLMJobManager.Create(self);
@@ -22798,10 +11442,23 @@ end;
 
 destructor TPasLLMModelInferenceInstance.Destroy;
 begin
+ FreeAndNil(fLanguage);
  if assigned(fJobManager) then begin
   fJobManager.Shutdown;
   FreeAndNil(fJobManager);
  end;
+ FreeAndNil(fGraphExecutor);
+ FreeAndNil(fGraphHostBackend);
+ FreeAndNil(fGraphReferenceBackend);
+ FreeAndNil(fGraphCompareReport);
+ FreeAndNil(fGraphBackend);
+ FreeAndNil(fGraph);
+ fGraphTokens:=nil;
+ fGraphExperts1:=nil;
+ fGraphExperts2:=nil;
+ fGraphExperts3:=nil;
+ fAllLogits:=nil;
+ fHiddenStates:=nil;
  FreeAndNil(fSampler);
  FreeAndNil(fSamplerPenalties);
  FreeAndNil(fRunState);
@@ -22860,6 +11517,9 @@ end;
 
 procedure TPasLLMModelInferenceInstance.Reset;
 begin
+ if assigned(fLanguage) then begin
+  fLanguage.Reset;
+ end;
  fRunState.Reset;
 end;
 
@@ -22922,1522 +11582,100 @@ begin
 
 end;
 
+// The implementations behind these methods live in PasLLM.Backend.CPU
 class procedure TPasLLMModelInferenceInstance.CachedRoPEPrepare(const aSinusCosinusVector:PPasLLMFloatArray;const aHeadDim,aPosition:TPasLLMInt32;const aTheta:TPasLLMFloat;const aRotaryDim:TPasLLMInt32);
-var Index:TPasLLMInt32;
-    Frequency,Value,Cosinus,Sinus:TPasLLMFloat;
 begin
-
- // Loop through the vector in steps of 2 to apply the rotary positional encoding
- Index:=0;
- while Index<aHeadDim do begin
-
-  // Calculate the frequency based on the head dimension and rotary dimension
-  if Index>=aRotaryDim then begin
-   Frequency:=0.0;
-  end else begin
-   Frequency:=Power(aTheta,-(Index/aRotaryDim));
-  end;
-
-  // Calculate the value based on the position and frequency
-  Value:=aPosition*Frequency;
-
-  // Calculate the sine and cosine of the value
-  SinCos(Value,Sinus,Cosinus);
-
-  // Store sinus and cosinus values
-  aSinusCosinusVector^[Index]:=Sinus;
-  aSinusCosinusVector^[Index+1]:=Cosinus;
-
-  inc(Index,2);
-
- end;
-
+ PasLLM.Backend.CPU.CachedRoPEPrepare(aSinusCosinusVector,aHeadDim,aPosition,aTheta,aRotaryDim);
 end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64CachedRoPESingleHeadInterleaved(const aVector,aRoPECache:PPasLLMFloatArray;const aHeadDim,aRotaryDim:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  test r8d, r8d
-  jle @LBB0_9
-  mov eax, r8d
-  cmp r8d, 15
-  jae @LBB0_3
-  xor r8d, r8d
-  jmp @LBB0_8
-@LBB0_3:
-  lea r8, [4*rax - 4]
-  and r8, -8
-  lea r9, [rcx + r8]
-  add r9, 8
-  add r8, rdx
-  add r8, 8
-  cmp rcx, r8
-  setb r8b
-  cmp rdx, r9
-  setb r9b
-  test r8b, r9b
-  je @LBB0_5
-  xor r8d, r8d
-  jmp @LBB0_8
-@LBB0_5:
-  lea r9, [rax - 1]
-  shr r9, 1
-  inc r9
-  mov r10, r9
-  and r10, -8
-  lea r8, [r10 + r10]
-  xor r11d, r11d
-@LBB0_6:
-  vmovups ymm0, yword ptr [rdx + 8*r11]
-  vmovups ymm1, yword ptr [rdx + 8*r11 + 32]
-  vshufps ymm2, ymm0, ymm1, 136
-  vpermpd ymm2, ymm2, 216
-  vshufps ymm0, ymm0, ymm1, 221
-  vpermpd ymm0, ymm0, 216
-  vmovups ymm1, yword ptr [rcx + 8*r11]
-  vmovups ymm3, yword ptr [rcx + 8*r11 + 32]
-  vshufps ymm4, ymm1, ymm3, 136
-  vpermpd ymm4, ymm4, 216
-  vshufps ymm1, ymm1, ymm3, 221
-  vpermpd ymm1, ymm1, 216
-  vmulps ymm3, ymm4, ymm0
-  vmulps ymm5, ymm1, ymm2
-  vsubps ymm3, ymm3, ymm5
-  vmulps ymm2, ymm4, ymm2
-  vmulps ymm0, ymm1, ymm0
-  vaddps ymm0, ymm0, ymm2
-  vunpckhps ymm1, ymm3, ymm0
-  vunpcklps ymm0, ymm3, ymm0
-  vperm2f128 ymm2, ymm0, ymm1, 49
-  vperm2f128 ymm0, ymm0, ymm1, 32
-  vmovups yword ptr [rcx + 8*r11], ymm0
-  vmovups yword ptr [rcx + 8*r11 + 32], ymm2
-  add r11, 8
-  cmp r10, r11
-  jne @LBB0_6
-  cmp r9, r10
-  je @LBB0_9
-@LBB0_8:
-  vmovss xmm0, dword ptr [rdx + 4*r8]
-  vmovss xmm1, dword ptr [rdx + 4*r8 + 4]
-  vmovss xmm2, dword ptr [rcx + 4*r8]
-  vmovss xmm3, dword ptr [rcx + 4*r8 + 4]
-  vmulss xmm4, xmm2, xmm1
-  vmulss xmm5, xmm3, xmm0
-  vsubss xmm4, xmm4, xmm5
-  vmovss dword ptr [rcx + 4*r8], xmm4
-  vmulss xmm0, xmm2, xmm0
-  vmulss xmm1, xmm3, xmm1
-  vaddss xmm0, xmm1, xmm0
-  vmovss dword ptr [rcx + 4*r8 + 4], xmm0
-  add r8, 2
-  cmp r8, rax
-  jb @LBB0_8
-@LBB0_9:
-  vzeroupper
-end;
-{$endif}
 
 class procedure TPasLLMModelInferenceInstance.CachedRoPESingleHeadInterleaved(const aVector,aRoPECache:PPasLLMFloatArray;const aHeadDim,aRotaryDim:TPasLLMInt32);
-var Index:TPasLLMInt32;
-    Cosinus,Sinus,v0,v1:TPasLLMFloat;
 begin
-
- // Loop through the vector in steps of 2 to apply the rotary positional encoding
- Index:=0;
- while Index<aHeadDim do begin
-
-  // Get the sine and cosine values from the RoPE cache
-  Sinus:=aRoPECache^[Index];
-  Cosinus:=aRoPECache^[Index+1];
-
-  // Get the next two values from the vector
-  v0:=aVector^[Index];
-  v1:=aVector^[Index+1];
-
-  // Rotate the vector using the sine and cosine values and store the results back in the vector
-  aVector^[Index]:=(v0*Cosinus)-(v1*Sinus);
-  aVector^[Index+1]:=(v0*Sinus)+(v1*Cosinus);
-
-  inc(Index,2);
-
- end;
-
+ PasLLM.Backend.CPU.CachedRoPESingleHeadInterleaved(aVector,aRoPECache,aHeadDim,aRotaryDim);
 end;
-
-{$ifdef cpuamd64}
-// Needs AVX2
-procedure AMD64CachedRoPESingleHeadNonInterleaved(const aVector,aRoPECache:PPasLLMFloatArray;const aHeadDim,aRotaryDim:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  sar r8d, 1
-  test r8d, r8d
-  jle @LBB0_9
-  mov eax, r8d
-  lea r9, [rcx + 4*rax]
-  cmp r8d, 8
-  jae @LBB0_3
-  xor r8d, r8d
-@LBB0_8:
-  vmovss xmm0, dword ptr [rdx + 8*r8]
-  vmovss xmm1, dword ptr [rdx + 8*r8 + 4]
-  vmovss xmm2, dword ptr [rcx + 4*r8]
-  vmovss xmm3, dword ptr [r9 + 4*r8]
-  vmulss xmm4, xmm2, xmm1
-  vmulss xmm5, xmm3, xmm0
-  vsubss xmm4, xmm4, xmm5
-  vmovss dword ptr [rcx + 4*r8], xmm4
-  vmulss xmm0, xmm2, xmm0
-  vmulss xmm1, xmm3, xmm1
-  vaddss xmm0, xmm1, xmm0
-  vmovss dword ptr [r9 + 4*r8], xmm0
-  inc r8
-  cmp rax, r8
-  jne @LBB0_8
-@LBB0_9:
-  vzeroupper
-  jmp @Exit
-@LBB0_3:
-  push rsi
-  push rbx
-  lea r8, [rcx + 8*rax]
-  lea r10, [rdx + 8*rax]
-  cmp r9, r10
-  setb bl
-  cmp rdx, r8
-  setb sil
-  cmp rcx, r10
-  setb r10b
-  cmp rdx, r9
-  setb r11b
-  xor r8d, r8d
-  test bl, sil
-  pop rbx
-  pop rsi
-  jne @LBB0_8
-  and r10b, r11b
-  jne @LBB0_8
-  mov r8d, eax
-  and r8d, 2147483640
-  lea r10d, [rax + rax]
-  and r10d, -16
-  xor r11d, r11d
-@LBB0_6:
-  vmovups ymm0, yword ptr [rdx + 4*r11]
-  vmovups ymm1, yword ptr [rdx + 4*r11 + 32]
-  vshufps ymm2, ymm0, ymm1, 136
-  vpermpd ymm2, ymm2, 216
-  vshufps ymm0, ymm0, ymm1, 221
-  vpermpd ymm0, ymm0, 216
-  vmovups ymm1, yword ptr [rcx + 2*r11]
-  vmovups ymm3, yword ptr [r9 + 2*r11]
-  vmulps ymm4, ymm1, ymm0
-  vmulps ymm5, ymm3, ymm2
-  vsubps ymm4, ymm4, ymm5
-  vmovups yword ptr [rcx + 2*r11], ymm4
-  vmulps ymm1, ymm1, ymm2
-  vmulps ymm0, ymm3, ymm0
-  vaddps ymm0, ymm0, ymm1
-  vmovups yword ptr [r9 + 2*r11], ymm0
-  add r11, 16
-  cmp r10, r11
-  jne @LBB0_6
-  cmp r8d, eax
-  jne @LBB0_8
-  jmp @LBB0_9
-@Exit:
-end;
-{$endif}
 
 class procedure TPasLLMModelInferenceInstance.CachedRoPESingleHeadNonInterleaved(const aVector,aRoPECache:PPasLLMFloatArray;const aHeadDim,aRotaryDim:TPasLLMInt32);
-var HalfDim,Index,RotaryIndex:TPasLLMInt32;
-    Cosinus,Sinus,v0,v1:TPasLLMFloat;
 begin
-
- // Calculate the half dimension for non-interleaved RoPE
- HalfDim:=aHeadDim shr 1;
-
- // Loop through the vector to apply the rotary positional encoding
- for Index:=0 to HalfDim-1 do begin
-
-  // Calculate the rotary index based on the current index
-  RotaryIndex:=Index shl 1;
-
-  // Get the sine and cosine values from the RoPE cache
-  Sinus:=aRoPECache^[RotaryIndex];
-  Cosinus:=aRoPECache^[RotaryIndex+1];
-
-  // Get the next two values from the vector
-  v0:=aVector^[Index];
-  v1:=aVector^[Index+HalfDim];
-
-  // Rotate the vector using the sine and cosine values and store the results back in the vector
-  aVector^[Index]:=(v0*Cosinus)-(v1*Sinus);
-  aVector^[Index+HalfDim]:=(v0*Sinus)+(v1*Cosinus);
-
- end;
-
+ PasLLM.Backend.CPU.CachedRoPESingleHeadNonInterleaved(aVector,aRoPECache,aHeadDim,aRotaryDim);
 end;
 
 class procedure TPasLLMModelInferenceInstance.CachedRoPESingleHead(const aVector,aRoPECache:PPasLLMFloatArray;const aHeadDim,aRotaryDim:TPasLLMInt32;const aNonInterleaved:Boolean);
 begin
- if aNonInterleaved then begin
- {$if defined(cpuamd64)}
-  if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-   AMD64CachedRoPESingleHeadNonInterleaved(aVector,aRoPECache,aHeadDim,aRotaryDim);
-  end else{$ifend}begin
-   CachedRoPESingleHeadNonInterleaved(aVector,aRoPECache,aHeadDim,aRotaryDim);
-  end; 
- end else begin
- {$if defined(cpuamd64)}
-  if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-   AMD64CachedRoPESingleHeadInterleaved(aVector,aRoPECache,aHeadDim,aRotaryDim);
-  end else{$ifend}begin
-   CachedRoPESingleHeadInterleaved(aVector,aRoPECache,aHeadDim,aRotaryDim);
-  end;
- end;
+ PasLLM.Backend.CPU.CachedRoPESingleHead(aVector,aRoPECache,aHeadDim,aRotaryDim,aNonInterleaved);
 end;
-
-// Applies Rotary Positional Encoding (RoPE) to the vector aVec based on the given parameters
-// aCountHeads: Count of heads, aHeadDim: Head dimension for RoPE,
-// aPosition: Position in the sequence, aTheta: Frequency scaling factor, aRotaryDim: Rotary dimension
-// The function modifies the vector in place by applying the RoPE transformation
-// The transformation involves calculating sine and cosine values based on the position and frequency,
-// and then rotating the vector elements accordingly.
-// The vector is expected to have a length that is a multiple of 2, as it processes pairs of elements at a time.
 
 class procedure TPasLLMModelInferenceInstance.CachedRoPEMultiHeads(const aVector,aRoPECache:PPasLLMFloatArray;const aCountHeads,aHeadDim,aRotaryDim:TPasLLMInt32;const aNonInterleaved:Boolean);
-var Index:TPasLLMSizeInt;
 begin
- for Index:=0 to aCountHeads-1 do begin
-  CachedRoPESingleHead(@aVector^[Index*aHeadDim],@aRoPECache^[0],aHeadDim,aRotaryDim,aNonInterleaved);
- end;
+ PasLLM.Backend.CPU.CachedRoPEMultiHeads(aVector,aRoPECache,aCountHeads,aHeadDim,aRotaryDim,aNonInterleaved);
 end;
 
-{$ifdef cpuamd64}
-procedure AMD64Attention(const aXOut,aAttH,aQH,aKH,aVH:PPasLLMFloatArray;const aHeadDim,aKVDim,aKVLen:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI1_0:TPasLLMUInt32=TPasLLMUInt32($ff800000);
-      LCPI1_1:TPasLLMUInt32=TPasLLMUInt32($c0400000); 
-      LCPI1_2:TPasLLMUInt32=TPasLLMUInt32($bf000000); 
-      LCPI1_3:TPasLLMUInt32=TPasLLMUInt32($3f800000); 
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push r15
-  push r14
-  push r13
-  push r12
-  push rsi
-  push rdi
-  push rbp
-  push rbx
-  sub rsp, 168
-  vmovaps dqword ptr [rsp + 144], xmm10
-  vmovaps dqword ptr [rsp + 128], xmm9
-  vmovaps dqword ptr [rsp + 112], xmm8
-  vmovaps dqword ptr [rsp + 96], xmm7
-  vmovaps dqword ptr [rsp + 80], xmm6
-  mov rdi, rdx
-  mov edx, dword ptr [rsp + 296]
-  mov ebp, dword ptr [rsp + 280]
-  test edx, edx
-  jle @LBB1_16
-  mov eax, dword ptr [rsp + 288]
-  mov ebx, edx
-  movsxd rsi, eax
-  test ebp, ebp
-  mov qword ptr [rsp + 72], rcx
-  mov qword ptr [rsp + 48], rsi
-  jle @LBB1_19
-  vcvtsi2ss xmm0, xmm5, ebp
-  vrsqrtss xmm1, xmm0, xmm0
-  vmulss xmm0, xmm0, xmm1
-  vmulss xmm0, xmm0, xmm1
-  vaddss xmm0, xmm0, dword ptr [rip + LCPI1_1]
-  vmulss xmm1, xmm1, dword ptr [rip + LCPI1_2]
-  vmulss xmm0, xmm1, xmm0
-  mov eax, ebp
-  mov ecx, eax
-  and ecx, 2147483616
-  mov edx, eax
-  and edx, 2147483644
-  mov r10d, ebp
-  shr r10d, 5
-  and r10d, 67108863
-  shl r10, 7
-  lea r11, [r9 + 96]
-  lea r12, [4*rsi]
-  vmovss xmm6, dword ptr [rip + LCPI1_0]
-  xor r13d, r13d
-  vxorps xmm1, xmm1, xmm1
-  jmp @LBB1_4
-@LBB1_3:
-  vmulss xmm2, xmm2, xmm0
-  vmovss dword ptr [rdi + 4*r13], xmm2
-  vmaxss xmm6, xmm2, xmm6
-  inc r13
-  add r11, r12
-  add r9, r12
-  cmp r13, rbx
-  je @LBB1_44
-@LBB1_4:
-  cmp ebp, 4
-  jae @LBB1_6
-  vxorps xmm2, xmm2, xmm2
-  xor esi, esi
-  jmp @LBB1_15
-@LBB1_6:
-  cmp ebp, 32
-  jae @LBB1_8
-  vxorps xmm2, xmm2, xmm2
-  xor r14d, r14d
-  jmp @LBB1_12
-@LBB1_8:
-  vxorps xmm2, xmm2, xmm2
-  xor esi, esi
-  vxorps xmm3, xmm3, xmm3
-  vxorps xmm4, xmm4, xmm4
-  vxorps xmm5, xmm5, xmm5
-@LBB1_9:
-  vmovups ymm7, yword ptr [r11 + rsi - 96]
-  vmovups ymm8, yword ptr [r11 + rsi - 64]
-  vmovups ymm9, yword ptr [r11 + rsi - 32]
-  vmovups ymm10, yword ptr [r11 + rsi]
-  vmulps ymm7, ymm7, yword ptr [r8 + rsi]
-  vaddps ymm2, ymm7, ymm2
-  vmulps ymm7, ymm8, yword ptr [r8 + rsi + 32]
-  vaddps ymm3, ymm7, ymm3
-  vmulps ymm7, ymm9, yword ptr [r8 + rsi + 64]
-  vmulps ymm8, ymm10, yword ptr [r8 + rsi + 96]
-  vaddps ymm4, ymm7, ymm4
-  vaddps ymm5, ymm8, ymm5
-  sub rsi, -128
-  cmp r10, rsi
-  jne @LBB1_9
-  vaddps ymm2, ymm3, ymm2
-  vaddps ymm2, ymm4, ymm2
-  vaddps ymm2, ymm5, ymm2
-  vextractf128 xmm3, ymm2, 1
-  vaddps xmm2, xmm2, xmm3
-  vshufpd xmm3, xmm2, xmm2, 1
-  vaddps xmm2, xmm2, xmm3
-  vmovshdup xmm3, xmm2
-  vaddss xmm2, xmm2, xmm3
-  cmp ecx, eax
-  je @LBB1_3
-  mov r14, rcx
-  mov rsi, rcx
-  test al, 28
-  je @LBB1_15
-@LBB1_12:
-  vblendps xmm2, xmm1, xmm2, 1
-@LBB1_13:
-  vmovups xmm3, dqword ptr [r9 + 4*r14]
-  vmulps xmm3, xmm3, dqword ptr [r8 + 4*r14]
-  vaddps xmm2, xmm3, xmm2
-  add r14, 4
-  cmp rdx, r14
-  jne @LBB1_13
-  vshufpd xmm3, xmm2, xmm2, 1
-  vaddps xmm2, xmm2, xmm3
-  vmovshdup xmm3, xmm2
-  vaddss xmm2, xmm2, xmm3
-  mov rsi, rdx
-  cmp edx, eax
-  je @LBB1_3
-@LBB1_15:
-  vmovss xmm3, dword ptr [r9 + 4*rsi]
-  vmulss xmm3, xmm3, dword ptr [r8 + 4*rsi]
-  vaddss xmm2, xmm3, xmm2
-  inc rsi
-  cmp rax, rsi
-  jne @LBB1_15
-  jmp @LBB1_3
-@LBB1_16:
-  test ebp, ebp
-  jle @LBB1_80
-  mov eax, ebp
-  cmp ebp, 3
-  ja @LBB1_21
-  xor r9d, r9d
-  jmp @LBB1_32
-@LBB1_19:
-  cmp edx, 3
-  ja @LBB1_23
-  xor eax, eax
-  jmp @LBB1_42
-@LBB1_21:
-  cmp ebp, 32
-  jae @LBB1_25
-  xor r9d, r9d
-  jmp @LBB1_29
-@LBB1_23:
-  cmp edx, 32
-  jae @LBB1_33
-  xor eax, eax
-  jmp @LBB1_38
-@LBB1_25:
-  mov r9d, eax
-  and r9d, 2147483616
-  mov edx, eax
-  shr edx, 5
-  and edx, 67108863
-  shl rdx, 7
-  xor r8d, r8d
-  vxorps xmm0, xmm0, xmm0
-@LBB1_26:
-  vmovups yword ptr [rcx + r8], ymm0
-  vmovups yword ptr [rcx + r8 + 32], ymm0
-  vmovups yword ptr [rcx + r8 + 64], ymm0
-  vmovups yword ptr [rcx + r8 + 96], ymm0
-  sub r8, -128
-  cmp rdx, r8
-  jne @LBB1_26
-  cmp r9d, eax
-  je @LBB1_80
-  test al, 28
-  je @LBB1_32
-@LBB1_29:
-  mov rdx, r9
-  mov r9d, eax
-  and r9d, 2147483644
-  vxorps xmm0, xmm0, xmm0
-@LBB1_30:
-  vmovups dqword ptr [rcx + 4*rdx], xmm0
-  add rdx, 4
-  cmp r9, rdx
-  jne @LBB1_30
-  cmp r9d, eax
-  je @LBB1_80
-@LBB1_32:
-  mov dword ptr [rcx + 4*r9], 0
-  inc r9
-  cmp rax, r9
-  jne @LBB1_32
-  jmp @LBB1_80
-@LBB1_33:
-  mov eax, ebx
-  and eax, 2147483616
-  mov ecx, ebx
-  shr ecx, 5
-  and ecx, 67108863
-  shl rcx, 7
-  xor edx, edx
-  vxorps xmm0, xmm0, xmm0
-@LBB1_34:
-  vmovups yword ptr [rdi + rdx], ymm0
-  vmovups yword ptr [rdi + rdx + 32], ymm0
-  vmovups yword ptr [rdi + rdx + 64], ymm0
-  vmovups yword ptr [rdi + rdx + 96], ymm0
-  sub rdx, -128
-  cmp rcx, rdx
-  jne @LBB1_34
-  cmp eax, ebx
-  je @LBB1_36
-  test bl, 28
-  je @LBB1_42
-@LBB1_38:
-  mov rcx, rax
-  mov eax, ebx
-  and eax, 2147483644
-  vxorps xmm0, xmm0, xmm0
-@LBB1_39:
-  vmovups dqword ptr [rdi + 4*rcx], xmm0
-  add rcx, 4
-  cmp rax, rcx
-  jne @LBB1_39
-  cmp eax, ebx
-  jne @LBB1_42
-@LBB1_36:
-  vmovss xmm6, dword ptr [rip + LCPI1_0]
-  jmp @LBB1_44
-@LBB1_42:
-  vmovss xmm6, dword ptr [rip + LCPI1_0]
-@LBB1_43:
-  mov dword ptr [rdi + 4*rax], 0
-  inc rax
-  cmp rbx, rax
-  jne @LBB1_43
-@LBB1_44:
-  mov r15, qword ptr [rsp + 272]
-  vxorps xmm7, xmm7, xmm7
-  xor esi, esi
-@LBB1_45:
-  vmovss xmm0, dword ptr [rdi + 4*rsi]
-  vsubss xmm0, xmm0, xmm6
-  vzeroupper
-  call AMD64Exp
-  vmovss dword ptr [rdi + 4*rsi], xmm0
-  vaddss xmm7, xmm0, xmm7
-  inc rsi
-  cmp rbx, rsi
-  jne @LBB1_45
-  mov eax, dword ptr [rsp + 296]
-  cmp eax, 3
-  ja @LBB1_48
-  xor eax, eax
-  jmp @LBB1_57
-@LBB1_48:
-  cmp eax, 32
-  jae @LBB1_50
-  xor eax, eax
-  jmp @LBB1_54
-@LBB1_50:
-  mov eax, ebx
-  and eax, 2147483616
-  vmovss xmm0, dword ptr [rip + LCPI1_3]
-  vdivss xmm0, xmm0, xmm7
-  vbroadcastss ymm0, xmm0
-  xor ecx, ecx
-@LBB1_51:
-  vmulps ymm1, ymm0, yword ptr [rdi + 4*rcx]
-  vmulps ymm2, ymm0, yword ptr [rdi + 4*rcx + 32]
-  vmulps ymm3, ymm0, yword ptr [rdi + 4*rcx + 64]
-  vmulps ymm4, ymm0, yword ptr [rdi + 4*rcx + 96]
-  vmovups yword ptr [rdi + 4*rcx], ymm1
-  vmovups yword ptr [rdi + 4*rcx + 32], ymm2
-  vmovups yword ptr [rdi + 4*rcx + 64], ymm3
-  vmovups yword ptr [rdi + 4*rcx + 96], ymm4
-  add rcx, 32
-  cmp rax, rcx
-  jne @LBB1_51
-  cmp eax, ebx
-  je @LBB1_59
-  test bl, 28
-  je @LBB1_57
-@LBB1_54:
-  mov rcx, rax
-  mov eax, ebx
-  and eax, 2147483644
-  vmovss xmm0, dword ptr [rip + LCPI1_3]
-  vdivss xmm0, xmm0, xmm7
-  vbroadcastss xmm0, xmm0
-@LBB1_55:
-  vmulps xmm1, xmm0, dqword ptr [rdi + 4*rcx]
-  vmovups dqword ptr [rdi + 4*rcx], xmm1
-  add rcx, 4
-  cmp rax, rcx
-  jne @LBB1_55
-  cmp eax, ebx
-  je @LBB1_59
-@LBB1_57:
-  vmovss xmm0, dword ptr [rip + LCPI1_3]
-  vdivss xmm0, xmm0, xmm7
-@LBB1_58:
-  vmulss xmm1, xmm0, dword ptr [rdi + 4*rax]
-  vmovss dword ptr [rdi + 4*rax], xmm1
-  inc rax
-  cmp rbx, rax
-  jne @LBB1_58
-@LBB1_59:
-  test ebp, ebp
-  jle @LBB1_80
-  mov eax, ebp
-  mov qword ptr [rsp + 64], rax
-  cmp dword ptr [rsp + 296], 4
-  setae al
-  mov rcx, qword ptr [rsp + 48]
-  cmp ecx, 1
-  sete dl
-  and dl, al
-  mov byte ptr [rsp + 47], dl
-  mov edx, ebx
-  and edx, 2147483616
-  mov r14d, ebx
-  and r14d, 2147483644
-  mov eax, ebx
-  and eax, 3
-  mov qword ptr [rsp + 56], rax
-  lea r10, [r15 + 96]
-  lea rax, [4*rcx]
-  shl rcx, 4
-  mov qword ptr [rsp + 48], rcx
-  xor r13d, r13d
-  vxorps xmm0, xmm0, xmm0
-  mov r9, qword ptr [rsp + 48]
-  jmp @LBB1_62
-@LBB1_61:
-  mov rcx, qword ptr [rsp + 72]
-  vmovss dword ptr [rcx + 4*r13], xmm1
-  inc r13
-  add r10, 4
-  add r15, 4
-  cmp r13, qword ptr [rsp + 64]
-  je @LBB1_80
-@LBB1_62:
-  cmp byte ptr [rsp + 47], 0
-  je @LBB1_65
-  cmp dword ptr [rsp + 296], 32
-  jae @LBB1_66
-  vxorps xmm1, xmm1, xmm1
-  xor ecx, ecx
-  jmp @LBB1_70
-@LBB1_65:
-  vxorps xmm1, xmm1, xmm1
-  xor r8d, r8d
-  jmp @LBB1_73
-@LBB1_66:
-  vxorps xmm1, xmm1, xmm1
-  xor r8d, r8d
-  vxorps xmm2, xmm2, xmm2
-  vxorps xmm3, xmm3, xmm3
-  vxorps xmm4, xmm4, xmm4
-@LBB1_67:
-  vmovups ymm5, yword ptr [r10 + 4*r8 - 96]
-  vmovups ymm6, yword ptr [r10 + 4*r8 - 64]
-  vmovups ymm7, yword ptr [r10 + 4*r8 - 32]
-  vmovups ymm8, yword ptr [r10 + 4*r8]
-  vmulps ymm5, ymm5, yword ptr [rdi + 4*r8]
-  vaddps ymm1, ymm5, ymm1
-  vmulps ymm5, ymm6, yword ptr [rdi + 4*r8 + 32]
-  vaddps ymm2, ymm5, ymm2
-  vmulps ymm5, ymm7, yword ptr [rdi + 4*r8 + 64]
-  vmulps ymm6, ymm8, yword ptr [rdi + 4*r8 + 96]
-  vaddps ymm3, ymm5, ymm3
-  vaddps ymm4, ymm6, ymm4
-  add r8, 32
-  cmp rdx, r8
-  jne @LBB1_67
-  vaddps ymm1, ymm2, ymm1
-  vaddps ymm1, ymm3, ymm1
-  vaddps ymm1, ymm4, ymm1
-  vextractf128 xmm2, ymm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vshufpd xmm2, xmm1, xmm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vmovshdup xmm2, xmm1
-  vaddss xmm1, xmm1, xmm2
-  cmp edx, ebx
-  je @LBB1_61
-  mov rcx, rdx
-  mov r8, rdx
-  test bl, 28
-  je @LBB1_73
-@LBB1_70:
-  vblendps xmm1, xmm0, xmm1, 1
-@LBB1_71:
-  vmovups xmm2, dqword ptr [r15 + 4*rcx]
-  vmulps xmm2, xmm2, dqword ptr [rdi + 4*rcx]
-  vaddps xmm1, xmm2, xmm1
-  add rcx, 4
-  cmp r14, rcx
-  jne @LBB1_71
-  vshufpd xmm2, xmm1, xmm1, 1
-  vaddps xmm1, xmm1, xmm2
-  vmovshdup xmm2, xmm1
-  vaddss xmm1, xmm1, xmm2
-  mov r8, r14
-  cmp r14d, ebx
-  je @LBB1_61
-@LBB1_73:
-  mov r11, qword ptr [rsp + 56]
-  test r11, r11
-  je @LBB1_77
-  mov rcx, rax
-  imul rcx, r8
-  add rcx, r15
-  mov rbp, r8
-@LBB1_75:
-  vmovss xmm2, dword ptr [rcx]
-  vmulss xmm2, xmm2, dword ptr [rdi + 4*rbp]
-  vaddss xmm1, xmm2, xmm1
-  inc rbp
-  add rcx, rax
-  dec r11
-  jne @LBB1_75
-  sub r8, rbx
-  cmp r8, -4
-  ja @LBB1_61
-  jmp @LBB1_78
-@LBB1_77:
-  mov rbp, r8
-  sub r8, rbx
-  cmp r8, -4
-  ja @LBB1_61
-@LBB1_78:
-  lea r8, [rbp + 3]
-  imul r8, rax
-  lea rsi, [rbp + 2]
-  imul rsi, rax
-  mov r11, rax
-  imul r11, rbp
-  lea rcx, [rbp + 1]
-  imul rcx, rax
-  mov r12, r15
-@LBB1_79:
-  vmovss xmm2, dword ptr [r12 + r11]
-  vmulss xmm2, xmm2, dword ptr [rdi + 4*rbp]
-  vaddss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [r12 + rcx]
-  vmulss xmm2, xmm2, dword ptr [rdi + 4*rbp + 4]
-  vmovss xmm3, dword ptr [r12 + rsi]
-  vmulss xmm3, xmm3, dword ptr [rdi + 4*rbp + 8]
-  vaddss xmm2, xmm3, xmm2
-  vaddss xmm1, xmm2, xmm1
-  vmovss xmm2, dword ptr [r12 + r8]
-  vmulss xmm2, xmm2, dword ptr [rdi + 4*rbp + 12]
-  vaddss xmm1, xmm2, xmm1
-  add rbp, 4
-  add r12, r9
-  cmp rbx, rbp
-  jne @LBB1_79
-  jmp @LBB1_61
-@LBB1_80:
-  vmovaps xmm6, dqword ptr [rsp + 80]
-  vmovaps xmm7, dqword ptr [rsp + 96]
-  vmovaps xmm8, dqword ptr [rsp + 112]
-  vmovaps xmm9, dqword ptr [rsp + 128]
-  vmovaps xmm10, dqword ptr [rsp + 144]
-  add rsp, 168
-  pop rbx
-  pop rbp
-  pop rdi
-  pop rsi
-  pop r12
-  pop r13
-  pop r14
-  pop r15
-  vzeroupper
-end;//*)
-{$endif}
-  
-// Applies attention mechanism to the output vector aXOut using the query, key, and value heads
-// aAttH: Attention scores, aQH: Query head, aKH: Key head, aVH: Value head
-// aHeadDim: Dimension of the attention head, aKVDim: Dimension of key/value, aKVLen: Length of key/value
-// The function computes the attention scores by calculating the dot product of the query and key heads,
-// applies softmax to the scores for numerical stability, and then mixes the values with the attention weights.
-// The result is stored in the output vector aXOut.
-// The attention mechanism is crucial for focusing on relevant parts of the input sequence,
-// allowing the model to weigh different parts of the input differently based on their relevance to the current context.
-// The function uses a scaling factor (sqrt(aHeadDim)) to stabilize the gradients
-// and prevent the scores from becoming too large, which can lead to numerical instability during training.
 class procedure TPasLLMModelInferenceInstance.Attention(const aXOut,aAttH,aQH,aKH,aVH:PPasLLMFloatArray;const aHeadDim,aKVDim,aKVLen:TPasLLMInt32;const aAttnLogitSoftcapping:TPasLLMFloat);
-{$define AttentionInlinedSoftMax}
-var TimeIndex,HeadIndex:TPasLLMInt32;
-    Score,{$ifdef AttentionInlinedSoftMax}ScoreMax,ScoreSum,{$endif}Res:TPasLLMFloat;
 begin
-
- if aAttnLogitSoftcapping>0.0 then begin
-
-  for TimeIndex:=0 to aKVLen-1 do begin // Loop through the key/value length   
-   Score:=0.0; // Initialize the score for this time step
-   for HeadIndex:=0 to aHeadDim-1 do begin // Loop through the head dimension
-    Score:=Score+(aQH^[HeadIndex]*aKH^[(TimeIndex*aKVDim)+HeadIndex]); // Calculate the dot product of query and key
-   end;
-   Score:=Score/sqrt(aHeadDim); // Scale the score by the square root of the head dimension
-   Score:=Tanh(Score/aAttnLogitSoftcapping)*aAttnLogitSoftcapping; // Apply softcapping using tanh
-   aAttH^[TimeIndex]:=Score;
-  end;
-   
-  SoftMax(@aAttH^[0],aKVLen);
-
-  // Mix values with attention weights
-  for HeadIndex:=0 to aHeadDim-1 do begin // Loop through the head dimension
-   Res:=0.0; // Initialize the result for this head
-   for TimeIndex:=0 to aKVLen-1 do begin // Loop through the key/value length
-    Res:=Res+(aAttH^[TimeIndex]*aVH^[(TimeIndex*aKVDim)+HeadIndex]); // Mix the value with the attention weight
-   end;
-   aXOut^[HeadIndex]:=Res; // Store the result in the output array
-  end;
-
- end else begin
-
- {$if defined(cpuamd64)}
-  if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
-   AMD64Attention(aXOut,aAttH,aQH,aKH,aVH,aHeadDim,aKVDim,aKVLen);
-  end else{$ifend}begin
-
-  {$ifdef AttentionInlinedSoftMax}
-   ScoreMax:=-Infinity; // Initialize the maximum score to negative infinity
-  {$endif}
-
-   for TimeIndex:=0 to aKVLen-1 do begin // Loop through the key/value length
-   
-    Score:=0.0; // Initialize the score for this time step
-
-    for HeadIndex:=0 to aHeadDim-1 do begin // Loop through the head dimension
-     Score:=Score+(aQH^[HeadIndex]*aKH^[(TimeIndex*aKVDim)+HeadIndex]); // Calculate the dot product of query and key
-    end;
-    Score:=Score/sqrt(aHeadDim); // Scale the score by the square root of the head dimension
-  {$ifdef AttentionInlinedSoftMax}
-    if (TimeIndex=0) or (ScoreMax<Score) then begin
-     ScoreMax:=Score; // Update the maximum score if the current score is greater
-    end;
-  {$endif}
-    aAttH^[TimeIndex]:=Score; // Store the score in the attention array
-   end;
-
-   // Softmax the scores to get attention weights
-  {$ifdef AttentionInlinedSoftMax}
-   ScoreSum:=0.0; // Initialize the sum of scores to zero
-   for TimeIndex:=0 to aKVLen-1 do begin // Loop through the key/value length
-    aAttH^[TimeIndex]:=exp(aAttH^[TimeIndex]-ScoreMax); // Exponentiate the score minus the maximum score for numerical stability
-    ScoreSum:=ScoreSum+aAttH^[TimeIndex]; // Add the exponentiated score to the sum
-   end;
-  {$else}
-   SoftMax(@aAttH^[0],aKVLen);
-  {$endif}
-
-   // Mix values with attention weights
-   for HeadIndex:=0 to aHeadDim-1 do begin // Loop through the head dimension
-    Res:=0.0; // Initialize the result for this head
-    for TimeIndex:=0 to aKVLen-1 do begin // Loop through the key/value length
-     Res:=Res+({$ifdef AttentionInlinedSoftMax}(aAttH^[TimeIndex]/ScoreSum){$else}aAttH^[TimeIndex]{$endif}*aVH^[(TimeIndex*aKVDim)+HeadIndex]); // Mix the value with the attention weight
-    end;
-    aXOut^[HeadIndex]:=Res; // Store the result in the output array
-   end;
-
-  end;
-
- end;
-
+ PasLLM.Backend.CPU.Attention(aXOut,aAttH,aQH,aKH,aVH,aHeadDim,aKVDim,aKVLen,aAttnLogitSoftcapping);
 end;
 
 class procedure TPasLLMModelInferenceInstance.AttentionChunked(const aXOut,aAttH,aQH,aKH,aVH:PPasLLMFloatArray;const aHeadDim,aKVDim,aKVLen,aChunkLen:TPasLLMInt32;const aAttnLogitSoftcapping:TPasLLMFloat);
-var ChunkStart,LocalLen,TimeIndex,HeadIndex:TPasLLMInt32;
-    Score,ScoreMax,ScoreSum,Res:TPasLLMFloat;
 begin
-
- if aAttnLogitSoftcapping>0.0 then begin
-
-  ChunkStart:=0;
-  while ChunkStart<aKVLen do begin
-   LocalLen:=Min(aChunkLen,aKVLen-ChunkStart);
-   for TimeIndex:=0 to LocalLen-1 do begin
-    Score:=0.0;
-    for HeadIndex:=0 to aHeadDim-1 do begin
-     Score:=Score+(aQH^[HeadIndex]*aKH^[((ChunkStart+TimeIndex)*aKVDim)+HeadIndex]);
-    end;
-    Score:=Score/sqrt(aHeadDim);
-    Score:=Tanh(Score/aAttnLogitSoftcapping)*aAttnLogitSoftcapping;
-    aAttH^[ChunkStart+TimeIndex]:=Score;
-   end;
-   inc(ChunkStart,LocalLen);
-  end;
-
-  SoftMax(@aAttH^[0],aKVLen);
-
-  for HeadIndex:=0 to aHeadDim-1 do begin
-   Res:=0.0;
-   ChunkStart:=0;
-   while ChunkStart<aKVLen do begin
-    LocalLen:=Min(aChunkLen,aKVLen-ChunkStart);
-    for TimeIndex:=0 to LocalLen-1 do begin
-     Res:=Res+(aAttH^[ChunkStart+TimeIndex]*aVH^[((ChunkStart+TimeIndex)*aKVDim)+HeadIndex]);
-    end;
-    inc(ChunkStart,LocalLen);
-   end;
-   aXOut^[HeadIndex]:=Res;
-  end;
-
- end else begin
-
-  // 1) Scores in tiles, track global max
-  ScoreMax:=-Infinity;
-
-  ChunkStart:=0;
-  while ChunkStart<aKVLen do begin
-   LocalLen:=Min(aChunkLen,aKVLen-ChunkStart);
-   for TimeIndex:=0 to LocalLen-1 do begin
-    Score:=0.0;
-    for HeadIndex:=0 to aHeadDim-1 do begin
-     Score:=Score+(aQH^[HeadIndex]*aKH^[((ChunkStart+TimeIndex)*aKVDim)+HeadIndex]);
-    end;
-    aAttH^[ChunkStart+TimeIndex]:=Score;
-    if Score>ScoreMax then begin
-     ScoreMax:=Score;
-    end;
-   end;
-   inc(ChunkStart,LocalLen);
-  end;
-
-  // 2) Softmax
-  ScoreSum:=0.0;
-  for TimeIndex:=0 to aKVLen-1 do begin
-   aAttH^[TimeIndex]:=exp(aAttH^[TimeIndex]-ScoreMax);
-   ScoreSum:=ScoreSum+aAttH^[TimeIndex];
-  end;
-  if ScoreSum<>0.0 then begin
-   for TimeIndex:=0 to aKVLen-1 do begin
-    aAttH^[TimeIndex]:=aAttH^[TimeIndex]/ScoreSum;
-   end;
-  end;
-
-  // 3) Mix values in tiles
-  for HeadIndex:=0 to aHeadDim-1 do begin
-   Res:=0.0;
-   ChunkStart:=0;
-   while ChunkStart<aKVLen do begin
-    LocalLen:=Min(aChunkLen,aKVLen-ChunkStart);
-    for TimeIndex:=0 to LocalLen-1 do begin
-     Res:=Res+(aAttH^[ChunkStart+TimeIndex]*aVH^[((ChunkStart+TimeIndex)*aKVDim)+HeadIndex]);
-    end;
-    inc(ChunkStart,LocalLen);
-   end;
-   aXOut^[HeadIndex]:=Res;
-  end;
-
- end;
-
+ PasLLM.Backend.CPU.AttentionChunked(aXOut,aAttH,aQH,aKH,aVH,aHeadDim,aKVDim,aKVLen,aChunkLen,aAttnLogitSoftcapping);
 end;
 
 class procedure TPasLLMModelInferenceInstance.AttentionDispatch(const aXOut,aAttH,aQH,aKH,aVH:PPasLLMFloatArray;const aHeadDim,aKVDim,aKVLen:TPasLLMInt32;const aSWAType:TPasLLMSWAType;const aIsSliding:Boolean;const aChunkLen:TPasLLMInt32;const aAttnLogitSoftcapping:TPasLLMFloat);
 begin
- if aIsSliding and (aSWAType=TPasLLMSWAType.Chunked) then begin
-  AttentionChunked(aXOut,aAttH,aQH,aKH,aVH,aHeadDim,aKVDim,aKVLen,Max(1,aChunkLen),aAttnLogitSoftcapping);
-end else begin
-  Attention(aXOut,aAttH,aQH,aKH,aVH,aHeadDim,aKVDim,aKVLen,aAttnLogitSoftcapping);
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DoGEGLU(const aOut,aA,aB:PPasLLMFloatArray;const aSize:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($3d372713);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($3f800000);
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3f4c422a);
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32($41102cb3);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($40000000);
-      LCPI0_6:TPasLLMUInt32=TPasLLMUInt32($4038aa3b);
-      LCPI0_7:TPasLLMUInt32=TPasLLMUInt32($cb400000);
-      LCPI0_8:TPasLLMUInt32=TPasLLMUInt32($bf317200);
-      LCPI0_9:TPasLLMUInt32=TPasLLMUInt32($b5bfbe8e);
-      LCPI0_10:TPasLLMUInt32=TPasLLMUInt32($3effffff);
-      LCPI0_11:TPasLLMUInt32=TPasLLMUInt32($3e2aaa57);
-      LCPI0_12:TPasLLMUInt32=TPasLLMUInt32($3d2aab9b);
-      LCPI0_13:TPasLLMUInt32=TPasLLMUInt32($3c09143e);
-      LCPI0_14:TPasLLMUInt32=TPasLLMUInt32($3ab5aad1);
-      LCPI0_15:TPasLLMUInt32=TPasLLMUInt32($bf800000);
-      LCPI0_16:TPasLLMUInt32=TPasLLMUInt32($80000000);
-      LCPI0_17:TPasLLMUInt32=TPasLLMUInt32($3f000000);
-      LCPI0_18:array[0..3] of TPasLLMUInt32=(1,2,3,4);
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  push rsi
-  sub rsp, 160
-  vmovaps dqword ptr [rsp + 144], xmm15
-  vmovaps dqword ptr [rsp + 128], xmm14
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  xor r10d, r10d
-  cmp r9d, 8
-  jl @LBB0_3
-  mov eax, r9d
-  xor r10d, r10d
-  vpbroadcastd ymm1, dword ptr [rip + LCPI0_1]
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_3]
-  vbroadcastss ymm7, dword ptr [rip + LCPI0_7]
-  vbroadcastss ymm12, dword ptr [rip + LCPI0_12]
-  vbroadcastss ymm10, dword ptr [rip + LCPI0_13]
-  vbroadcastss ymm14, dword ptr [rip + LCPI0_14]
-  vbroadcastss ymm15, dword ptr [rip + LCPI0_15]
-  vbroadcastss ymm0, dword ptr [rip + LCPI0_16]
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_17]
-@LBB0_2:
-  mov r11, r10
-  vmovups ymm4, yword ptr [rdx + 4*r10]
-  vmulps ymm5, ymm4, ymm4
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_0]
-  vmulps ymm6, ymm5, ymm6
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_2]
-  vmulps ymm5, ymm4, ymm5
-  vfmadd213ps ymm5, ymm6, ymm5
-  vaddps ymm6, ymm5, ymm5
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_6]
-  vfmsub213ps ymm8, ymm5, ymm7
-  vaddps ymm8, ymm8, ymm7
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_8]
-  vfmadd231ps ymm6, ymm8, ymm9
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_9]
-  vfmadd231ps ymm6, ymm9, ymm8
-  vmulps ymm9, ymm6, ymm6
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_11]
-  vbroadcastss ymm13, dword ptr [rip + LCPI0_10]
-  vfmadd213ps ymm11, ymm6, ymm13
-  vmovaps ymm13, ymm10
-  vfmadd213ps ymm13, ymm6, ymm12
-  vfmadd213ps ymm13, ymm9, ymm11
-  vmulps ymm11, ymm9, ymm9
-  vfmadd231ps ymm13, ymm14, ymm11
-  vcvttps2dq ymm8, ymm8
-  vpslld ymm8, ymm8, 23
-  vfmadd213ps ymm13, ymm9, ymm6
-  vpaddd ymm6, ymm8, ymm1
-  vaddps ymm8, ymm15, ymm6
-  vfmadd231ps ymm8, ymm6, ymm13
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_5]
-  vaddps ymm6, ymm8, ymm6
-  vrcpps ymm9, ymm6
-  vmulps ymm11, ymm8, ymm9
-  vfmsub231ps ymm8, ymm11, ymm6
-  vfnmadd213ps ymm8, ymm9, ymm11
-  vandps ymm6, ymm5, ymm3
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_4]
-  vcmpleps ymm6, ymm6, ymm9
-  vandps ymm5, ymm5, ymm0
-  vorps ymm5, ymm5, ymm1
-  vblendvps ymm5, ymm5, ymm8, ymm6
-  vmulps ymm4, ymm4, ymm2
-  vmulps ymm4, ymm4, yword ptr [r8 + 4*r10]
-  vfmadd213ps ymm4, ymm5, ymm4
-  vmovups yword ptr [rcx + 4*r10], ymm4
-  add r10, 8
-  add r11, 15
-  cmp r11, rax
-  jb @LBB0_2
-@LBB0_3:
-  cmp r10d, r9d
-  jge @LBB0_5
-  vmovd xmm0, r10d
-  vpbroadcastd xmm0, xmm0
-  vpor xmm0, xmm0, dqword ptr [rip + LCPI0_18]
-  vmovd xmm1, r9d
-  mov eax, r10d
-  or eax, 5
-  xor r11d, r11d
-  cmp eax, r9d
-  mov eax, 0
-  sbb eax, eax
-  mov esi, r10d
-  or esi, 6
-  cmp esi, r9d
-  sbb r11d, r11d
-  vpbroadcastd xmm1, xmm1
-  vpmaxud xmm1, xmm0, xmm1
-  vpcmpeqd xmm0, xmm0, xmm1
-  vpcmpeqd xmm1, xmm1, xmm1
-  vpshufd xmm0, xmm0, 147
-  vpxor xmm0, xmm0, xmm1
-  vpermq ymm0, ymm0, 196
-  mov r9d, -1
-  vmovd xmm1, r9d
-  vpblendd ymm0, ymm0, ymm1, 129
-  vmovd xmm1, eax
-  vpbroadcastd ymm1, xmm1
-  vpblendd ymm0, ymm0, ymm1, 32
-  vmovd xmm1, r11d
-  vpbroadcastd ymm1, xmm1
-  vpblendd ymm0, ymm0, ymm1, 64
-  mov eax, r10d
-  vmaskmovps ymm1, ymm0, yword ptr [rdx + 4*rax]
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_0]
-  vmulps ymm3, ymm1, ymm1
-  vmulps ymm4, ymm3, ymm2
-  vpbroadcastd ymm2, dword ptr [rip + LCPI0_1]
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_2]
-  vmulps ymm3, ymm1, ymm3
-  vfmadd213ps ymm3, ymm4, ymm3
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_3]
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_4]
-  vandps ymm5, ymm3, ymm5
-  vaddps ymm7, ymm3, ymm3
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_5]
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_6]
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_7]
-  vfmsub213ps ymm8, ymm3, ymm9
-  vaddps ymm8, ymm8, ymm9
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_8]
-  vcvttps2dq ymm10, ymm8
-  vfmadd213ps ymm9, ymm8, ymm7
-  vbroadcastss ymm7, dword ptr [rip + LCPI0_9]
-  vfmadd213ps ymm7, ymm8, ymm9
-  vmulps ymm8, ymm7, ymm7
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_10]
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_11]
-  vbroadcastss ymm12, dword ptr [rip + LCPI0_12]
-  vfmadd213ps ymm11, ymm7, ymm9
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_13]
-  vfmadd213ps ymm9, ymm7, ymm12
-  vmulps ymm12, ymm8, ymm8
-  vfmadd213ps ymm9, ymm8, ymm11
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_14]
-  vfmadd213ps ymm11, ymm12, ymm9
-  vfmadd213ps ymm11, ymm8, ymm7
-  vpslld ymm7, ymm10, 23
-  vpaddd ymm7, ymm7, ymm2
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_15]
-  vaddps ymm8, ymm8, ymm7
-  vfmadd231ps ymm8, ymm7, ymm11
-  vaddps ymm6, ymm8, ymm6
-  vrcpps ymm7, ymm6
-  vcmpleps ymm4, ymm5, ymm4
-  vmulps ymm5, ymm8, ymm7
-  vfmsub231ps ymm8, ymm5, ymm6
-  vfnmadd213ps ymm8, ymm7, ymm5
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_16]
-  vandps ymm3, ymm3, ymm5
-  vorps ymm2, ymm3, ymm2
-  vblendvps ymm2, ymm2, ymm8, ymm4
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_17]
-  vmaskmovps ymm4, ymm0, yword ptr [r8 + 4*rax]
-  vmulps ymm1, ymm1, ymm3
-  vmulps ymm1, ymm1, ymm4
-  vfmadd213ps ymm1, ymm2, ymm1
-  vmaskmovps yword ptr [rcx + 4*rax], ymm0, ymm1
-@LBB0_5:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  vmovaps xmm14, dqword ptr [rsp + 128]
-  vmovaps xmm15, dqword ptr [rsp + 144]
-  add rsp, 160
-  pop rsi
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDoaGEGLU(const aOut,aA,aB:PPasLLMFloatArray;const aSize:TPasLLMInt32);
-var Index:TPasLLMInt32;
-    Value:TPasLLMFloat;
-begin
- for Index:=0 to aSize-1 do begin
-  Value:=aA^[Index];
-  aOut^[Index]:=(0.5*Value*(1.0+(TanH(0.797885*(Value+(0.044715*Value*Value*Value))))))*aB^[Index];
- end;
+ PasLLM.Backend.CPU.AttentionDispatch(aXOut,aAttH,aQH,aKH,aVH,aHeadDim,aKVDim,aKVLen,aSWAType,aIsSliding,aChunkLen,aAttnLogitSoftcapping);
 end;
 
 class procedure TPasLLMModelInferenceInstance.DoaGEGLU(const aOut,aA,aB:PPasLLMFloatArray;const aSize:TPasLLMInt32);
 begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask) then begin
-  AMD64DoGEGLU(aOut,aA,aB,aSize);
- end else{$ifend}begin
-  PascalDoaGEGLU(aOut,aA,aB,aSize);
- end;
-end;
-
-{$ifdef cpuamd64}
-procedure AMD64DoSwiGLU(const aOut,aA,aB:PPasLLMFloatArray;const aSize:TPasLLMInt32); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
-const LCPI0_0:TPasLLMUInt32=TPasLLMUInt32($bfb8aa3b);
-      LCPI0_1:TPasLLMUInt32=TPasLLMUInt32($cb400000);
-      LCPI0_2:TPasLLMUInt32=TPasLLMUInt32($3f317200);
-      LCPI0_3:TPasLLMUInt32=TPasLLMUInt32($b5bfbe8e);
-      LCPI0_4:TPasLLMUInt32=TPasLLMUInt32(1065353216);
-      LCPI0_5:TPasLLMUInt32=TPasLLMUInt32($7fffffff);
-      LCPI0_6:TPasLLMUInt32=TPasLLMUInt32($42fc0000);
-      LCPI0_7:TPasLLMUInt32=TPasLLMUInt32($3d2b9f17);
-      LCPI0_8:TPasLLMUInt32=TPasLLMUInt32($3c072010);
-      LCPI0_9:TPasLLMUInt32=TPasLLMUInt32($3efffedb);
-      LCPI0_10:TPasLLMUInt32=TPasLLMUInt32($3e2aaf33);
-      LCPI0_11:TPasLLMUInt32=TPasLLMUInt32($3f7ffff6);
-      LCPI0_12:TPasLLMUInt32=TPasLLMUInt32(2181038080);
-      LCPI0_13:TPasLLMUInt32=TPasLLMUInt32(2130706432);
-      LCPI0_14:TPasLLMUInt32=TPasLLMUInt32($43400000);
-      LCPI0_15:array[0..3] of TPasLLMUInt32=(5,6,0,0);
-      LCPI0_16:array[0..3] of TPasLLMUInt32=(4,1,2,3);
-asm
-{$ifndef fpc}
- .noframe
-{$endif}
-  sub rsp, 168
-  vmovaps dqword ptr [rsp + 144], xmm15
-  vmovdqa dqword ptr [rsp + 128], xmm14
-  vmovaps dqword ptr [rsp + 112], xmm13
-  vmovaps dqword ptr [rsp + 96], xmm12
-  vmovaps dqword ptr [rsp + 80], xmm11
-  vmovaps dqword ptr [rsp + 64], xmm10
-  vmovaps dqword ptr [rsp + 48], xmm9
-  vmovaps dqword ptr [rsp + 32], xmm8
-  vmovaps dqword ptr [rsp + 16], xmm7
-  vmovaps dqword ptr [rsp], xmm6
-  xor r11d, r11d
-  cmp r9d, 8
-  jl @LBB0_6
-  mov eax, r9d
-  vbroadcastss ymm1, dword ptr [rip + LCPI0_1]
-  vpbroadcastd ymm4, dword ptr [rip + LCPI0_4]
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_5]
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_8]
-  vbroadcastss ymm7, dword ptr [rip + LCPI0_10]
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_11]
-  vbroadcastss ymm12, dword ptr [rip + LCPI0_4]
-  xor r10d, r10d
-  jmp @LBB0_2
-@LBB0_4:
-  vxorps xmm9, xmm9, xmm9
-  vcmpleps ymm0, ymm0, ymm9
-  vbroadcastss ymm10, dword ptr [rip + LCPI0_12]
-  vpbroadcastd ymm9, dword ptr [rip + LCPI0_13]
-  vandps ymm0, ymm10, ymm0
-  vpaddd ymm9, ymm9, ymm0
-  vpsubd ymm0, ymm14, ymm0
-  vbroadcastss ymm10, dword ptr [rip + LCPI0_14]
-  vcmpleps ymm6, ymm6, ymm10
-  vmulps ymm10, ymm9, ymm9
-  vfmadd231ps ymm0, ymm3, ymm0
-  vmulps ymm0, ymm9, ymm0
-  vfmadd231ps ymm13, ymm3, ymm13
-  vblendvps ymm0, ymm13, ymm0, ymm2
-  vblendvps ymm13, ymm10, ymm0, ymm6
-@LBB0_5:
-  vaddps ymm0, ymm13, ymm12
-  vrcpps ymm2, ymm0
-  vmulps ymm3, ymm15, yword ptr [r8 + 4*r10]
-  vmulps ymm6, ymm3, ymm2
-  vfmsub213ps ymm0, ymm6, ymm3
-  vfnmadd213ps ymm0, ymm2, ymm6
-  vmovups yword ptr [rcx + 4*r10], ymm0
-  lea r11, [r10 + 8]
-  add r10, 15
-  cmp r10, rax
-  mov r10, r11
-  jae @LBB0_6
-@LBB0_2:
-  vmovups ymm15, yword ptr [rdx + 4*r10]
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_0]
-  vfmsub213ps ymm2, ymm15, ymm1
-  vaddps ymm0, ymm2, ymm1
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_2]
-  vfmadd213ps ymm3, ymm0, ymm15
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_3]
-  vfmsub231ps ymm3, ymm0, ymm6
-  vpslld ymm14, ymm2, 23
-  vmulps ymm2, ymm3, ymm3
-  vmovaps ymm6, ymm8
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_7]
-  vfmadd213ps ymm6, ymm3, ymm9
-  vmovaps ymm10, ymm7
-  vbroadcastss ymm9, dword ptr [rip + LCPI0_9]
-  vfmadd213ps ymm10, ymm3, ymm9
-  vfmadd231ps ymm10, ymm2, ymm6
-  vpaddd ymm13, ymm14, ymm4
-  vmulps ymm3, ymm11, ymm3
-  vfmadd231ps ymm3, ymm2, ymm10
-  vandps ymm6, ymm0, ymm5
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_6]
-  vcmpltps ymm2, ymm2, ymm6
-  vtestps ymm2, ymm2
-  jne @LBB0_4
-  vfmadd213ps ymm13, ymm3, ymm13
-  jmp @LBB0_5
-@LBB0_6:
-  cmp r11d, r9d
-  jge @LBB0_11
-  vmovd xmm0, r11d
-  vpbroadcastd xmm0, xmm0
-  vpor xmm1, xmm0, dqword ptr [rip + LCPI0_15]
-  vmovd xmm2, r9d
-  vpbroadcastd xmm2, xmm2
-  vpor xmm0, xmm0, dqword ptr [rip + LCPI0_16]
-  vpcmpgtd xmm0, xmm2, xmm0
-  vpermq ymm0, ymm0, 196
-  mov eax, -1
-  vmovd xmm3, eax
-  vpblendd ymm0, ymm0, ymm3, 129
-  vpcmpgtd xmm1, xmm2, xmm1
-  vpmovsxdq xmm1, xmm1
-  vinserti128 ymm1, ymm0, xmm1, 1
-  vpblendd ymm0, ymm0, ymm1, 96
-  mov r9d, r11d
-  vmaskmovps ymm1, ymm0, yword ptr [rdx + 4*r9]
-  vbroadcastss ymm2, dword ptr [rip + LCPI0_0]
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_1]
-  lea rax, [rcx + 4*r9]
-  vfmsub213ps ymm2, ymm1, ymm3
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_2]
-  vaddps ymm3, ymm2, ymm3
-  vfmadd213ps ymm4, ymm3, ymm1
-  vbroadcastss ymm6, dword ptr [rip + LCPI0_3]
-  vfmsub213ps ymm6, ymm3, ymm4
-  vpslld ymm4, ymm2, 23
-  vpbroadcastd ymm2, dword ptr [rip + LCPI0_4]
-  vpaddd ymm2, ymm4, ymm2
-  vbroadcastss ymm5, dword ptr [rip + LCPI0_5]
-  vandps ymm5, ymm3, ymm5
-  vbroadcastss ymm7, dword ptr [rip + LCPI0_6]
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_7]
-  vmulps ymm9, ymm6, ymm6
-  vbroadcastss ymm10, dword ptr [rip + LCPI0_8]
-  vfmadd213ps ymm10, ymm6, ymm8
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_9]
-  vbroadcastss ymm11, dword ptr [rip + LCPI0_10]
-  vfmadd213ps ymm11, ymm6, ymm8
-  vfmadd231ps ymm11, ymm9, ymm10
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_11]
-  vmulps ymm6, ymm8, ymm6
-  vfmadd231ps ymm6, ymm9, ymm11
-  vcmpltps ymm7, ymm7, ymm5
-  vtestps ymm7, ymm7
-  je @LBB0_8
-  vxorps xmm8, xmm8, xmm8
-  vcmpleps ymm3, ymm3, ymm8
-  vbroadcastss ymm8, dword ptr [rip + LCPI0_12]
-  vandps ymm3, ymm8, ymm3
-  vpbroadcastd ymm8, dword ptr [rip + LCPI0_13]
-  vpaddd ymm8, ymm8, ymm3
-  vpsubd ymm3, ymm4, ymm3
-  vbroadcastss ymm4, dword ptr [rip + LCPI0_14]
-  vcmpleps ymm4, ymm5, ymm4
-  vmulps ymm5, ymm8, ymm8
-  vfmadd231ps ymm3, ymm6, ymm3
-  vmulps ymm3, ymm8, ymm3
-  vfmadd231ps ymm2, ymm6, ymm2
-  vblendvps ymm2, ymm2, ymm3, ymm7
-  vblendvps ymm2, ymm5, ymm2, ymm4
-  jmp @LBB0_10
-@LBB0_8:
-  vfmadd213ps ymm2, ymm6, ymm2
-@LBB0_10:
-  vbroadcastss ymm3, dword ptr [rip + LCPI0_4]
-  vaddps ymm2, ymm2, ymm3
-  vrcpps ymm3, ymm2
-  vmaskmovps ymm4, ymm0, yword ptr [r8 + 4*r9]
-  vmulps ymm1, ymm4, ymm1
-  vmulps ymm4, ymm1, ymm3
-  vfmsub213ps ymm2, ymm4, ymm1
-  vfnmadd213ps ymm2, ymm3, ymm4
-  vmaskmovps yword ptr [rax], ymm0, ymm2
-@LBB0_11:
-  vmovaps xmm6, dqword ptr [rsp]
-  vmovaps xmm7, dqword ptr [rsp + 16]
-  vmovaps xmm8, dqword ptr [rsp + 32]
-  vmovaps xmm9, dqword ptr [rsp + 48]
-  vmovaps xmm10, dqword ptr [rsp + 64]
-  vmovaps xmm11, dqword ptr [rsp + 80]
-  vmovaps xmm12, dqword ptr [rsp + 96]
-  vmovaps xmm13, dqword ptr [rsp + 112]
-  vmovaps xmm14, dqword ptr [rsp + 128]
-  vmovaps xmm15, dqword ptr [rsp + 144]
-  add rsp, 168
-  vzeroupper
-end;
-{$endif}
-
-procedure PascalDoSwiGLU(const aOut,aA,aB:PPasLLMFloatArray;const aSize:TPasLLMInt32);
-var Index:TPasLLMInt32;
-    Value:TPasLLMFloat;
-begin
- for Index:=0 to aSize-1 do begin
-  Value:=aA^[Index];
-  aOut^[Index]:=(Value/(1.0+exp(-Value)))*aB^[Index];
- end;
+ PasLLM.Backend.CPU.DoaGEGLU(aOut,aA,aB,aSize);
 end;
 
 class procedure TPasLLMModelInferenceInstance.DoSwiGLU(const aOut,aA,aB:PPasLLMFloatArray;const aSize:TPasLLMInt32);
 begin
-{$if defined(cpuamd64)}
- if (PasLLMCPUFeatures and (PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask))=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask) then begin
-  AMD64DoSwiGLU(aOut,aA,aB,aSize);
- end else{$ifend}begin
-  PascalDoSwiGLU(aOut,aA,aB,aSize);
- end;
+ PasLLM.Backend.CPU.DoSwiGLU(aOut,aA,aB,aSize);
 end;
 
 class function TPasLLMModelInferenceInstance.GELU(const aValue:TPasLLMFloat):TPasLLMFloat;
 begin
- // Applies the GEGLU activation function to the input value
- // GEGLU is a combination of the Gaussian Error Linear Unit (GELU) and the Gated Linear Unit (GLU) activations
- // It is defined as: GEGLU(x) = x * GELU(x)
- // This function is used to introduce non-linearity in the model
- // The GELU activation is defined as: GELU(x) = 0.5 * x * (1 + tanh(0.797885 * (x + 0.044715 * x^3)))
- result:=0.5*aValue*(1.0+(TanH(0.797885*(aValue+(0.044715*aValue*aValue*aValue))))); // Apply the GELU activation
+ result:=PasLLM.Backend.CPU.GELU(aValue);
 end;
 
 class function TPasLLMModelInferenceInstance.SILU(const aValue:TPasLLMFloat):TPasLLMFloat;
 begin
- // Applies the SwiGLU activation function to the input value
- // SwiGLU is a combination of the Swish and GLU (Gated Linear Unit) activations
- // It is defined as: SwiGLU(x) = x * sigmoid(x)
- // This function is used to introduce non-linearity in the model
- result:=aValue/(1.0+exp(-aValue)); // Apply the Swish activation
+ result:=PasLLM.Backend.CPU.SILU(aValue);
 end;
 
 class function TPasLLMModelInferenceInstance.XIELU(const aValue,aAlphaP,aAlphaN,aBeta,aEpsilon:TPasLLMFloat):TPasLLMFloat;
-var Value:TPasLLMFloat;
 begin
- if aValue>0.0 then begin
-  result:=(sqr(aValue)*aAlphaP)+(aValue*aBeta);
- end else begin
-  if aEpsilon<aValue then begin
-   Value:=aEpsilon;
-  end else begin
-   Value:=aValue;
-  end;
-  Value:=(((exp(Value)-1.0)-aValue)*aAlphaN)+(aValue*aBeta);
- end;
+ result:=PasLLM.Backend.CPU.XIELU(aValue,aAlphaP,aAlphaN,aBeta,aEpsilon);
 end;
 
 class function TPasLLMModelInferenceInstance.RELU(const aValue:TPasLLMFloat):TPasLLMFloat;
 begin
- // Applies the ReLU (Rectified Linear Unit) activation function to the input value
- // ReLU is defined as: ReLU(x) = max(0, x)
- // This function is used to introduce non-linearity in the model
- if aValue>0.0 then begin
-  result:=aValue; // If the input value is positive, return it as is
- end else begin
-  result:=0.0; // If the input value is negative or zero, return zero
- end;
+ result:=PasLLM.Backend.CPU.RELU(aValue);
 end;
 
 class function TPasLLMModelInferenceInstance.RELU2(const aValue:TPasLLMFloat):TPasLLMFloat;
-var ValueSquared:TPasLLMFloat;
 begin
- // Applies the ReLU2 activation function to the input value
- // ReLU2 is defined as: ReLU2(x) = max(0, x^2)
- // This function is used to introduce non-linearity in the model
- if aValue>0.0 then begin
-  ValueSquared:=aValue*aValue; // Calculate the square of the input value
-  if ValueSquared>0.0 then begin
-   result:=ValueSquared; // If the squared value is positive, return it
-  end else begin
-   result:=0.0; // If the squared value is negative or zero, return zero
-  end;
- end else begin
-  result:=0.0; // If the input value is negative or zero, return zero
- end;
+ result:=PasLLM.Backend.CPU.RELU2(aValue);
 end;
 
 class function TPasLLMModelInferenceInstance.SWISH(const aValue:TPasLLMFloat):TPasLLMFloat;
 begin
- // Applies the Swish activation function to the input value
- // Swish is defined as: Swish(x) = x * sigmoid(x)
- // This function is used to introduce non-linearity in the model
- result:=aValue/(1.0+exp(-aValue)); // Apply the Swish activation
+ result:=PasLLM.Backend.CPU.SWISH(aValue);
 end;
 
-class function TPasLLMModelInferenceInstance.SoftPlus(const aValue:TPasLLMFloat;const aBeta:TPasLLMFloat;const aThreshold:TPasLLMFloat):TPasLLMFloat; 
+class function TPasLLMModelInferenceInstance.SoftPlus(const aValue:TPasLLMFloat;const aBeta:TPasLLMFloat;const aThreshold:TPasLLMFloat):TPasLLMFloat;
 begin
- if (aValue*aBeta)>aThreshold then begin
-  result:=aValue;
- end else begin
-  result:=Ln(1.0+Exp(aValue*aBeta))/aBeta;
- end; 
+ result:=PasLLM.Backend.CPU.SoftPlus(aValue,aBeta,aThreshold);
 end;
 
 class function TPasLLMModelInferenceInstance.MISH(const aValue:TPasLLMFloat):TPasLLMFloat;
 begin
- // Applies the Mish activation function to the input value
- // Mish is defined as: Mish(x) = x * tanh(softplus(x))
- // This function is used to introduce non-linearity in the model
- result:=aValue*Tanh(SoftPlus(aValue)); // Apply the Mish activation
+ result:=PasLLM.Backend.CPU.MISH(aValue);
 end;
 
 class function TPasLLMModelInferenceInstance.LINEAR(const aValue:TPasLLMFloat):TPasLLMFloat;
 begin
- // Applies the Linear activation function to the input value
- // Linear is defined as: Linear(x) = x
- // This function is used to introduce non-linearity in the model
- result:=aValue; // Apply the Linear activation
+ result:=PasLLM.Backend.CPU.LINEAR(aValue);
 end;
 
 class procedure TPasLLMModelInferenceInstance.AdvanceSWAKVSink(var aKVSink,aKVLen:TPasLLMSizeInt;const aWindow,aMaxSequenceLength:TPasLLMSizeInt);
@@ -25250,23 +12488,824 @@ begin
  end;
 end;
 
-function TPasLLMModelInferenceInstance.Forward(const aToken,aPosition:TPasLLMInt32;const aUpdateKVOnly:Boolean):Pointer; // Forward pass for the given token and position, returns the quantized tensor for the token embedding
-const KV_SINKS=4;
-var ActiveExpertIndex,LayerIndex,HeadDim,LayerOffset,HeadIndex,CountActiveExperts,RotationIndex,
-    KVSink,KVPosition,KVLen,RotaryDim,Dim,QDim,KVDim,KVMul,QIndex,Index:TPasLLMSizeInt;
+// Builds the graph of a forward pass over aCountTokens tokens from fGraphTokens, starting at aPosition. The nodes call
+// the kernels in the same order as the direct forward pass, so both give the same results.
+procedure TPasLLMModelInferenceInstance.BuildForwardGraph(const aCountTokens,aPosition:TPasLLMInt32;const aOutputs:TPasLLMForwardOutputs);
+const KVSinks=4;
+var Configuration:TPasLLMConfiguration;
     Weights:TPasLLMModelWeights;
-    Configuration:TPasLLMConfiguration;
-    x:PPasLLMFloatArray;
-    KeyCacheBase,ValueCacheBase,QueryRow,KeyCacheRow,ValueCacheRow:PPasLLMFloatArray;
-    ExpertWeight:TPasLLMFloat;
-    PositionalEncoding:TPasLLMPositionalEncoding;
-    RoPECacheInitialized:Boolean;
+    Graph:TPasLLMGraph;
+    LayerIndex,SlotIndex,CountSlots,Dim,HeadDim,QDim,KVDim,HiddenDim,MaximumSequenceLength,KVSink,
+    KVPosition,SlidingWindow,CountTokens:TPasLLMInt32;
+    ActivationDataType:TPasLLMTensorDataType;
+    Tokens,X,AttentionInputQuantized,FFNInput,FFNInputQuantized,Q,K,V,KeyCache,ValueCache,AttentionOutput,AttentionOutputQuantized,
+    AttentionProjection,Normed,Selection,W1,W2,W3,H1,H3,H,HQ,FFNOutput,Residual,Logits:TPasLLMGraphTensor;
     AttentionType:TPasLLMAttentionType;
-    SWAWindow,KVStartContig,EffectiveKVLen,SWAChunkSizeLocal,ChunkStartLocal,HalfWindow,LeftIndex,
-    RightIndex,P1Index:TPasLLMInt32;
-    QueryPreAttnScale:TPasLLMFloat;
+    PositionalEncoding:TPasLLMPositionalEncoding;
+    QueryPreAttentionScale,AlphaP,AlphaN,Beta,Epsilon:TPasLLMFloat;
+    Activation:TPasLLMGraphActivation;
+    IsMixtureOfExperts:Boolean;
+
+ // F32 vector of the model as a graph leaf, nil when the model has none
+ function FloatVector(const aName:TPasLLMUTF8String;const aData:PPasLLMFloatArray;const aCount:TPasLLMInt32):TPasLLMGraphTensor;
+ begin
+  if assigned(aData) then begin
+   result:=Graph.External(aName,TPasLLMTensorDataType.F32,[aCount],aData);
+  end else begin
+   result:=nil;
+  end;
+ end;
+
+ // Entry of a per layer vector list, nil when the list has no entry for the layer
+ function LayerVector(const aList:TPPasLLMFloatArrayDynamicArray;const aLayerIndex:TPasLLMInt32):PPasLLMFloatArray;
+ begin
+  if (aLayerIndex<length(aList)) and assigned(aList[aLayerIndex]) then begin
+   result:=aList[aLayerIndex];
+  end else begin
+   result:=nil;
+  end;
+ end;
+
+ // Bias, clipping, QK normalization and rotary embedding of query or key rows, the order of the direct forward pass
+ function ProcessHeads(const aSource:TPasLLMGraphTensor;const aBias,aNormWeights:PPasLLMFloatArray;const aCountHeads:TPasLLMInt32):TPasLLMGraphTensor;
+ begin
+  result:=aSource;
+  if assigned(aBias) then begin
+   result:=Graph.Add(result,FloatVector('bias',aBias,aCountHeads*HeadDim));
+  end;
+  if not (IsInfinite(Configuration.fQKVClip) or IsZero(Configuration.fQKVClip)) then begin
+   result:=Graph.Clip(result,Configuration.fQKVClip);
+  end;
+  result:=Graph.View(result,[HeadDim,aCountHeads,CountTokens],[HeadDim*SizeOf(TPasLLMFloat),(aCountHeads*HeadDim)*SizeOf(TPasLLMFloat)],0);
+  if Configuration.fQKNormalization then begin
+   result:=Graph.RMSNorm(result,nil,Configuration.fNormalizationEpsilon);
+  end;
+  if Configuration.fQKRMSNormalization then begin
+   result:=Graph.RMSNorm(result,FloatVector('qk_norm',aNormWeights,HeadDim),Configuration.fNormalizationEpsilon);
+  end;
+  if PositionalEncoding=TPasLLMPositionalEncoding.RoPE then begin
+   result:=Graph.RoPE(result,aPosition,Configuration.fRoPETheta,Configuration.fRotaryDim,Configuration.fQKRoPENonInterleaved);
+  end;
+ end;
+
+ // Weight of a feed forward matrix: the dense weight, or the expert list of the layer
+ function FeedForwardWeight(const aDense:TPasLLMExpertTensors;const aExperts:TPasLLMExpertTensors;const aName:TPasLLMUTF8String;const aCountInputs,aCountOutputs:TPasLLMInt32):TPasLLMGraphTensor;
+ begin
+  if IsMixtureOfExperts then begin
+   result:=Graph.ExpertWeights(aName,aExperts[LayerIndex],aCountInputs,aCountOutputs);
+  end else begin
+   result:=Graph.WeightTensor(aName,aDense[0][LayerIndex],aCountInputs,aCountOutputs);
+  end;
+ end;
+
+ // Product with a feed forward weight
+ function FeedForwardMatMul(const aWeight,aActivations:TPasLLMGraphTensor):TPasLLMGraphTensor;
+ begin
+  if IsMixtureOfExperts then begin
+   result:=Graph.MatMulExpert(aWeight,aActivations,Selection,SlotIndex);
+  end else begin
+   result:=Graph.MatMul(aWeight,aActivations);
+  end;
+ end;
+
 begin
 
+ Configuration:=fModel.fConfiguration;
+ Weights:=fModel.fWeights;
+ Graph:=fGraph;
+ Graph.Clear;
+
+ // Dimensions
+ CountTokens:=aCountTokens;
+ Dim:=Configuration.fDim;
+ HeadDim:=Configuration.fHeadDim;
+ QDim:=HeadDim*Configuration.fCountQueryHeads;
+ KVDim:=HeadDim*Configuration.fCountKeyValueHeads;
+ HiddenDim:=Configuration.fExpertHiddenDim;
+ MaximumSequenceLength:=Configuration.fMaximumSequenceLength;
+ ActivationDataType:=fRunState.fXQ.DataType;
+ IsMixtureOfExperts:=(Configuration.fCountExperts>1) and (Configuration.fCountActiveExperts>0) and (length(Weights.fMixtureOfExpertGate)>0);
+ if Configuration.fQueryPreAttentionScalar>0.0 then begin
+  if Configuration.fHeadDim>0 then begin
+   QueryPreAttentionScale:=Sqrt(Configuration.fHeadDim/Configuration.fQueryPreAttentionScalar);
+  end else begin
+   QueryPreAttentionScale:=1.0;
+  end;
+ end else begin
+  QueryPreAttentionScale:=1.0;
+ end;
+
+ // Key and value rows of this pass; past the context the first rows stay as attention sinks
+ if aPosition>=MaximumSequenceLength then begin
+  KVSink:=KVSinks;
+ end else begin
+  KVSink:=0;
+ end;
+ KVPosition:=KVSink+((aPosition-KVSink) mod (MaximumSequenceLength-KVSink));
+ if (CountTokens>1) and ((aPosition+CountTokens)>MaximumSequenceLength) then begin
+  raise EPasLLM.Create('A forward pass over several tokens must stay within the context');
+ end;
+ if (Configuration.fNormalizationType=TPasLLMNormalizationType.LayerNormPar) and (Dim>QDim) then begin
+  raise EPasLLM.Create('Parallel residual layers need the query dimension to cover the model dimension');
+ end;
+
+ // Token embeddings
+ Graph.CountLayers:=Configuration.fCountLayers;
+ Tokens:=Graph.Input('tokens',TPasLLMTensorDataType.I32,[CountTokens]);
+ Tokens.Data:=@fGraphTokens[0];
+ X:=Graph.GetRows(Graph.External('token_embedding',TPasLLMTensorDataType.F32,[Dim,Configuration.fVocabularySize],Weights.fTokenEmbeddingTable),Tokens);
+
+ for LayerIndex:=0 to Configuration.fCountLayers-1 do begin
+
+  // Attention mode and positional encoding of this layer
+  Graph.LayerIndex:=LayerIndex;
+  if LayerIndex<length(Configuration.fAttentionTypes) then begin
+   AttentionType:=Configuration.fAttentionTypes[LayerIndex];
+  end else begin
+   AttentionType:=TPasLLMAttentionType.Full;
+  end;
+  if LayerIndex<length(Configuration.fSlidingWindowSizes) then begin
+   SlidingWindow:=Configuration.fSlidingWindowSizes[LayerIndex];
+  end else begin
+   SlidingWindow:=MaximumSequenceLength;
+  end;
+  if (length(Configuration.fPositionalEncodings)>0) and (LayerIndex<length(Configuration.fPositionalEncodings)) then begin
+   PositionalEncoding:=Configuration.fPositionalEncodings[LayerIndex];
+  end else begin
+   PositionalEncoding:=Configuration.fPositionalEncoding;
+  end;
+
+  // Queries, keys and values from the normalized residual stream
+  Normed:=Graph.RMSNorm(X,FloatVector('attn_norm',Weights.fRMSAttentionWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon);
+  AttentionInputQuantized:=Graph.Quantize(Normed,ActivationDataType);
+  Q:=Graph.MatMul(Graph.WeightTensor('wq',Weights.fWQ[LayerIndex],Dim,QDim),AttentionInputQuantized);
+  K:=Graph.MatMul(Graph.WeightTensor('wk',Weights.fWK[LayerIndex],Dim,KVDim),AttentionInputQuantized);
+  V:=Graph.MatMul(Graph.WeightTensor('wv',Weights.fWV[LayerIndex],Dim,KVDim),AttentionInputQuantized);
+  Q:=ProcessHeads(Q,LayerVector(Weights.fWQBias,LayerIndex),LayerVector(Weights.fRMSQNormalizationWeights,LayerIndex),Configuration.fCountQueryHeads);
+  K:=ProcessHeads(K,LayerVector(Weights.fWKBias,LayerIndex),LayerVector(Weights.fRMSKNormalizationWeights,LayerIndex),Configuration.fCountKeyValueHeads);
+  if assigned(LayerVector(Weights.fWVBias,LayerIndex)) then begin
+   V:=Graph.Add(V,FloatVector('bias',LayerVector(Weights.fWVBias,LayerIndex),KVDim));
+  end;
+  if not (IsInfinite(Configuration.fQKVClip) or IsZero(Configuration.fQKVClip)) then begin
+   V:=Graph.Clip(V,Configuration.fQKVClip);
+  end;
+  if not SameValue(QueryPreAttentionScale,1.0) then begin
+   Q:=Graph.Scale(Q,QueryPreAttentionScale);
+  end;
+
+  // Keys and values into the cache of this layer
+  KeyCache:=Graph.External('key_cache',TPasLLMTensorDataType.F32,[KVDim,MaximumSequenceLength],@fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim]);
+  ValueCache:=Graph.External('value_cache',TPasLLMTensorDataType.F32,[KVDim,MaximumSequenceLength],@fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim]);
+  Graph.Copy(Graph.View(K,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],0),
+             Graph.View(KeyCache,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],(KVPosition*KVDim)*SizeOf(TPasLLMFloat)));
+  Graph.Copy(V,
+             Graph.View(ValueCache,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],(KVPosition*KVDim)*SizeOf(TPasLLMFloat)));
+
+  // Past the context the sink rows are rotated forward to keep pace with the other rows
+  if (KVSink>0) and (PositionalEncoding=TPasLLMPositionalEncoding.RoPE) then begin
+   Graph.RotateSinks(KeyCache,KVSink,Configuration.fCountKeyValueHeads,HeadDim,Configuration.fRotaryDim,Configuration.fRoPETheta,Configuration.fRoPENonInterleaved);
+  end;
+
+  // Multi-head attention over the cache
+  if AttentionType=TPasLLMAttentionType.None then begin
+   AttentionOutput:=Graph.Fill(TPasLLMTensorDataType.F32,[QDim,CountTokens],0.0);
+  end else begin
+   AttentionOutput:=Graph.Attention(Graph.View(Q,[QDim,CountTokens],[QDim*SizeOf(TPasLLMFloat)],0),
+                                    KeyCache,
+                                    ValueCache,
+                                    HeadDim,
+                                    Configuration.fCountQueryHeads,
+                                    Configuration.fCountKeyValueHeads,
+                                    aPosition,
+                                    MaximumSequenceLength,
+                                    AttentionType,
+                                    Configuration.fSWAType,
+                                    SlidingWindow,
+                                    Configuration.fSWAChunkSize,
+                                    Configuration.fAttnLogitSoftcapping,
+                                    fCausalAttention);
+  end;
+  AttentionOutputQuantized:=Graph.Quantize(AttentionOutput,ActivationDataType);
+  AttentionProjection:=Graph.MatMul(Graph.WeightTensor('wo',Weights.fWO[LayerIndex],QDim,Dim),AttentionOutputQuantized);
+
+  // Residual connection and the input of the feed forward network
+  if Configuration.fNormalizationType<>TPasLLMNormalizationType.LayerNormPar then begin
+   if assigned(LayerVector(Weights.fRMSPreFeedForwardLayerNormWeights,LayerIndex)) then begin
+    Normed:=Graph.RMSNorm(AttentionProjection,FloatVector('post_attn_norm',Weights.fRMSLayerNormalizationWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon);
+    X:=Graph.Add(X,Normed);
+    FFNInput:=Graph.RMSNorm(X,FloatVector('pre_ffn_norm',Weights.fRMSPreFeedForwardLayerNormWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon);
+   end else begin
+    X:=Graph.Add(X,AttentionProjection);
+    FFNInput:=Graph.RMSNorm(X,FloatVector('ffn_norm',Weights.fRMSLayerNormalizationWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon);
+   end;
+  end else begin
+   X:=Graph.Add(X,AttentionProjection);
+   FFNInput:=Graph.View(AttentionOutput,[Dim,CountTokens],[QDim*SizeOf(TPasLLMFloat)],0);
+  end;
+  FFNInputQuantized:=Graph.Quantize(FFNInput,ActivationDataType);
+
+  // Expert selection, a dense network acts as a single expert with weight one
+  if IsMixtureOfExperts then begin
+   Selection:=Graph.ExpertGate(Graph.MatMul(Graph.WeightTensor('moe_gate',Weights.fMixtureOfExpertGate[LayerIndex],Dim,Configuration.fCountExperts),FFNInputQuantized),
+                               Configuration.fCountActiveExperts);
+   CountSlots:=Configuration.fCountActiveExperts;
+  end else begin
+   Selection:=nil;
+   CountSlots:=1;
+  end;
+
+  for SlotIndex:=0 to CountSlots-1 do begin
+
+   // Gated hidden layer
+   W3:=FeedForwardWeight(Weights.fW3,fGraphExperts3,'w3',Dim,HiddenDim);
+   W2:=FeedForwardWeight(Weights.fW2,fGraphExperts2,'w2',HiddenDim,Dim);
+   AlphaP:=0.0;
+   AlphaN:=0.0;
+   Beta:=0.0;
+   Epsilon:=0.0;
+   case Configuration.fActivationType of
+    TPasLLMActivationType.SILU:begin
+     Activation:=TPasLLMGraphActivation.SiLU;
+    end;
+    TPasLLMActivationType.GELU:begin
+     Activation:=TPasLLMGraphActivation.GELU;
+    end;
+    TPasLLMActivationType.XIELU:begin
+     Activation:=TPasLLMGraphActivation.XIELU;
+     Beta:=PPasLLMFloatArray(Weights.fActivationFunctionBeta[SlotIndex])^[LayerIndex];
+     Epsilon:=PPasLLMFloatArray(Weights.fActivationFunctionEpsilon[SlotIndex])^[LayerIndex];
+     AlphaP:=SoftPlus(PPasLLMFloatArray(Weights.fActivationFunctionAlphaP[SlotIndex])^[LayerIndex]);
+     AlphaN:=Beta+SoftPlus(PPasLLMFloatArray(Weights.fActivationFunctionAlphaN[SlotIndex])^[LayerIndex]);
+    end;
+    TPasLLMActivationType.RELU:begin
+     Activation:=TPasLLMGraphActivation.ReLU;
+    end;
+    TPasLLMActivationType.RELU2:begin
+     Activation:=TPasLLMGraphActivation.ReLU2;
+    end;
+    TPasLLMActivationType.SWISH:begin
+     Activation:=TPasLLMGraphActivation.Swish;
+    end;
+    TPasLLMActivationType.SoftPlus:begin
+     Activation:=TPasLLMGraphActivation.SoftPlus;
+    end;
+    TPasLLMActivationType.MISH:begin
+     Activation:=TPasLLMGraphActivation.Mish;
+    end;
+    else begin
+     Activation:=TPasLLMGraphActivation.Linear;
+    end;
+   end;
+
+   // XIELU acts on the third weight alone, models with it have no first weight
+   if Activation=TPasLLMGraphActivation.XIELU then begin
+    H1:=nil;
+   end else begin
+    W1:=FeedForwardWeight(Weights.fW1,fGraphExperts1,'w1',Dim,HiddenDim);
+    H1:=FeedForwardMatMul(W1,FFNInputQuantized);
+   end;
+   H3:=FeedForwardMatMul(W3,FFNInputQuantized);
+   H:=Graph.GatedActivation(H1,H3,Activation,AlphaP,AlphaN,Beta,Epsilon);
+
+   // Output projection, with the variants of the feed forward normalization
+   if assigned(LayerVector(Weights.fRMSFeedForwardLayerNormWeights,LayerIndex)) then begin
+    if Configuration.fPostNormalization then begin
+     HQ:=Graph.Quantize(H,ActivationDataType);
+     FFNOutput:=Graph.RMSNorm(FeedForwardMatMul(W2,HQ),FloatVector('ffn_inner_norm',Weights.fRMSFeedForwardLayerNormWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon);
+    end else begin
+     // The first Dim values of the hidden layer are normalized over the buffer of the third weight
+     Graph.Copy(Graph.RMSNorm(Graph.View(H,[Dim,CountTokens],[HiddenDim*SizeOf(TPasLLMFloat)],0),FloatVector('ffn_inner_norm',Weights.fRMSFeedForwardLayerNormWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon),
+                Graph.View(H3,[Dim,CountTokens],[HiddenDim*SizeOf(TPasLLMFloat)],0));
+     HQ:=Graph.Quantize(H3,ActivationDataType);
+     FFNOutput:=FeedForwardMatMul(W2,HQ);
+    end;
+   end else begin
+    HQ:=Graph.Quantize(H,ActivationDataType);
+    FFNOutput:=FeedForwardMatMul(W2,HQ);
+   end;
+
+   // Residual connection, weighted by the expert weight
+   if assigned(LayerVector(Weights.fRMSPostFeedForwardLayerNormWeights,LayerIndex)) then begin
+    Residual:=Graph.RMSNorm(FFNOutput,FloatVector('post_ffn_norm',Weights.fRMSPostFeedForwardLayerNormWeights[LayerIndex],Dim),Configuration.fNormalizationEpsilon);
+   end else begin
+    Residual:=FFNOutput;
+   end;
+   if IsMixtureOfExperts then begin
+    X:=Graph.AddExpertScaled(X,Residual,Selection,SlotIndex);
+   end else begin
+    X:=Graph.AddScaled(X,Residual,1.0);
+   end;
+
+  end;
+
+ end;
+
+ // Final normalization, kept as hidden states when asked for
+ Graph.LayerIndex:=-1;
+ if aOutputs<>[] then begin
+  X:=Graph.RMSNorm(X,FloatVector('final_norm',Weights.fRMSFinalWeights,Dim),Configuration.fNormalizationEpsilon);
+  if TPasLLMForwardOutput.HiddenStates in aOutputs then begin
+   X.BindExternal(@fHiddenStates[0]);
+  end;
+ end;
+
+ // Classifier for all tokens
+ if TPasLLMForwardOutput.AllLogits in aOutputs then begin
+  Logits:=Graph.MatMul(Graph.WeightTensor('classifier',Weights.fWCLS,Dim,Configuration.fVocabularySize),Graph.Quantize(X,ActivationDataType));
+  if Configuration.fFinalLogitSoftcapping>0.0 then begin
+   Logits:=Graph.Softcap(Logits,Configuration.fFinalLogitSoftcapping);
+  end;
+  Logits.BindExternal(@fAllLogits[0]);
+ end;
+
+ // Classifier for the last token, written straight into the logits of the run state
+ if TPasLLMForwardOutput.LastLogits in aOutputs then begin
+  if CountTokens>1 then begin
+   X:=Graph.View(X,[Dim,1],[Dim*SizeOf(TPasLLMFloat)],((CountTokens-1)*Dim)*SizeOf(TPasLLMFloat));
+  end;
+  Logits:=Graph.MatMul(Graph.WeightTensor('classifier',Weights.fWCLS,Dim,Configuration.fVocabularySize),Graph.Quantize(X,ActivationDataType));
+  if Configuration.fFinalLogitSoftcapping>0.0 then begin
+   Logits:=Graph.Softcap(Logits,Configuration.fFinalLogitSoftcapping);
+  end;
+  Logits.BindExternal(@fRunState.fLogits[0]);
+ end;
+
+end;
+
+function TPasLLMModelInferenceInstance.GetTokenEmbeddingTable:PPasLLMFloatArray;
+begin
+ result:=fModel.fWeights.fTokenEmbeddingTable;
+end;
+
+function TPasLLMModelInferenceInstance.GetAllLogits:PPasLLMFloatArray;
+begin
+ if length(fAllLogits)>0 then begin
+  result:=@fAllLogits[0];
+ end else begin
+  result:=nil;
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.GetHiddenStates:PPasLLMFloatArray;
+begin
+ if length(fHiddenStates)>0 then begin
+  result:=@fHiddenStates[0];
+ end else begin
+  result:=nil;
+ end;
+end;
+
+// Keep each interactive prefill inside the model context and one decoder block.
+function TPasLLMModelInferenceInstance.PromptBatchCount(const aRemaining,aPosition:TPasLLMInt32):TPasLLMInt32;
+begin
+ result:=1;
+ if assigned(fLanguage) and (aRemaining>1) then begin
+  result:=max(1,min(fLanguage.PromptBlockSize,min(aRemaining,fModel.fConfiguration.fMaximumSequenceLength-aPosition)));
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.ForwardTokens(const aTokens:array of TPasLLMInt32;const aPosition:TPasLLMInt32;const aOutputs:TPasLLMForwardOutputs):PPasLLMFloatArray;
+var Index,CountTokens,First,Batch:TPasLLMInt32;
+    Values,Hidden:TPasLLMFloatDynamicArray;
+    Rows:TPasLLMFloatDynamicArrayDynamicArray;
+    Width,Vocabulary:TPasLLMSizeInt;
+begin
+
+ CountTokens:=length(aTokens);
+ if CountTokens<1 then begin
+  raise EPasLLM.Create('A forward pass needs at least one token');
+ end;
+
+ if assigned(fLanguage) then begin
+  if not fCausalAttention then begin
+   raise EArgumentException.Create('This recurrent decoder requires causal attention');
+  end;
+  Width:=fModel.fConfiguration.fDim;
+  Vocabulary:=fModel.fConfiguration.fVocabularySize;
+  if (aPosition<0) or (CountTokens>fModel.fConfiguration.fMaximumSequenceLength-aPosition) then begin
+   raise ERangeError.Create('Language tokens exceed context');
+  end;
+  for Index:=0 to CountTokens-1 do begin
+   if (aTokens[Index]<0) or (aTokens[Index]>=Vocabulary) then begin
+    raise ERangeError.Create('Language token outside vocabulary');
+   end;
+  end;
+
+  fCountHiddenStates:=0;
+  if TPasLLMForwardOutput.HiddenStates in aOutputs then begin
+   SetLength(fHiddenStates,Int64(CountTokens)*Width);
+  end;
+  if TPasLLMForwardOutput.AllLogits in aOutputs then begin
+   SetLength(fAllLogits,Int64(CountTokens)*Vocabulary);
+  end;
+
+  fLanguage.Seek(aPosition);
+  First:=0;
+  while First<CountTokens do begin
+
+   // Bound recurrent scratch storage independently of the size of the public request.
+   Batch:=min(fLanguage.PromptBlockSize,CountTokens-First);
+   if Batch>1 then begin
+    fLanguage.TokenBlock(slice(PPasLLMInt32Array(@aTokens[First])^,Batch),Rows);
+   end else begin
+    fLanguage.Token(aTokens[First]);
+   end;
+
+   for Index:=First to (First+Batch)-1 do begin
+
+    if Batch>1 then begin
+     Hidden:=Rows[Index-First];
+    end else begin
+     Hidden:=fLanguage.Hidden;
+    end;
+    if TPasLLMForwardOutput.HiddenStates in aOutputs then begin
+     Move(Hidden[0],fHiddenStates[Index*Width],Width*SizeOf(TPasLLMFloat));
+     inc(fCountHiddenStates);
+    end;
+
+    // Project the requested rows only. The final row also supplies the sampler.
+    if (TPasLLMForwardOutput.AllLogits in aOutputs) or
+       ((Index=(CountTokens-1)) and (TPasLLMForwardOutput.LastLogits in aOutputs)) then begin
+     Values:=fLanguage.Logits(Hidden);
+     if length(Values)<>Vocabulary then begin
+      raise EPasLLM.Create('Vocabulary projection has the wrong width');
+     end;
+     if TPasLLMForwardOutput.AllLogits in aOutputs then begin
+      Move(Values[0],fAllLogits[Index*Vocabulary],Vocabulary*SizeOf(TPasLLMFloat));
+     end;
+     if Index=(CountTokens-1) then begin
+      fRunState.fLogits:=Values;
+     end;
+    end;
+
+   end;
+   inc(First,Batch);
+
+  end;
+
+  if TPasLLMForwardOutput.LastLogits in aOutputs then begin
+   result:=@fRunState.fLogits[0];
+   exit;
+  end;
+  result:=nil;
+  exit;
+ end;
+
+ // Token ids and the output buffers, which the graph binds to directly
+ if length(fGraphTokens)<CountTokens then begin
+  SetLength(fGraphTokens,CountTokens);
+ end;
+ for Index:=0 to CountTokens-1 do begin
+  fGraphTokens[Index]:=aTokens[Index];
+ end;
+ if TPasLLMForwardOutput.AllLogits in aOutputs then begin
+  if length(fAllLogits)<(CountTokens*fModel.fConfiguration.fVocabularySize) then begin
+   SetLength(fAllLogits,CountTokens*fModel.fConfiguration.fVocabularySize);
+  end;
+ end;
+ if TPasLLMForwardOutput.HiddenStates in aOutputs then begin
+  if length(fHiddenStates)<(CountTokens*fModel.fConfiguration.fDim) then begin
+   SetLength(fHiddenStates,CountTokens*fModel.fConfiguration.fDim);
+  end;
+  fCountHiddenStates:=CountTokens;
+ end;
+
+ BuildForwardGraph(CountTokens,aPosition,aOutputs);
+ fGraphExecutor.Plan(fGraph);
+ fGraphExecutor.Execute(fGraph);
+
+ if TPasLLMForwardOutput.LastLogits in aOutputs then begin
+  result:=@fRunState.fLogits[0];
+ end else begin
+  result:=nil;
+ end;
+
+end;
+
+function TPasLLMModelInferenceInstance.SampleToken(const aLogits:PPasLLMFloatArray):TPasLLMInt32;
+begin
+ result:=fSampler.Sample(aLogits);
+end;
+
+function TPasLLMModelInferenceInstance.ForwardMultimodal(const aTokens:array of TPasLLMInt32;const aImages:array of TPasLLMLanguageImage;
+                                                        const aPosition:TPasLLMInt32;out aNextPosition:TPasLLMInt32):PPasLLMFloatArray;
+begin
+ result:=ForwardMultimodal(aTokens,aImages,[],aPosition,aNextPosition);
+end;
+
+function TPasLLMModelInferenceInstance.ForwardMultimodal(const aTokens:array of TPasLLMInt32;const aImages:array of TPasLLMLanguageImage;
+                                                        const aAudio:array of TPasLLMLanguageAudio;const aPosition:TPasLLMInt32;
+                                                        out aNextPosition:TPasLLMInt32):PPasLLMFloatArray;
+var Index,Image,Audio:TPasLLMInt32;
+    Prefix:TPasLLMLanguageInputs;
+begin
+
+ if (length(aImages)=0) and (length(aAudio)=0) then begin
+  result:=ForwardTokens(aTokens,aPosition,[TPasLLMForwardOutput.LastLogits]);
+  aNextPosition:=aPosition+length(aTokens);
+  exit;
+ end;
+ if (not assigned(fLanguage)) or ((length(aImages)>0) and (fModel.ImageToken<0)) or
+    ((length(aAudio)>0) and (fModel.AudioToken<0)) then begin
+  raise EPasLLM.Create('Model does not support the requested media');
+ end;
+ if not fCausalAttention then begin
+  raise EArgumentException.Create('This recurrent decoder requires causal attention');
+ end;
+
+ Image:=0;
+ Audio:=0;
+ for Index:=0 to high(aTokens) do begin
+  if (fModel.ImageToken>=0) and (aTokens[Index]=fModel.ImageToken) then begin
+   inc(Image);
+  end else if (fModel.AudioToken>=0) and (aTokens[Index]=fModel.AudioToken) then begin
+   inc(Audio);
+  end else if (aTokens[Index]<0) or (aTokens[Index]>=fModel.fConfiguration.fVocabularySize) then begin
+   raise ERangeError.Create('Language token outside vocabulary');
+  end;
+ end;
+ if Image<>length(aImages) then begin
+  raise EPasLLM.Create('Expected one image per prompt placeholder');
+ end;
+ if Audio<>length(aAudio) then begin
+  raise EPasLLM.Create('Expected one audio clip per prompt placeholder');
+ end;
+
+ fLanguage.Seek(aPosition);
+ Prefix:=fLanguage.Save(aPosition);
+ try
+  Image:=0;
+  Audio:=0;
+  for Index:=0 to high(aTokens) do begin
+   if aTokens[Index]=fModel.ImageToken then begin
+    fLanguage.Image(aTokens[Index],aImages[Image]);
+    inc(Image);
+   end else if aTokens[Index]=fModel.AudioToken then begin
+    fLanguage.Audio(aTokens[Index],aAudio[Audio]);
+    inc(Audio);
+   end else begin
+    fLanguage.Token(aTokens[Index]);
+   end;
+  end;
+
+  fRunState.fLogits:=fLanguage.Logits;
+  if length(fRunState.fLogits)<>fModel.fConfiguration.fVocabularySize then begin
+   raise EPasLLM.Create('Vocabulary projection has the wrong width');
+  end;
+ except
+  fLanguage.Restore(Prefix);
+  raise;
+ end;
+ aNextPosition:=fLanguage.Count;
+ result:=@fRunState.fLogits[0];
+
+end;
+
+procedure TPasLLMModelInferenceInstance.GetTokenEmbedding(const aToken:TPasLLMInt32;const aDestination:PPasLLMFloatArray);
+var Row:TPasLLMFloatDynamicArray;
+begin
+ if (aToken<0) or (aToken>=fModel.fConfiguration.fVocabularySize) then begin
+  raise EPasLLM.Create('Token id out of range');
+ end;
+ if assigned(fLanguage) then begin
+  Row:=fLanguage.Embedding(aToken);
+  Move(Row[0],aDestination^,length(Row)*SizeOf(TPasLLMFloat));
+ end else begin
+  Move(fModel.fWeights.fTokenEmbeddingTable^[aToken*fModel.fConfiguration.fDim],aDestination^,fModel.fConfiguration.fDim*SizeOf(TPasLLMFloat));
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.SaveKeyValueState(const aCountPositions:TPasLLMInt32):TPasLLMKeyValueState;
+var LayerIndex,KVDim,MaximumSequenceLength,Count:TPasLLMSizeInt;
+    Inputs:TPasLLMLanguageInputs;
+begin
+ if assigned(fLanguage) then begin
+  Inputs:=fLanguage.Save(aCountPositions);
+  result:=TPasLLMKeyValueState.Create;
+  result.fLanguageModel:=fModel;
+  result.fLanguageInputs:=Inputs;
+  result.fCountPositions:=length(Inputs);
+  exit;
+ end;
+ KVDim:=fModel.fConfiguration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
+ MaximumSequenceLength:=fModel.fConfiguration.fMaximumSequenceLength;
+ Count:=Min(Max(aCountPositions,0),MaximumSequenceLength);
+ result:=TPasLLMKeyValueState.Create;
+ result.fCountPositions:=Count;
+ SetLength(result.fKeys,(fModel.fConfiguration.fCountLayers*Count)*KVDim);
+ SetLength(result.fValues,(fModel.fConfiguration.fCountLayers*Count)*KVDim);
+ if Count>0 then begin
+  for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
+   // A backend with its own memory holds the current positions
+   fGraphBackend.ReadBackHostData(@fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   fGraphBackend.ReadBackHostData(@fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   Move(fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],result.fKeys[(LayerIndex*Count)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   Move(fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],result.fValues[(LayerIndex*Count)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+  end;
+ end;
+end;
+
+procedure TPasLLMModelInferenceInstance.RestoreKeyValueState(const aState:TPasLLMKeyValueState);
+var LayerIndex,KVDim,MaximumSequenceLength,Count:TPasLLMSizeInt;
+begin
+ if assigned(fLanguage) or assigned(aState.fLanguageModel) then begin
+  if aState.fLanguageModel<>fModel then begin
+   raise EPasLLM.Create('Recurrent state belongs to another model');
+  end;
+  fLanguage.Restore(aState.fLanguageInputs);
+  exit;
+ end;
+ KVDim:=fModel.fConfiguration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
+ MaximumSequenceLength:=fModel.fConfiguration.fMaximumSequenceLength;
+ Count:=aState.fCountPositions;
+ if length(aState.fKeys)<>((fModel.fConfiguration.fCountLayers*Count)*KVDim) then begin
+  raise EPasLLM.Create('Key/value state of another model');
+ end;
+ if Count>0 then begin
+  for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
+   Move(aState.fKeys[(LayerIndex*Count)*KVDim],fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   Move(aState.fValues[(LayerIndex*Count)*KVDim],fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+
+   // A backend with its own memory takes the restored positions over
+   fGraphBackend.HostDataChanged(@fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   fGraphBackend.HostDataChanged(@fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+  end;
+ end;
+ TruncateKeyValueState(Count);
+end;
+
+// The positions from aCountPositions on are zeroed in host memory; a backend with its own memory needs no news of it,
+// since every position is written by a forward pass before any pass reads it
+procedure TPasLLMModelInferenceInstance.TruncateKeyValueState(const aCountPositions:TPasLLMInt32);
+var LayerIndex,KVDim,MaximumSequenceLength,Count:TPasLLMSizeInt;
+begin
+ if assigned(fLanguage) then begin
+  fLanguage.Seek(min(max(aCountPositions,0),fLanguage.Count));
+  exit;
+ end;
+ KVDim:=fModel.fConfiguration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
+ MaximumSequenceLength:=fModel.fConfiguration.fMaximumSequenceLength;
+ Count:=Min(Max(aCountPositions,0),MaximumSequenceLength);
+ if Count<MaximumSequenceLength then begin
+  for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
+   FillChar(fRunState.fKeyCache[((LayerIndex*MaximumSequenceLength)+Count)*KVDim],((MaximumSequenceLength-Count)*KVDim)*SizeOf(TPasLLMFloat),#0);
+   FillChar(fRunState.fValueCache[((LayerIndex*MaximumSequenceLength)+Count)*KVDim],((MaximumSequenceLength-Count)*KVDim)*SizeOf(TPasLLMFloat),#0);
+  end;
+ end;
+end;
+
+// Switch between forward passes while preserving the session and the key/value cache.
+function TPasLLMModelInferenceInstance.LanguagePlacementStats:TPasLLMLanguagePlacementStats;
+begin
+ if assigned(fLanguage) then begin
+  result:=fLanguage.Weights.Stats;
+ end else begin
+  result:=Default(TPasLLMLanguagePlacementStats);
+ end;
+end;
+
+procedure TPasLLMModelInferenceInstance.SelectBackend(const aBackendType:TPasLLMBackendType);
+var Target:TPasLLMBackendType;
+    Backend:TPasLLMBackend;
+    HostBackend:TPasLLMBackendCPU;
+    Executor:TPasLLMGraphExecutor;
+begin
+
+ // A placement with zero device layers always computes on the CPU.
+ Target:=aBackendType;
+ if fPasLLM.fDeviceLayers=0 then begin
+  Target:=TPasLLMBackendType.CPU;
+ end;
+ if assigned(fGraphBackend) and (Target=fBackendType) then begin
+  exit;
+ end;
+
+ // Prepare the target before releasing the working backend.
+ Backend:=nil;
+ HostBackend:=nil;
+ Executor:=nil;
+ try
+  case Target of
+   TPasLLMBackendType.Vulkan:begin
+    Backend:=TPasLLMBackendVulkan.Create(TPasLLMVulkanContext(fPasLLM.VulkanContext),fModel);
+   end;
+   TPasLLMBackendType.Metal:begin
+{$if defined(darwin) or defined(macos)}
+    Backend:=TPasLLMBackendMetal.Create(TPasLLMMetalContext(fPasLLM.MetalContext),fModel);
+{$else}
+    raise EPasLLM.Create('The Metal backend requires macOS and an Apple GPU');
+{$ifend}
+   end;
+   else begin
+    Backend:=TPasLLMBackendCPU.Create(fPasLLM.fPasMPInstance);
+   end;
+  end;
+
+  // Install the same placement and comparison settings on the next executor.
+  Executor:=TPasLLMGraphExecutor.Create(Backend);
+  if Target<>TPasLLMBackendType.CPU then begin
+   HostBackend:=TPasLLMBackendCPU.Create(fPasLLM.fPasMPInstance);
+   Executor.HostBackend:=HostBackend;
+   Executor.DeviceLayers:=fPasLLM.fDeviceLayers;
+  end;
+  if assigned(fGraphExecutor) then begin
+   Executor.ReferenceBackend:=fGraphExecutor.ReferenceBackend;
+   Executor.CompareRelativeRMSTolerance:=fGraphExecutor.CompareRelativeRMSTolerance;
+   Executor.OnCompareMismatch:=fGraphExecutor.OnCompareMismatch;
+  end;
+
+  // Read device-owned cache rows back before their buffers are destroyed.
+  if assigned(fGraphBackend) and (fBackendType<>TPasLLMBackendType.CPU) then begin
+   fGraphBackend.ReadBackHostData(Pointer(fRunState.fKeyCache),length(fRunState.fKeyCache)*SizeOf(TPasLLMFloat));
+   fGraphBackend.ReadBackHostData(Pointer(fRunState.fValueCache),length(fRunState.fValueCache)*SizeOf(TPasLLMFloat));
+  end;
+  if assigned(fLanguage) then begin
+   if fPasLLM.fDenseCacheMiB<(-1) then begin
+    raise EArgumentException.Create('Dense weight cache must be automatic or a nonnegative MiB count');
+   end;
+   fLanguage.Weights.CPUQ8KActivations:=fPasLLM.fCPUQ8KActivations;
+   fLanguage.Weights.SetPlacement(fPasLLM.fLanguagePlacement,fModel.fConfiguration.fCountLayers,
+                                  fPasLLM.fDeviceLayers,Int64(fPasLLM.fExpertCacheMiB)*1024*1024,
+                                  max(Int64(-1),Int64(fPasLLM.fDenseCacheMiB)*1024*1024));
+   if Backend is TPasLLMBackendGPU then begin
+    fLanguage.Weights.SetDevice(TPasLLMBackendGPU(Backend),fPasLLM.fPasMPInstance);
+   end else begin
+    fLanguage.Weights.SetDevice(nil,fPasLLM.fPasMPInstance);
+   end;
+  end;
+ except
+  FreeAndNil(Executor);
+  FreeAndNil(HostBackend);
+  FreeAndNil(Backend);
+  raise;
+ end;
+
+ // Subsequent forward passes plan their graphs on the new backend.
+ FreeAndNil(fGraphExecutor);
+ FreeAndNil(fGraphHostBackend);
+ FreeAndNil(fGraphBackend);
+ fGraphExecutor:=Executor;
+ fGraphHostBackend:=HostBackend;
+ fGraphBackend:=Backend;
+ fBackendType:=Target;
+end;
+
+procedure TPasLLMModelInferenceInstance.GraphCompareMismatch(const aTensor:TPasLLMGraphTensor;const aMaximumAbsoluteDifference,aRelativeRMS:TPasLLMDouble);
+var Line:String;
+begin
+ Line:='node '+IntToStr(aTensor.Index)+' "'+aTensor.Name+'" operation '+IntToStr(ord(aTensor.Operation))+
+       ': max abs '+FloatToStr(aMaximumAbsoluteDifference)+', rel rms '+FloatToStr(aRelativeRMS);
+ fGraphCompareReport.Add(Line);
+end;
+
+// Number of backend sections in the most recent explicitly placed forward pass.
+function TPasLLMModelInferenceInstance.GraphSegmentCount:TPasLLMInt32;
+begin
+ result:=fGraphExecutor.CountSegments;
+end;
+
+procedure TPasLLMModelInferenceInstance.EnableGraphCompareMode(const aRelativeRMSTolerance:TPasLLMDouble);
+begin
+ if not assigned(fGraphReferenceBackend) then begin
+  fGraphReferenceBackend:=TPasLLMBackendCPU.Create(fPasLLM.fPasMPInstance,false);
+ end;
+ fGraphExecutor.ReferenceBackend:=fGraphReferenceBackend;
+ fGraphExecutor.CompareRelativeRMSTolerance:=aRelativeRMSTolerance;
+ fGraphExecutor.OnCompareMismatch:=GraphCompareMismatch;
+end;
+
+procedure TPasLLMModelInferenceInstance.DisableGraphCompareMode;
+begin
+ fGraphExecutor.ReferenceBackend:=nil;
+ fGraphExecutor.OnCompareMismatch:=nil;
+ FreeAndNil(fGraphReferenceBackend);
+end;
+
+function TPasLLMModelInferenceInstance.Forward(const aToken,aPosition:TPasLLMInt32;const aUpdateKVOnly:Boolean):Pointer; // Forward pass for the given token and position, returns the quantized tensor for the token embedding
+//const KV_SINKS=4;
+//var ActiveExpertIndex,LayerIndex,HeadDim,LayerOffset,HeadIndex,CountActiveExperts,RotationIndex,
+//    KVSink,KVPosition,KVLen,RotaryDim,Dim,QDim,KVDim,KVMul,QIndex,Index:TPasLLMSizeInt;
+//    Weights:TPasLLMModelWeights;
+//    Configuration:TPasLLMConfiguration;
+//    x:PPasLLMFloatArray;
+//    KeyCacheBase,ValueCacheBase,QueryRow,KeyCacheRow,ValueCacheRow:PPasLLMFloatArray;
+//    ExpertWeight:TPasLLMFloat;
+//    PositionalEncoding:TPasLLMPositionalEncoding;
+//    RoPECacheInitialized:Boolean;
+//    AttentionType:TPasLLMAttentionType;
+//    SWAWindow,KVStartContig,EffectiveKVLen,SWAChunkSizeLocal,ChunkStartLocal,HalfWindow,LeftIndex,
+//    RightIndex,P1Index:TPasLLMInt32;
+//    QueryPreAttnScale:TPasLLMFloat;
+begin
+
+ // Through the graph
+ if aUpdateKVOnly then begin
+  result:=ForwardTokens([aToken],aPosition,[]);
+ end else begin
+  result:=ForwardTokens([aToken],aPosition,[TPasLLMForwardOutput.LastLogits]);
+ end;
+
+(*
  Configuration:=fModel.fConfiguration; // Get the configuration pointer
 
  if Configuration.fQueryPreAttentionScalar>0.0 then begin
@@ -25905,12 +13944,13 @@ if aUpdateKVOnly then begin
  MatMul(@fRunState.fLogits[0],fRunState.fXQ,Weights.fWCLS,Dim,Configuration.fVocabularySize); // Classifier matrix multiplication
 
  if Configuration.fFinalLogitSoftcapping>0.0 then begin
-  for Index:=0 to Dim-1 do begin
+  for Index:=0 to Configuration.fVocabularySize-1 do begin
    fRunState.fLogits[Index]:=Tanh(fRunState.fLogits[Index]/Configuration.fFinalLogitSoftcapping)*Configuration.fFinalLogitSoftcapping;
   end;
  end;
 
  result:=@fRunState.fLogits[0]; // Return the logits pointer
+*)
 
 end;
 
@@ -25928,7 +13968,7 @@ end;
 procedure TPasLLMModelInferenceInstance.Generate(const aPrompt:TPasLLMUTF8String;const aSteps:TPasLLMInt32=0);
 var PromptTokens:TPasLLMInt32DynamicArray;
     CountPromptTokens:TPasLLMSizeInt;
-    Token,Next,Position,Steps:TPasLLMInt32;
+    Token,Next,Position,Steps,Batch,PrefilledUntil:TPasLLMInt32;
     StartTime,
     PromptAccumulatedTime,PromptAccumulatedTokens,
     OutputAccumulatedTime,OutputAccumulatedTokens:TPasLLMUInt64; // Variables for performance measurement
@@ -25956,6 +13996,7 @@ begin
   end;
 
   Position:=0; // Initialize the position in the sequence to 0
+  PrefilledUntil:=Position;
 
   Token:=PromptTokens[Position]; // Get the first token from the encoded prompt
 
@@ -25972,8 +14013,28 @@ begin
 
    StartTime:=GetCurrentTime; // Start the timer for performance measurement
 
-   // Forward the model to get logits for the next token
-   Forward(Token,Position,(Position+1)<CountPromptTokens); // Process the current token at the current position
+   // Evaluate a bounded prompt prefix, then echo its tokens in their original order.
+   if Position>=PrefilledUntil then begin
+    Batch:=PromptBatchCount((CountPromptTokens-Position)-1,Position);
+    if (aSteps>=0) and (Steps>0) then begin
+     Batch:=min(Batch,Steps-Position);
+    end;
+    if Batch>1 then begin
+     // An already cancelled generation need not wait for the cold first block.
+     if Position=0 then begin
+      if assigned(fOnCheckTerminated) and fOnCheckTerminated(self) then begin
+       break;
+      end;
+      if assigned(fOnCheckAbort) and fOnCheckAbort(self) then begin
+       break;
+      end;
+     end;
+     ForwardTokens(copy(PromptTokens,Position,Batch),Position,[]);
+    end else begin
+     Forward(Token,Position,(Position+1)<CountPromptTokens);
+    end;
+    PrefilledUntil:=Position+Batch;
+   end;
 
    // Advance the state machine to get the next token
    if (Position+1)<CountPromptTokens then begin
@@ -25998,7 +14059,8 @@ begin
    inc(Position); // Increment the position in the sequence
 
    // Check for BOS token (1) which delimits sequences and stops generation
-   if Next=1 then begin
+   if (assigned(fLanguage) and LastSamplerOutput and TPasLLMTokenizer.TokenContains(fModel.fConfiguration.fEndOfStreamToken,Next)) or
+      ((not assigned(fLanguage)) and (Next=1)) then begin
     break;
    end;
 
@@ -26012,28 +14074,36 @@ begin
     fOnOutput(self,Output); // Call the output handler with the decoded string
    end;
 
-   if assigned(fOnCheckTerminated) and fOnCheckTerminated(self) then begin
-    break; // If the termination condition is met, exit the loop
-   end;
-
-   if assigned(fOnCheckAbort) and fOnCheckAbort(self) then begin
-    break; // If the abort condition is met, exit the loop
+   // Check cancellation when the emitted prefix and recurrent state agree.
+   if Position=PrefilledUntil then begin
+    if assigned(fOnCheckTerminated) and fOnCheckTerminated(self) then begin
+     break;
+    end;
+    if assigned(fOnCheckAbort) and fOnCheckAbort(self) then begin
+     break;
+    end;
    end;
 
   end;
 
   Output:=''; // Clear output string after generation
 
-  if Position>1 then begin
+  if (Position>1) and assigned(fOnOutput) then begin
 
-   Str((PromptAccumulatedTokens/(PromptAccumulatedTime*1e-6)):0:2,Output); // Format the achieved tokens per second
-   fOnOutput(self,'Achieved prompt tokens per second: '+Output+#10); // Print achieved tokens per second
+   if PromptAccumulatedTime>0 then begin
+    Str((PromptAccumulatedTokens/(PromptAccumulatedTime*1e-6)):0:2,Output);
+    fOnOutput(self,'Achieved prompt tokens per second: '+Output+#10);
+   end;
 
-   Str((OutputAccumulatedTokens/(OutputAccumulatedTime*1e-6)):0:2,Output); // Format the achieved tokens per second
-   fOnOutput(self,'Achieved output tokens per second: '+Output+#10); // Print achieved tokens per second
+   if OutputAccumulatedTime>0 then begin
+    Str((OutputAccumulatedTokens/(OutputAccumulatedTime*1e-6)):0:2,Output);
+    fOnOutput(self,'Achieved output tokens per second: '+Output+#10);
+   end;
 
-   Str(((PromptAccumulatedTokens+OutputAccumulatedTokens)/(Max(1,(PromptAccumulatedTime+OutputAccumulatedTime)*1e-6))):0:2,Output); // Format the total achieved tokens per second
-   fOnOutput(self,'Achieved total tokens per second: '+Output+#10); // Print total achieved tokens per second
+   if (PromptAccumulatedTime+OutputAccumulatedTime)>0 then begin
+    Str(((PromptAccumulatedTokens+OutputAccumulatedTokens)/((PromptAccumulatedTime+OutputAccumulatedTime)*1e-6)):0:2,Output);
+    fOnOutput(self,'Achieved total tokens per second: '+Output+#10);
+   end;
 
   end;
 
@@ -26202,6 +14272,77 @@ end;
 function TPasLLMModelInferenceInstance.CreateChatSession:TChatSession;
 begin
  result:=TChatSession.Create(self);
+end;
+
+{ TPasLLMKeyValueState }
+
+constructor TPasLLMKeyValueState.Create;
+begin
+ inherited Create;
+ fCountPositions:=0;
+ fKeys:=nil;
+ fValues:=nil;
+end;
+
+destructor TPasLLMKeyValueState.Destroy;
+begin
+ fKeys:=nil;
+ fValues:=nil;
+ inherited Destroy;
+end;
+
+{ TPasLLMClassifierFreeGuidance }
+
+constructor TPasLLMClassifierFreeGuidance.Create(const aModel:TPasLLMModel;const aScale:TPasLLMFloat);
+begin
+ inherited Create;
+ fModel:=aModel;
+ fConditional:=TPasLLMModelInferenceInstance.Create(aModel,1);
+ fUnconditional:=TPasLLMModelInferenceInstance.Create(aModel,1);
+ fScale:=aScale;
+ fLogits:=nil;
+ SetLength(fLogits,aModel.fConfiguration.fVocabularySize);
+ fConditionalPosition:=0;
+ fUnconditionalPosition:=0;
+end;
+
+destructor TPasLLMClassifierFreeGuidance.Destroy;
+begin
+ FreeAndNil(fUnconditional);
+ FreeAndNil(fConditional);
+ fLogits:=nil;
+ inherited Destroy;
+end;
+
+function TPasLLMClassifierFreeGuidance.Combine(const aConditional,aUnconditional:PPasLLMFloatArray):PPasLLMFloatArray;
+var Index:TPasLLMInt32;
+begin
+ for Index:=0 to length(fLogits)-1 do begin
+  fLogits[Index]:=aUnconditional^[Index]+(fScale*(aConditional^[Index]-aUnconditional^[Index]));
+ end;
+ result:=@fLogits[0];
+end;
+
+function TPasLLMClassifierFreeGuidance.Prefill(const aConditionalTokens,aUnconditionalTokens:array of TPasLLMInt32):PPasLLMFloatArray;
+var Conditional,Unconditional:PPasLLMFloatArray;
+begin
+ fConditional.Reset;
+ fUnconditional.Reset;
+ Conditional:=fConditional.ForwardTokens(aConditionalTokens,0,[TPasLLMForwardOutput.LastLogits]);
+ Unconditional:=fUnconditional.ForwardTokens(aUnconditionalTokens,0,[TPasLLMForwardOutput.LastLogits]);
+ fConditionalPosition:=length(aConditionalTokens);
+ fUnconditionalPosition:=length(aUnconditionalTokens);
+ result:=Combine(Conditional,Unconditional);
+end;
+
+function TPasLLMClassifierFreeGuidance.Step(const aToken:TPasLLMInt32):PPasLLMFloatArray;
+var Conditional,Unconditional:PPasLLMFloatArray;
+begin
+ Conditional:=fConditional.Forward(aToken,fConditionalPosition,false);
+ Unconditional:=fUnconditional.Forward(aToken,fUnconditionalPosition,false);
+ inc(fConditionalPosition);
+ inc(fUnconditionalPosition);
+ result:=Combine(Conditional,Unconditional);
 end;
 
 { TPasLLMJobManagerWorkerThread }
@@ -26426,10 +14567,114 @@ begin
  inherited Create;
  fPasMPInstance:=aPasMPInstance;
  fRandomState:=$1337c0d3; // Random state for reproducibility
+ fConversionDataType:=TPasLLMTensorDataType.Q80;
+ fConversionDirectory:='';
+ fBackendType:=TPasLLMBackendType.CPU;
+ fDeviceLayers:=TPasLLMOffload.AllLayers;
+ fLanguagePlacement:=TPasLLMLanguagePlacement.Layers;
+ fExpertCacheMiB:=128;
+ fDenseCacheMiB:=-1;
+ fVulkanDevice:='';
+ fVulkanValidation:=false;
+ fVulkanContext:=nil;
+ fMetalContext:=nil;
+ fMetalContextLock:=TPasMPCriticalSection.Create;
+end;
+
+function TPasLLM.MetalContext:TObject;
+begin
+{$if defined(darwin) or defined(macos)}
+ fMetalContextLock.Acquire;
+ try
+  if not assigned(fMetalContext) then begin
+   fMetalContext:=TPasLLMMetalContext.Create;
+  end;
+  result:=fMetalContext;
+ finally
+  fMetalContextLock.Release;
+ end;
+{$else}
+ result:=nil;
+ raise EPasLLM.Create('The Metal backend requires macOS and an Apple GPU');
+{$ifend}
+end;
+
+function TPasLLM.VulkanContext:TObject;
+begin
+ if not assigned(fVulkanContext) then begin
+  fVulkanContext:=TPasLLMVulkanContext.Create(fVulkanDevice,fVulkanValidation);
+ end;
+ result:=fVulkanContext;
+end;
+
+function TPasLLM.PrepareModelFile(const aModelFilePath:TPasLLMUTF8String):TPasLLMUTF8String;
+var SourceDirectory,OutputDirectory,TemporaryFileName,SourceFileName:TPasLLMUTF8String;
+    Converter:TPasLLMHuggingFaceConverter;
+    GGUFConverter:TPasLLMGGUFConverter;
+begin
+ if TPasLLMHuggingFaceConverter.IsModelDirectory(aModelFilePath) then begin
+
+  // Hugging Face model directory
+  SourceDirectory:=IncludeTrailingPathDelimiter(aModelFilePath);
+  SourceFileName:=SourceDirectory+'config.json';
+  if length(fConversionDirectory)>0 then begin
+   OutputDirectory:=IncludeTrailingPathDelimiter(fConversionDirectory)+TPasLLMUTF8String(ExtractFileName(ExcludeTrailingPathDelimiter(String(SourceDirectory))))+'_';
+  end else begin
+   OutputDirectory:=SourceDirectory;
+  end;
+  result:=OutputDirectory+'pasllm_'+TPasLLMUTF8String(LowerCase(String(TPasLLMNativeModelWriter.DataTypeName(fConversionDataType))))+'.safetensors';
+  if (not FileExists(String(result))) or (FileAge(String(result))<FileAge(String(SourceFileName))) then begin
+   TemporaryFileName:=result+'.part';
+   Converter:=TPasLLMHuggingFaceConverter.Create(SourceDirectory,fConversionDataType);
+   try
+    Converter.Convert(TemporaryFileName);
+   finally
+    FreeAndNil(Converter);
+   end;
+   if FileExists(String(result)) then begin
+    DeleteFile(String(result));
+   end;
+   if not RenameFile(String(TemporaryFileName),String(result)) then begin
+    raise EPasLLM.Create('Cannot store the converted model as '+result);
+   end;
+  end;
+
+ end else if LowerCase(ExtractFileExt(String(aModelFilePath)))='.gguf' then begin
+
+  // GGUF file
+  if length(fConversionDirectory)>0 then begin
+   OutputDirectory:=IncludeTrailingPathDelimiter(fConversionDirectory);
+  end else begin
+   OutputDirectory:=TPasLLMUTF8String(ExtractFilePath(String(aModelFilePath)));
+  end;
+  result:=OutputDirectory+TPasLLMUTF8String(ChangeFileExt(ExtractFileName(String(aModelFilePath)),''))+'.pasllm_'+
+          TPasLLMUTF8String(LowerCase(String(TPasLLMNativeModelWriter.DataTypeName(fConversionDataType))))+'.safetensors';
+  if (not FileExists(String(result))) or (FileAge(String(result))<FileAge(String(aModelFilePath))) then begin
+   TemporaryFileName:=result+'.part';
+   GGUFConverter:=TPasLLMGGUFConverter.Create(aModelFilePath,fConversionDataType);
+   try
+    GGUFConverter.Convert(TemporaryFileName);
+   finally
+    FreeAndNil(GGUFConverter);
+   end;
+   if FileExists(String(result)) then begin
+    DeleteFile(String(result));
+   end;
+   if not RenameFile(String(TemporaryFileName),String(result)) then begin
+    raise EPasLLM.Create('Cannot store the converted model as '+result);
+   end;
+  end;
+
+ end else begin
+  result:=aModelFilePath;
+ end;
 end;
 
 destructor TPasLLM.Destroy;
 begin
+ FreeAndNil(fVulkanContext);
+ FreeAndNil(fMetalContext);
+ FreeAndNil(fMetalContextLock);
  inherited Destroy;
 end;
 
@@ -26445,128 +14690,5 @@ function TPasLLM.GetRandomFloat:TPasLLMFloat; // Get a random float in the range
 begin
  result:=(GetRandomUInt32 shr 8)/16777216.0; // Scale the random integer to a float in the range [0, 1)
 end;
-
-var CPUChecked:TPasMPBool32=false;
-
-{$if defined(cpu386) or defined(cpuamd64) or defined(cpux86_64) or defined(cpux64)}
-type TCPUIDData=record
-      case TPasLLMUInt32 of
-       0:(
-        Data:array[0..3] of TPasLLMUInt32;
-       );
-       1:(
-        EAX,EBX,EDX,ECX:TPasLLMUInt32;
-       );
-       2:(
-        String_:array[0..15] of AnsiChar;
-       );
-      end;
-
-      PCPUIDData=^TCPUIDData;
-
-procedure GetCPUID(EAXValue,ECXValue:TPasLLMUInt32;Data:PCPUIDData); assembler;
-asm
-{$if defined(cpuamd64) or defined(cpux86_64) or defined(cpux64)}
- push rbx
-{$if defined(Windows) or defined(Win32) or defined(Win64)}
- // Win64 ABI (rcx, rdx, r8, ...)
- mov eax,ecx
- mov ecx,edx
-//mov r8,r8
-{$else}
- // SysV x64 ABI (rdi, rsi, rdx ...)
- mov eax,edi
- mov ecx,esi
- mov r8,rdx
-{$ifend}
-{$else}
- // register (eax, edx, ...)
- push ebx
- push edi
- mov edi,ecx
-{$ifend}
- cpuid
-{$if defined(cpuamd64) or defined(cpux86_64) or defined(cpux64)}
- mov dword ptr [r8+0],eax
- mov dword ptr [r8+4],ebx
- mov dword ptr [r8+8],edx
- mov dword ptr [r8+12],ecx
- pop rbx
-{$else}
- mov dword ptr [edi+0],eax
- mov dword ptr [edi+4],ebx
- mov dword ptr [edi+8],edx
- mov dword ptr [edi+12],ecx
- pop edi
- pop ebx
-{$ifend}
-end;
-{$ifend}
-
-procedure DoCheckCPU;
-{$if defined(cpu386) or defined(cpuamd64) or defined(cpux86_64) or defined(cpux64)}
-var CPUIDData:TCPUIDData;
-begin
- PasLLMCPUFeatures:=0;
- begin
-  FillChar(CPUIDData,SizeOf(TCPUIDData),#0);
-  GetCPUID(0,0,@CPUIDData);
- end;
- begin
-  FillChar(CPUIDData,SizeOf(TCPUIDData),#0);
-  GetCPUID(1,0,@CPUIDData);
-  if (CPUIDData.ECX and (TPasLLMUInt32(1) shl 1))<>0 then begin
-   PasLLMCPUFeatures:=PasLLMCPUFeatures or PasLLMCPUFeatures_X86_PCLMUL_Mask;
-  end;
-  if (CPUIDData.ECX and (TPasLLMUInt32(1) shl 12))<>0 then begin
-   PasLLMCPUFeatures:=PasLLMCPUFeatures or PasLLMCPUFeatures_X86_FMA3_Mask;
-  end;
-  if (CPUIDData.ECX and (TPasLLMUInt32(1) shl 20))<>0 then begin
-   PasLLMCPUFeatures:=PasLLMCPUFeatures or PasLLMCPUFeatures_X86_SSE42_Mask;
-  end;
-  if (CPUIDData.ECX and (TPasLLMUInt32(1) shl 28))<>0 then begin
-   PasLLMCPUFeatures:=PasLLMCPUFeatures or PasLLMCPUFeatures_X86_AVX_Mask;
-  end;
-  if (CPUIDData.ECX and (TPasLLMUInt32(1) shl 29))<>0 then begin
-   PasLLMCPUFeatures:=PasLLMCPUFeatures or PasLLMCPUFeatures_X86_F16C_Mask;
-  end;
- end;
- begin
-  FillChar(CPUIDData,SizeOf(TCPUIDData),#0);
-  GetCPUID(7,0,@CPUIDData);
-  if (CPUIDData.EBX and (TPasLLMUInt32(1) shl 5))<>0 then begin
-   PasLLMCPUFeatures:=PasLLMCPUFeatures or PasLLMCPUFeatures_X86_AVX2_Mask;
-  end;
- end;
-end;
-{$else}
-begin
-end;
-{$ifend}
-
-procedure CheckCPU;
-begin
- if (not CPUChecked) and
-    (not TPasMPInterlocked.CompareExchange(CPUChecked,TPasMPBool32(true),TPasMPBool32(false))) then begin
-  DoCheckCPU;
- end;
-end;
-
-initialization
-
- // Check CPU
- CheckCPU;
-
- // Set FPU exceptions to ignore invalid operations, denormalized numbers, zero divide, overflow, underflow, and precision errors
- SetExceptionMask([exInvalidOp,exDenormalized,exZeroDivide,exOverflow,exUnderflow,exPrecision]);
-
- // Generate lookup tables for half-precision floating-point representation
- GenerateHalfFloatLookUpTables;
-
- // Generate the lookup tables for FP8E5M2 and FP8E4M3 conversion
- GenerateFP8ToFloat32LookUpTables;
-
- // Initialize TensorDataTypeDotProductMatrix* arrays
- InitializeTensorDataTypeMatrices;
 
 end.

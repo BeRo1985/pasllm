@@ -1,0 +1,34 @@
+// Sum the two overlapping taps of the stride-four transposed convolution after cropping.
+buffer readonly float source[];
+buffer readonly float bias[];
+buffer writeonly float target[];
+push uint count;
+push uint plane;
+push uint outPlane;
+push uint frames;
+push uint frequency;
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+    uint channel = i / outPlane;
+    uint position = i % outPlane;
+    uint axis = position;
+    uint step = 1u;
+    uint frame = 0u;
+    if (frequency != 0u) {
+      axis = position / frames;
+      step = frames;
+      frame = position % frames;
+    }
+    float sum = 0.0;
+    for (uint tap = (axis + 2u) % 4u; tap < 8u; tap += 4u) {
+      if ((axis + 2u) >= tap) {
+        uint inputIndex = ((((axis + 2u) - tap) / 4u) * step) + frame;
+        if (inputIndex < plane) {
+          sum += source[(((channel * 8u) + tap) * plane) + inputIndex];
+        }
+      }
+    }
+    target[i] = sum + bias[channel];
+  }
+}

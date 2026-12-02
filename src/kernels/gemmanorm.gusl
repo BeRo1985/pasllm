@@ -1,0 +1,78 @@
+// Gemma normalizes each head or residual branch before applying the learned channel weights.
+buffer readonly float x[];
+buffer readonly float weights[];
+buffer readonly float table[];
+buffer readonly float residual[];
+buffer writeonly float y[];
+push uint width;
+push uint yOffset;
+push uint wOffset;
+push uint tableOffset;
+push uint weighted;
+push uint rotary;
+push uint addResidual;
+push uint residualStride;
+push float epsilon;
+push float multiplier;
+push float inputScale;
+push uint lookupOffset;
+push float lookupScale;
+spec uint perLayerInput = 0;
+shared float squares[128];
+
+kernel(128) void main() {
+  uint base = groupID.x * width;
+  uint target = yOffset + (groupID.x * width);
+  float sum = 0.0;
+  for (uint i = localIndex; i < width; i += 128u) {
+    float value = x[base + i];
+    if (perLayerInput != 0u) {
+      value *= inputScale;
+    }
+    sum += value * value;
+  }
+  squares[localIndex] = sum;
+  barrier();
+  for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      squares[localIndex] += squares[localIndex + stride];
+    }
+    barrier();
+  }
+  float scale = 1.0 / sqrt((squares[0] / float(width)) + epsilon);
+
+  // Only the leading pairs of each half take part in proportional RoPE.
+  for (uint i = localIndex; i < width; i += 128u) {
+    float value = x[base + i];
+    if (perLayerInput != 0u) {
+      value *= inputScale;
+    }
+    value *= scale;
+    if (weighted != 0u) {
+      value *= weights[wOffset + i];
+    }
+    if (rotary != 0u) {
+      uint halfWidth = width / 2u;
+      uint pair = i % halfWidth;
+      if (pair < rotary) {
+        uint other = (i + halfWidth) % width;
+        float paired = (x[base + other] * scale) * weights[wOffset + other];
+        float sine = table[tableOffset + (pair * 2u)];
+        float cosine = table[tableOffset + (pair * 2u) + 1u];
+        if (i < halfWidth) {
+          value = (value * cosine) - (paired * sine);
+        } else {
+          value = (value * cosine) + (paired * sine);
+        }
+      }
+    }
+
+    if (addResidual != 0u) {
+      value = (residual[(groupID.x * residualStride) + i] + value) * multiplier;
+    }
+    if (perLayerInput != 0u) {
+      value = (value + (table[lookupOffset + target + i] * lookupScale)) * 0.7071067811865475;
+    }
+    y[target + i] = value;
+  }
+}

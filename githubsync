@@ -1,6 +1,8 @@
 #!/usr/bin/env zsh
 # Sync script from ~/Projects/GIT/pasllm to ~/Projects/GitHub/pasllm
-# Only syncs files that already exist in the destination to avoid leaking private content
+# Publishes the committed state (HEAD) of the source, never uncommitted work: the files the destination already tracks,
+# the tracked files under the public source paths below, .gitmodules and the submodule commits. Plans, notes, tests
+# and internal tools stay private because they are neither in the destination nor under a public source path.
 # Usage: ./githubsync [--dry-run]
 
 set -e
@@ -18,6 +20,11 @@ ORIGINAL_DIR=$(pwd)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE_DIR="$SCRIPT_DIR"
 DEST_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)/GitHub/pasllm"
+
+# Started through the physical path of a symlinked checkout, the relative destination does not exist
+if [[ ! -d "$DEST_DIR" ]]; then
+    DEST_DIR="$HOME/Projects/GitHub/pasllm"
+fi
 
 # Colors for output
 GREEN='\033[0;32m'
@@ -40,75 +47,294 @@ if [[ ! -d "$DEST_DIR" ]]; then
     exit 1
 fi
 
-# Counter for synced files
+# Tracked paths that are published even when the destination does not have them yet: the library units, the kernel
+# sources, the programs, the script that embeds the kernels and the music setup guide. Any other file reaches GitHub
+# only when the destination already tracks it.
+public_patterns=(
+    '^src/[^/]+\.(pas|inc)$'
+    '^src/kernels/'
+    '^src/pasllm[^/]*/'
+    '^src/synapse/'
+    '^tools/kernels/embed\.sh$'
+    '^docs/acestep_yue2_setup\.md$'
+)
+
+# Files the destination keeps as they are: the public bin/tools.json holds a placeholder where the private one holds
+# a key
+private_files=(
+    'bin/tools.json'
+)
+
+# Strings that look like API keys or access tokens; a run stops before it publishes a file containing one. Runs of x
+# are placeholders.
+key_pattern='(tvly-(dev-)?|sk-|ghp_|github_pat_|AKIA|xox[bp]-)[A-Za-z0-9_]{16,}'
+
+# Whether the committed content of a source file contains something like a key
+has_key() {
+    [[ -n "$(git -C "$SOURCE_DIR" cat-file blob "HEAD:$1" | grep -a -o -E "$key_pattern" | grep -v -E 'x{16,}$')" ]]
+}
+
+# Whether a path lies under one of the public source paths
+is_public() {
+    local pattern
+    for pattern in "${public_patterns[@]}"; do
+        if [[ "$1" =~ $pattern ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Counters for the summary
 synced_count=0
+added_count=0
+removed_count=0
 skipped_count=0
 uptodate_count=0
+submodule_count=0
+problem_count=0
 
-# Find all files in destination (excluding .git, externals directories, and .gitmodules)
-echo "${BLUE}Finding files to sync...${NC}"
-cd "$DEST_DIR" || { echo "${RED}Failed to cd to destination${NC}"; exit 1; }
-
-# Use fd if available, otherwise fall back to find
-if command -v fd &> /dev/null; then
-    files=(${(f)"$(fd --type f --hidden --exclude .git --exclude externals --exclude .gitmodules)"})
-else
-    files=(${(f)"$(find . -type f -not -path '*/.git/*' -not -path '*/externals/*' -not -name '.gitmodules' | sed 's|^\./||')"})
+# The committed files of the source with their modes, and its submodules with their commits
+echo "${BLUE}Reading the committed state of the source...${NC}"
+cd "$SOURCE_DIR" || { echo "${RED}Failed to cd to source${NC}"; exit 1; }
+typeset -A source_modes
+typeset -A source_submodules
+while IFS=$'\t' read -r meta file; do
+    fields=(${=meta})
+    if [[ "${fields[2]}" == "blob" ]]; then
+        source_modes[$file]="${fields[1]}"
+    elif [[ "${fields[2]}" == "commit" ]]; then
+        source_submodules[$file]="${fields[3]}"
+    fi
+done < <(git ls-tree -r HEAD)
+if [[ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ]]; then
+    echo "${YELLOW}The source has uncommitted changes; only its last commit is published${NC}"
 fi
 
-cd "$SOURCE_DIR" || { echo "${RED}Failed to cd to source${NC}"; exit 1; }
+# Every submodule URL must be a public GitHub repository, and every submodule commit must be reachable there
+echo "${BLUE}Checking submodules...${NC}"
+for url in ${(f)"$(git config --blob HEAD:.gitmodules --get-regexp '^submodule\..*\.url$' | awk '{print $2}')"}; do
+    if [[ "$url" != https://github.com/* ]]; then
+        echo "${RED}✗${NC} Submodule URL is not a public GitHub repository: $url"
+        ((problem_count++)) || true
+    fi
+done
+for submodule in ${(ok)source_submodules}; do
+    commit="${source_submodules[$submodule]}"
+    name=$(git config --blob HEAD:.gitmodules --get-regexp '^submodule\..*\.path$' |
+           awk -v wanted="$submodule" '$2==wanted {sub(/^submodule\./,"",$1); sub(/\.path$/,"",$1); print $1}' || true)
+    url=$(git config --blob HEAD:.gitmodules --get "submodule.$name.url" || true)
+    if [[ -z "$url" ]]; then
+        echo "${RED}✗${NC} $submodule has no URL in .gitmodules"
+        ((problem_count++)) || true
+    elif ! { git -C "$SOURCE_DIR/$submodule" fetch -q "$url" && git -C "$SOURCE_DIR/$submodule" merge-base --is-ancestor "$commit" FETCH_HEAD; } 2>/dev/null; then
+        echo "${RED}✗${NC} $submodule ${commit[1,7]} is not reachable on $url"
+        ((problem_count++)) || true
+    else
+        echo "${GREEN}=${NC} $submodule ${commit[1,7]} is on $url"
+    fi
+done
+if [[ $problem_count -gt 0 ]] && [[ $DRY_RUN -eq 0 ]]; then
+    echo "${RED}Nothing synced: fix the submodule problems above first${NC}"
+    exit 1
+fi
 
-echo "${BLUE}Syncing ${#files[@]} files...${NC}"
+# The destination must hold no changes of its own and must be up to date with its remote
+cd "$DEST_DIR" || { echo "${RED}Failed to cd to destination${NC}"; exit 1; }
+if ! git diff --quiet --ignore-submodules=dirty || ! git diff --cached --quiet --ignore-submodules=dirty; then
+    echo "${RED}The destination has uncommitted changes to tracked files; commit or discard them first${NC}"
+    exit 1
+fi
+if [[ $DRY_RUN -eq 1 ]]; then
+    git fetch -q || true
+    if [[ -n "$(git rev-list HEAD..@{upstream} 2>/dev/null)" ]]; then
+        echo "${YELLOW}The destination is behind its remote; a real run pulls first${NC}"
+    fi
+else
+    git pull -q --ff-only || { echo "${RED}Failed to update the destination from its remote${NC}"; exit 1; }
+fi
+
+# The candidates: the files the destination tracks and the committed files under the public source paths
+echo "${BLUE}Finding files to sync...${NC}"
+typeset -A dest_tracked
+typeset -A dest_submodules
+typeset -A candidates
+while IFS=$'\t' read -r meta file; do
+    fields=(${=meta})
+    if [[ "${fields[1]}" == "160000" ]]; then
+        dest_submodules[$file]="${fields[2]}"
+    elif [[ "$file" != ".gitmodules" ]]; then
+        dest_tracked[$file]=1
+        candidates[$file]=1
+    fi
+done < <(git ls-files -s)
+for file in ${(k)source_modes}; do
+    if is_public "$file"; then
+        candidates[$file]=1
+    fi
+done
+
+echo "${BLUE}Syncing ${#candidates} files...${NC}"
 echo ""
 
-# Sync each file that exists in destination
-for file in "${files[@]}"; do
-    src_file="$SOURCE_DIR/$file"
+# Plan each candidate: copy it from the commit of the source, or remove it when the source dropped it from its public
+# paths
+writes=()
+removals=()
+typeset -A verbs
+for file in ${(ok)candidates}; do
     dest_file="$DEST_DIR/$file"
-    
-    # echo "Processing: $file"
-    if [[ -f "$src_file" ]]; then
-        # Check if source is newer than destination or if destination doesn't exist
-        if [[ "$src_file" -nt "$dest_file" ]] || [[ ! -f "$dest_file" ]]; then
-            if [[ $DRY_RUN -eq 1 ]]; then
-                echo "${BLUE}→${NC} Would sync: $file"
-                ((synced_count++)) || true
-            else
-                # Create destination directory if needed
-                dest_dir=$(dirname "$dest_file")
-                mkdir -p "$dest_dir"
-                
-                # Copy file preserving timestamps
-                if cp -p "$src_file" "$dest_file"; then
-                    echo "${GREEN}✓${NC} Synced: $file"
-                    ((synced_count++)) || true
-                else
-                    echo "${RED}✗${NC} Failed: $file"
-                fi
-            fi
+    mode="${source_modes[$file]}"
+
+    # Files that stay as the destination has them
+    if (( ${private_files[(Ie)$file]} )); then
+        echo "${YELLOW}⊘${NC} Kept private: $file"
+        ((skipped_count++)) || true
+        continue
+    fi
+
+    # Files the source does not commit: removed from the public paths, otherwise left alone
+    if [[ -z "$mode" ]]; then
+        if is_public "$file"; then
+            echo "${RED}-${NC} Remove: $file"
+            removals+=("$file")
+            ((removed_count++)) || true
         else
+            echo "${YELLOW}⊘${NC} Not committed in source: $file"
+            ((skipped_count++)) || true
+        fi
+        continue
+    fi
+    if [[ "$mode" == "120000" ]]; then
+        echo "${YELLOW}⊘${NC} Symbolic link not synced: $file"
+        ((skipped_count++)) || true
+        continue
+    fi
+
+    # Same content and the same executable bit: nothing to do
+    if [[ "$mode" == "100755" ]]; then
+        executable=1
+    else
+        executable=0
+    fi
+    if [[ -n "${dest_tracked[$file]}" && -f "$dest_file" ]] && git -C "$SOURCE_DIR" cat-file blob "HEAD:$file" | cmp -s - "$dest_file"; then
+        if [[ -x "$dest_file" ]]; then
+            dest_executable=1
+        else
+            dest_executable=0
+        fi
+        if [[ $executable -eq $dest_executable ]]; then
             echo "${GREEN}=${NC} Up-to-date: $file"
             ((uptodate_count++)) || true
+            continue
         fi
+    fi
+
+    # The committed content goes to the destination
+    if [[ -n "${dest_tracked[$file]}" ]]; then
+        verbs[$file]="sync"
+        ((synced_count++)) || true
     else
-        echo "${YELLOW}⊘${NC} Not found in source: $file"
-        ((skipped_count++)) || true
+        verbs[$file]="add"
+        ((added_count++)) || true
+    fi
+    echo "${BLUE}→${NC} ${(C)verbs[$file]}: $file"
+    writes+=("$file")
+done
+
+# Nothing that looks like a key leaves the source
+for file in "${writes[@]}"; do
+    if has_key "$file"; then
+        echo "${RED}✗${NC} Looks like it contains a key: $file"
+        ((problem_count++)) || true
+    fi
+done
+if [[ $problem_count -gt 0 ]] && [[ $DRY_RUN -eq 0 ]]; then
+    echo "${RED}Nothing synced: remove the keys above or add the files to private_files${NC}"
+    exit 1
+fi
+
+# Remove, write and stage
+if [[ $DRY_RUN -eq 0 ]]; then
+    for file in "${removals[@]}"; do
+        git rm -q -- "$file"
+    done
+    for file in "${writes[@]}"; do
+        dest_file="$DEST_DIR/$file"
+        mkdir -p "${dest_file:h}"
+        git -C "$SOURCE_DIR" cat-file blob "HEAD:$file" > "$dest_file"
+        if [[ "${source_modes[$file]}" == "100755" ]]; then
+            chmod 755 "$dest_file"
+        else
+            chmod 644 "$dest_file"
+        fi
+        # The Lazarus lib/ ignore rule also matches the committed kernel sources.
+        if [[ "$file" == src/kernels/lib/* ]]; then
+            git add -f -- "$file"
+        else
+            git add -- "$file"
+        fi
+    done
+fi
+
+# .gitmodules and the submodule commits of the source
+if ! git -C "$SOURCE_DIR" cat-file blob HEAD:.gitmodules | cmp -s - "$DEST_DIR/.gitmodules"; then
+    if [[ $DRY_RUN -eq 1 ]]; then
+        echo "${BLUE}→${NC} Would sync: .gitmodules"
+    else
+        git -C "$SOURCE_DIR" cat-file blob HEAD:.gitmodules > "$DEST_DIR/.gitmodules"
+        git add -- .gitmodules
+        echo "${GREEN}✓${NC} Synced: .gitmodules"
+    fi
+    ((submodule_count++)) || true
+fi
+for submodule in ${(ok)source_submodules}; do
+    commit="${source_submodules[$submodule]}"
+    current="${dest_submodules[$submodule]}"
+    if [[ "$current" != "$commit" ]]; then
+        if [[ -z "$current" ]]; then
+            current="new"
+        fi
+        if [[ $DRY_RUN -eq 1 ]]; then
+            echo "${BLUE}→${NC} Would set submodule $submodule: ${current[1,7]} -> ${commit[1,7]}"
+        else
+            git update-index --add --cacheinfo "160000,$commit,$submodule"
+            echo "${GREEN}✓${NC} Submodule $submodule: ${current[1,7]} -> ${commit[1,7]}"
+        fi
+        ((submodule_count++)) || true
+    fi
+done
+for submodule in ${(ok)dest_submodules}; do
+    if [[ -z "${source_submodules[$submodule]}" ]]; then
+        if [[ $DRY_RUN -eq 1 ]]; then
+            echo "${RED}-${NC} Would remove submodule: $submodule"
+        else
+            git rm -q --cached -- "$submodule"
+            echo "${RED}-${NC} Removed submodule: $submodule"
+        fi
+        ((submodule_count++)) || true
     fi
 done
 
 echo ""
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "${BLUE}=== Dry Run Complete ===${NC}"
-    echo "${BLUE}Would sync: $synced_count files${NC}"
+    echo "${BLUE}Would sync: $synced_count, add: $added_count, remove: $removed_count files; submodule changes: $submodule_count${NC}"
+    if [[ $problem_count -gt 0 ]]; then
+        echo "${RED}Problems with submodules or keys: $problem_count (a real run stops)${NC}"
+    fi
 else
     echo "${BLUE}=== Sync Complete ===${NC}"
-    echo "${GREEN}Synced: $synced_count files${NC}"
+    echo "${GREEN}Synced: $synced_count, added: $added_count, removed: $removed_count files; submodule changes: $submodule_count${NC}"
 
-    # Commit changes if any files were synced
-    if [[ $synced_count -gt 0 ]]; then
-        cd "$DEST_DIR" || { echo "${RED}Failed to cd to destination for git commit${NC}"; exit 1; }
-        git commit -am "Sync updated files from pasllm source" || { echo "${RED}No changes to commit${NC}"; }
+    # Check out the new submodule commits, then commit and push what is staged
+    if ! git diff --cached --quiet; then
+        git submodule sync -q --recursive
+        git submodule update -q --init --recursive
+        git commit -q -m "Sync updated files from pasllm source"
         git push || { echo "${RED}Failed to push changes to remote${NC}"; exit 1; }
+    else
+        echo "${GREEN}No changes to commit${NC}"
     fi
 
 fi
@@ -116,7 +342,7 @@ if [[ $uptodate_count -gt 0 ]]; then
     echo "${GREEN}Up-to-date: $uptodate_count files${NC}"
 fi
 if [[ $skipped_count -gt 0 ]]; then
-    echo "${YELLOW}Skipped: $skipped_count files (not found in source)${NC}"
+    echo "${YELLOW}Skipped: $skipped_count files (kept private, not committed in source, or symbolic links)${NC}"
 fi
 
 # Return to original directory

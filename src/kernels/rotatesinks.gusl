@@ -1,0 +1,38 @@
+// The first rows of a key cache rotated forward by one position, in place. Each row holds heads of headDim values; the
+// sines and cosines of position one come from the host like for the rotary embedding.
+buffer float k[];
+buffer readonly float table[];
+push uint count;
+push uint heads;
+push uint headDim;
+push uint nonInterleaved;
+push uint kOffset;
+push uint kStride;
+push uint tableOffset;
+
+kernel(64) void main() {
+  uint pair = globalID.x;
+  uint halfDim = headDim / 2u;
+  if (pair >= halfDim) {
+    return;
+  }
+  float sine = table[tableOffset + (pair * 2u)];
+  float cosine = table[tableOffset + (pair * 2u) + 1u];
+  uint first = pair * 2u;
+  uint second = first + 1u;
+  if (nonInterleaved != 0u) {
+    first = pair;
+    second = pair + halfDim;
+  }
+
+  // Rotate the cached attention-sink rows head by head.
+  for (uint row = groupID.z; row < count; row += groupCount.z) {
+    for (uint head = groupID.y; head < heads; head += groupCount.y) {
+      uint base = kOffset + (row * kStride) + (head * headDim);
+      float v0 = k[base + first];
+      float v1 = k[base + second];
+      k[base + first] = (v0 * cosine) - (v1 * sine);
+      k[base + second] = (v0 * sine) + (v1 * cosine);
+    }
+  }
+}

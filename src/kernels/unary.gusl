@@ -1,0 +1,40 @@
+// An operation on each element of the rows of a tensor with one parameter p: 0 scales by p, 1 clamps to plus and
+// minus p, 2 caps softly with tanh(x / p) * p
+import rows;
+
+buffer readonly float a[];
+buffer writeonly float y[];
+push uint count;
+push uint rows;
+push uint aOffset;
+push uint aCount1;
+push uint aCount2;
+push uint aStride1;
+push uint aStride2;
+push uint aStride3;
+push uint yOffset;
+push uint yCount1;
+push uint yCount2;
+push uint yStride1;
+push uint yStride2;
+push uint yStride3;
+push float parameter;
+spec uint operation = 0;
+
+kernel(256) void main() {
+  for (uint row = groupID.y; row < rows; row += groupCount.y) {
+    uint aBase = aOffset + rowOffset(row, aCount1, aCount2, aStride1, aStride2, aStride3);
+    uint yBase = yOffset + rowOffset(row, yCount1, yCount2, yStride1, yStride2, yStride3);
+    for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+      float value = a[aBase + i];
+      if (operation == 0u) {
+        value = value * parameter;
+      } else if (operation == 1u) {
+        value = clamp(value, -parameter, parameter);
+      } else {
+        value = tanh(value / parameter) * parameter;
+      }
+      y[yBase + i] = value;
+    }
+  }
+}

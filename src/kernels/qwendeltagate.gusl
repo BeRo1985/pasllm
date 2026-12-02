@@ -1,0 +1,44 @@
+// Normalize each updated value head, gate it, and return it in the output matrix's physical order.
+buffer readonly float core[];
+buffer readonly float projected[];
+buffer readonly float params[];
+buffer writeonly float outputValues[];
+push uint width;
+push uint keyHeads;
+push uint valueHeads;
+push uint zOffset;
+push uint normOffset;
+push float epsilon;
+push uint sigmoidGate;
+shared float squares[128];
+
+kernel(128) void main() {
+  uint head = groupID.x;
+  uint lane = localIndex;
+  float value = 0.0;
+  if (lane < width) {
+    value = core[(head * width) + lane];
+  }
+
+  squares[lane] = value * value;
+  barrier();
+  for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+    if (lane < stride) {
+      squares[lane] += squares[lane + stride];
+    }
+    barrier();
+  }
+
+  if (lane < width) {
+    uint ratio = valueHeads / keyHeads;
+    uint physical = ((head % ratio) * keyHeads) + (head / ratio);
+    uint index = (physical * width) + lane;
+    float z = projected[zOffset + index];
+    float gate = 1.0 / (1.0 + exp(-z));
+    if (sigmoidGate == 0u) {
+      gate *= z;
+    }
+    value /= sqrt((squares[0] / float(width)) + epsilon);
+    outputValues[index] = (value * params[normOffset + lane]) * gate;
+  }
+}

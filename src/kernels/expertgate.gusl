@@ -1,0 +1,64 @@
+// The experts of each column from its gate logits, one workgroup for each column: the countActive largest logits,
+// best first and none twice, each as its index and its share of the softmax over the chosen ones. One invocation
+// does the choosing, the experts are at most 256.
+buffer readonly float logits[];
+buffer float selected[];
+push uint countExperts;
+push uint countActive;
+push uint columns;
+push uint logitsOffset;
+push uint logitsStride;
+push uint selectedOffset;
+push uint selectedStride1;
+push uint selectedStride2;
+shared uint taken[8];
+
+kernel(64) void main() {
+  for (uint column = groupID.x; column < columns; column += groupCount.x) {
+    if (localIndex == 0u) {
+      uint base = logitsOffset + (column * logitsStride);
+      float largest = -3.0e38;
+      for (uint e = 0u; e < countExperts; e++) {
+        largest = max(largest, logits[base + e]);
+      }
+
+      // Clear the selection mask before choosing experts.
+      for (uint word = 0u; word < 8u; word++) {
+        taken[word] = 0u;
+      }
+      float sum = 0.0;
+      for (uint active = 0u; active < countActive; active++) {
+        uint target = selectedOffset + (active * selectedStride1) + (column * selectedStride2);
+        int best = -1;
+        for (uint e = 0u; e < countExperts; e++) {
+          if ((taken[e >> 5] & (1u << (e & 31u))) == 0u) {
+            if (best < 0) {
+              best = int(e);
+            } else if (logits[base + e] > logits[base + uint(best)]) {
+              best = int(e);
+            }
+          }
+        }
+
+        // Record the selected expert and its unnormalized routing weight.
+        if (best >= 0) {
+          float value = exp(logits[base + uint(best)] - largest);
+          sum += value;
+          taken[uint(best) >> 5] = taken[uint(best) >> 5] | (1u << (uint(best) & 31u));
+          selected[target] = float(best);
+          selected[target + 1u] = value;
+        } else {
+          selected[target] = 0.0;
+          selected[target + 1u] = 0.0;
+        }
+      }
+
+      // Normalize the selected weights for this token.
+      for (uint active = 0u; active < countActive; active++) {
+        uint target = selectedOffset + (active * selectedStride1) + (column * selectedStride2);
+        selected[target + 1u] = selected[target + 1u] / sum;
+      }
+    }
+    barrier();
+  }
+}

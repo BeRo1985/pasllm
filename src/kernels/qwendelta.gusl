@@ -1,0 +1,64 @@
+// Each group advances sixteen value channels of one head's recurrent matrix.
+buffer readonly float inputs[];
+buffer float memory[];
+buffer writeonly float target[];
+push uint keyWidth;
+push uint valueWidth;
+push uint keyHeads;
+push uint valueHeads;
+shared float sums[128];
+
+kernel(128) void main() {
+  uint lane = localIndex % 16u;
+  uint part = localIndex / 16u;
+  uint column = (groupID.x * 16u) + lane;
+  uint head = groupID.y;
+  uint keys = keyWidth * keyHeads;
+  uint query = (head / (valueHeads / keyHeads)) * keyWidth;
+  uint key = keys + query;
+  uint value = (keys * 2u) + (head * valueWidth) + column;
+  uint gates = (keys * 2u) + (valueWidth * valueHeads);
+  float decay = inputs[gates + head];
+  float rate = inputs[gates + valueHeads + head];
+
+  // The eight parts reduce along the key dimension with consecutive value channels in memory.
+  float predicted = 0.0;
+  if (column < valueWidth) {
+    for (uint i = part; i < keyWidth; i += 8u) {
+      uint cell = (((head * keyWidth) + i) * valueWidth) + column;
+      predicted += (memory[cell] * decay) * inputs[key + i];
+    }
+  }
+  sums[localIndex] = predicted;
+  barrier();
+
+  float residual = 0.0;
+  if (column < valueWidth) {
+    for (uint i = 0u; i < 8u; i++) {
+      residual += sums[(i * 16u) + lane];
+    }
+    residual = (inputs[value] - residual) * rate;
+  }
+  barrier();
+
+  // Write the updated memory and read it with the current query.
+  float outputValue = 0.0;
+  if (column < valueWidth) {
+    for (uint i = part; i < keyWidth; i += 8u) {
+      uint cell = (((head * keyWidth) + i) * valueWidth) + column;
+      float updated = (memory[cell] * decay) + (inputs[key + i] * residual);
+      memory[cell] = updated;
+      outputValue += updated * inputs[query + i];
+    }
+  }
+  sums[localIndex] = outputValue;
+  barrier();
+
+  if ((part == 0u) && (column < valueWidth)) {
+    float total = 0.0;
+    for (uint i = 0u; i < 8u; i++) {
+      total += sums[(i * 16u) + lane];
+    }
+    target[(head * valueWidth) + column] = total;
+  }
+}
