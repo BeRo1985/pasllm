@@ -1,0 +1,22 @@
+// Logical lanes for the shared-memory reduction on devices without subgroup arithmetic
+const bool subgroupReduction = false;
+
+uint rowLane() {
+  return localIndex % 32u;
+}
+
+uint rowSlot() {
+  return localIndex / 32u;
+}
+
+uint rowWidth() {
+  return 32u;
+}
+
+float laneSum(float value) {
+  return value;
+}
+
+float laneMax(float value) {
+  return value;
+}

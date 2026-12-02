@@ -1,0 +1,104 @@
+// A workgroup convolves 32 output channels and 64 positions in one stride phase.
+buffer readonly uint source[];
+buffer readonly uint weights[];
+buffer readonly float bias[];
+buffer writeonly float target[];
+push uint inFrames;
+push uint outFrames;
+push uint rows;
+push uint depth;
+push uint taps;
+push uint stride;
+push uint dilation;
+push uint padding;
+push uint phases;
+push uint format;
+push uint firstPosition;
+shared float tileLeft[512];
+shared vec4 tileRight[256];
+
+float fromWord(uint word, uint index) {
+  uint bits = (word >> ((index % 2u) * 16u)) & 65535u;
+  if (format == 1u) {
+    return uintBitsToFloat(bits << 16u);
+  }
+  return unpackHalf2x16(bits).x;
+}
+
+float weightAt(uint row, uint k) {
+  if ((row >= rows) || (k >= depth)) {
+    return 0.0;
+  }
+  uint index = (((groupID.z * rows) + row) * depth) + k;
+  if (format == 0u) {
+    return uintBitsToFloat(weights[index]);
+  }
+  return fromWord(weights[index / 2u], index);
+}
+
+float sampleAt(uint channel, uint frame) {
+  if (frame >= inFrames) {
+    return 0.0;
+  }
+  uint index = (channel * inFrames) + frame;
+  if (format == 0u) {
+    return uintBitsToFloat(source[index]);
+  }
+  return fromWord(source[index / 2u], index);
+}
+
+vec4 tileSamples(uint k, uint position) {
+  if (k >= depth) {
+    return vec4(0.0);
+  }
+  uint channel = k / taps;
+  uint tap = k % taps;
+  uint stepSize = stride;
+  uint frame = ((position * stride) + (tap * dilation)) - padding;
+  if (phases > 1u) {
+    frame = (position + ((groupID.z + padding) / stride)) - tap;
+    stepSize = 1u;
+  }
+  return vec4(sampleAt(channel, frame), sampleAt(channel, frame + stepSize),
+              sampleAt(channel, frame + (2u * stepSize)), sampleAt(channel, frame + (3u * stepSize)));
+}
+
+void storeRow(uint row, uint position, vec4 values) {
+  if (row < rows) {
+    vec4 value = values + vec4(bias[row]);
+    uint frame = (position * phases) + groupID.z;
+    for (uint part = 0u; part < 4u; part++) {
+      if (frame < outFrames) {
+        target[(row * outFrames) + frame] = value[part];
+      }
+      frame += phases;
+    }
+  }
+}
+
+kernel(256) void main() {
+  uint x = localIndex % 16u;
+  uint y = localIndex / 16u;
+  uint row = (groupID.y * 32u) + y;
+  uint position = (firstPosition + (groupID.x * 64u)) + (x * 4u);
+  vec4 first = vec4(0.0);
+  vec4 second = vec4(0.0);
+  for (uint start = 0u; start < depth; start += 16u) {
+    tileLeft[localIndex] = weightAt(row, start + x);
+    tileLeft[localIndex + 256u] = weightAt(row + 16u, start + x);
+    tileRight[localIndex] = tileSamples(start + y, position);
+    barrier();
+    vec4 partialA = vec4(0.0);
+    vec4 partialB = vec4(0.0);
+    for (uint k = 0u; k < 16u; k++) {
+      vec4 right = tileRight[(k * 16u) + x];
+      partialA += right * tileLeft[(y * 16u) + k];
+      partialB += right * tileLeft[((y * 16u) + k) + 256u];
+    }
+    first += partialA;
+    second += partialB;
+    barrier();
+  }
+  storeRow(row, position, first);
+  storeRow(row + 16u, position, second);
+}

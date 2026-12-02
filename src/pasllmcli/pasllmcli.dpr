@@ -22,6 +22,9 @@ uses
   PasMP,
   PasJSON,
   PasLLM,
+  PasLLM.Application,
+  PasLLM.CLI.Image,
+  PasLLM.CLI.Audio,
   Pinja;
 
 type { TPasLLMCLIInstance }
@@ -42,7 +45,10 @@ type { TPasLLMCLIInstance }
              );
       private
        fArguments:TArguments;
-       fPasMPInstance:TPasMP;
+       fOptions:TPasLLMApplicationOptions;
+       fHelp:boolean;
+       fPlacementStats:boolean;
+       fOwnedWorkerPool:TPasMP;
        fPasLLMInstance:TPasLLM;  
        fPasLLMModel:TPasLLMModel;
        fPasLLMModelInferenceInstance:TPasLLMModelInferenceInstance;
@@ -52,6 +58,9 @@ type { TPasLLMCLIInstance }
        fModel:TPasLLMUTF8String;
        fSystemPrompt:TPasLLMUTF8String;
        fPrompt:TPasLLMUTF8String;
+       fMedia:TArguments;
+       fImageCount:TPasLLMSizeInt;
+       fAudioCount:TPasLLMSizeInt;
        fQuitAfterPrompt:Boolean;
        fTools:Boolean;
        fTemperature:TPasLLMDouble;
@@ -67,6 +76,7 @@ type { TPasLLMCLIInstance }
        function DefaultOnInput(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String;
        procedure DefaultOnSideTurn(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aSide:TPasLLMUTF8String);
        procedure ParseArguments;
+       procedure GenerateMedia;
        procedure LoadToolConfiguration;
       public
        constructor Create;
@@ -78,7 +88,6 @@ constructor TPasLLMCLIInstance.Create;
 var TestModel:TPasLLMUTF8String;
 begin
  inherited Create;
- fPasMPInstance:=TPasMP.CreateGlobalInstance;
  fMode:=TMode.None;
  fTavilyKey:='';
  fModel:='';
@@ -96,19 +105,23 @@ begin
  fPath:='';
  fSteps:=0;
  fContextSize:=4096;
+ fOptions:=TPasLLMApplicationOptions.FromEnvironment;
  ParseArguments;
+ if fHelp then begin
+  exit;
+ end;
  if length(fModel)=0 then begin
 // fModel:='qwen2.5_0.5b_instruct_q80.safetensors';
   fModel:='llama32_1b_instruct_abliterated_q40nl.safetensors';
 //fModel:='qwen3_4b_instruct_q40nl.safetensors';
  end;
- if not FileExists(fModel) then begin
+ if not PasLLMModelSourceExists(fModel) then begin
   TestModel:=IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+fModel;
-  if FileExists(TestModel) then begin
+  if PasLLMModelSourceExists(TestModel) then begin
    fModel:=TestModel;
   end else begin
    TestModel:=IncludeTrailingPathDelimiter(IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+'models')+fModel;
-   if FileExists(TestModel) then begin
+   if PasLLMModelSourceExists(TestModel) then begin
     fModel:=TestModel;
    end else begin
     raise Exception.Create('Model file not found: '+ExtractFileName(fModel));
@@ -121,15 +134,19 @@ begin
  if fMode=TMode.None then begin
   fMode:=TMode.Chat;
  end;
+ if (length(fMedia)>0) and (fMode<>TMode.Generate) then begin
+  raise EArgumentException.Create('--image and --audio require generate mode');
+ end;
 end;
 
 destructor TPasLLMCLIInstance.Destroy;
 begin
+ FreeAndNil(fOwnedWorkerPool);
  inherited Destroy;
 end;
 
 procedure TPasLLMCLIInstance.ParseArguments;
-var Index,Count,ArgumentIndex,SplitterPosition:TPasLLMSizeInt;
+var Index,Count,ArgumentIndex,SplitterPosition,MediaCount:TPasLLMSizeInt;
     Code:TPasLLMInt32;
     Argument:PArgument;
     ArgumentString,Name,Value:TPasLLMUTF8String;
@@ -238,9 +255,50 @@ begin
  end;
 
  // Process arguments
+ SetLength(fMedia,Count);
+ MediaCount:=0;
  for Index:=0 to Count-1 do begin
   Argument:=@fArguments[Index];
-  if Argument^.Name='model' then begin
+  if (Argument^.Name='help') or (Argument^.Name='h') then begin
+   fHelp:=true;
+  end else if Argument^.Name='backend' then begin
+   fOptions.Backend:=Argument^.Value;
+  end else if Argument^.Name='cpu-cores' then begin
+   if Trim(Argument^.Value)='' then begin
+    raise EArgumentException.Create('--cpu-cores requires default or physical');
+   end;
+   fOptions.CPUCores:=Argument^.Value;
+  end else if Argument^.Name='cpu-activations' then begin
+   if Trim(Argument^.Value)='' then begin
+    raise EArgumentException.Create('--cpu-activations requires f32 or q8_k');
+   end;
+   fOptions.CPUActivations:=Argument^.Value;
+  end else if Argument^.Name='device-layers' then begin
+   fOptions.DeviceLayers:=Argument^.Value;
+  end else if Argument^.Name='language-placement' then begin
+   fOptions.LanguagePlacement:=Argument^.Value;
+  end else if Argument^.Name='placement-stats' then begin
+   fPlacementStats:=true;
+  end else if Argument^.Name='expert-cache-mib' then begin
+   fOptions.ExpertCacheMiB:=Argument^.Value;
+  end else if Argument^.Name='dense-cache-mib' then begin
+   fOptions.DenseCacheMiB:=Argument^.Value;
+  end else if Argument^.Name='mmproj' then begin
+   fOptions.VisionProjector:=Argument^.Value;
+  end else if (Argument^.Name='image') or (Argument^.Name='audio') then begin
+   if Argument^.Value='' then begin
+    raise EArgumentException.Create('--'+Argument^.Name+' requires a file name');
+   end;
+   fMedia[MediaCount]:=Argument^;
+   inc(MediaCount);
+   if Argument^.Name='image' then begin
+    inc(fImageCount);
+   end else begin
+    inc(fAudioCount);
+   end;
+  end else if Argument^.Name='vulkan-device' then begin
+   fOptions.VulkanDevice:=Argument^.Value;
+  end else if Argument^.Name='model' then begin
    fModel:=Argument^.Value;
   end else if Argument^.Name='steps' then begin
    fSteps:=StrToIntDef(Argument^.Value,0);
@@ -322,9 +380,13 @@ begin
    Writeln('  -model=FILE               Model file to use');
    Writeln('  -steps=N                  Number of steps/tokens to generate (default: 0 = until end)');
    Writeln('  -context-size=N           Context size in tokens (default: 4096)');
+   Writeln('  --cpu-cores=default|physical  Worker CPU selection (physical requires Linux)');
+   Writeln('  --cpu-activations=f32|q8_k   GGUF decode activation precision (default: q8_k)');
    Writeln('  -tavily-key=KEY           Tavily API key for web search tool');
    Writeln('  -system-prompt=TEXT       System prompt for chat mode (default: "You are a helpful assistant.")');
    Writeln('  -prompt=TEXT              Prompt for generate mode or initial prompt for chat mode');
+   Writeln('  --image=FILE              Image for generate mode, repeat for multiple images');
+   Writeln('  --audio=FILE              PCM or float WAV for Gemma 4, up to 30 seconds per clip');
    Writeln('  -quit-after-prompt        Quit after initial prompt in chat mode');
    Writeln('  -tools                    Enable tools in chat mode (default: disabled, when enabled, tools.json is used if present)');
    Writeln('  -temperature=FLOAT        Sampling temperature (0.0 to 1.0, default: 0.6)');
@@ -338,8 +400,8 @@ begin
    Writeln('  -help / -h / -?           Show this help message');
    Halt(0);
   end;
-  // Add more arguments here as needed
  end;
+ SetLength(fMedia,MediaCount);
 
 end;
  
@@ -398,10 +460,107 @@ begin
 
 end;
 
-procedure TPasLLMCLIInstance.Run;
+procedure TPasLLMCLIInstance.GenerateMedia;
+type TImages=array of TPasLLMLanguageImage;
+     TAudio=array of TPasLLMLanguageAudio;
+var Images:TImages;
+    Audio:TAudio;
+    Kinds:TPasLLMUTF8StringDynamicArray;
+    Argument:PArgument;
+    Messages:TPasJSONItemArray;
+    Tokens:TPasLLMInt32DynamicArray;
+    Logits:PPasLLMFloatArray;
+    Index,Position,Generated,Token,Previous,ImageIndex,AudioIndex:TPasLLMInt32;
+    Text,Tail:TPasLLMUTF8String;
 begin
- fPasLLMInstance:=TPasLLM.Create(fPasMPInstance);
+
+ if (fImageCount>0) and (fPasLLMModel.ImageToken<0) then begin
+  raise EArgumentException.Create('The selected model does not support image input');
+ end;
+ if (fAudioCount>0) and (fPasLLMModel.AudioToken<0) then begin
+  raise EArgumentException.Create('The selected model does not support audio input');
+ end;
+ // Preserve attachment order in the template while filling each modality's input array.
+ SetLength(Kinds,length(fMedia));
+ SetLength(Images,fImageCount);
+ SetLength(Audio,fAudioCount);
+ ImageIndex:=0;
+ AudioIndex:=0;
+ for Index:=0 to length(fMedia)-1 do begin
+  Argument:=@fMedia[Index];
+  Kinds[Index]:=Argument^.Name;
+  if Argument^.Name='image' then begin
+   Images[ImageIndex]:=PasLLMReadImage(string(Argument^.Value));
+   inc(ImageIndex);
+  end else begin
+   Audio[AudioIndex]:=PasLLMReadWAV(string(Argument^.Value));
+   inc(AudioIndex);
+  end;
+ end;
+
+ Messages:=PasLLMMediaMessages(Kinds,fPrompt,fSystemPrompt);
  try
+  Tokens:=fPasLLMModel.Tokenizer.EncodeChat(Messages);
+ finally
+  FreeAndNil(Messages);
+ end;
+ if length(Tokens)=0 then begin
+  raise EArgumentException.Create('The model chat template produced an empty media prompt');
+ end;
+
+ Logits:=fPasLLMModelInferenceInstance.ForwardMultimodal(Tokens,Images,Audio,0,Position);
+ Images:=nil;
+ Audio:=nil;
+
+ Previous:=Tokens[high(Tokens)];
+ Tail:='';
+ Generated:=0;
+ fPasLLMModelInferenceInstance.SamplerPenalties.Reset;
+ repeat
+
+  fPasLLMModelInferenceInstance.SamplerPenalties.Apply(Logits);
+  Token:=fPasLLMModelInferenceInstance.SampleToken(Logits);
+  if fPasLLMModel.Tokenizer.TokenContains(fPasLLMModel.Configuration.EndOfStreamToken,Token) then begin
+   break;
+  end;
+  fPasLLMModelInferenceInstance.SamplerPenalties.Accept(Token);
+  Text:=fPasLLMModel.Tokenizer.Decode(Tail,Previous,Token);
+  Write(Text);
+  Flush(Output);
+  Tail:=Tail+Text;
+  Tail:=copy(Tail,length(Tail)-63,64);
+  Previous:=Token;
+
+  inc(Generated);
+  if ((fSteps>0) and (Generated>=fSteps)) or (Position>=fPasLLMModel.Configuration.MaximumSequenceLength) then begin
+   break;
+  end;
+  Logits:=fPasLLMModelInferenceInstance.Forward(Token,Position,false);
+  inc(Position);
+
+ until false;
+ WriteLn;
+
+end;
+
+procedure TPasLLMCLIInstance.Run;
+var Stats:TPasLLMLanguagePlacementStats;
+begin
+ if fHelp then begin
+  writeln('pasllmcli [chat|generate|study] --model=FILE_OR_HF_DIRECTORY [--prompt=TEXT] [--steps=N]');
+  writeln('          [--backend=cpu|vulkan|metal] [--device-layers=all|half|N] [--vulkan-device=NAME]');
+  writeln('          [--cpu-cores=default|physical] (physical requires Linux)');
+  writeln('          [--cpu-activations=f32|q8_k] (default: q8_k)');
+  writeln('          [--language-placement=layers|tiered] [--expert-cache-mib=N] [--dense-cache-mib=auto|N] [--mmproj=FILE]');
+  writeln('          [--placement-stats]');
+  writeln('  generate [--image=FILE] [--audio=FILE.wav] [--prompt=TEXT]');
+  writeln('           Repeat image and audio options in the desired prompt order.');
+  exit;
+ end;
+
+ fPasLLMInstance:=TPasLLM.Create(fOptions.AcquireWorkerPool(fOwnedWorkerPool));
+ try
+  fOptions.Apply(fPasLLMInstance);
 
   if fContextSize=0 then begin
    fContextSize:=High(TPasLLMInt32);
@@ -448,11 +607,13 @@ begin
 
      end;
      TMode.Generate:begin
-      if length(fPrompt)=0 then begin
+      if (length(fPrompt)=0) and (length(fMedia)=0) then begin
        ReadLn(fPrompt);
       end;
       fPrompt:=Trim(fPrompt);
-      if length(fPrompt)>0 then begin
+      if length(fMedia)>0 then begin
+       GenerateMedia;
+      end else if length(fPrompt)>0 then begin
        fPasLLMModelInferenceInstance.Generate(fPrompt,fSteps);
       end;
      end;
@@ -464,6 +625,16 @@ begin
      end;
      else begin
       raise Exception.Create('Invalid mode');
+     end;
+    end;
+
+    if fPlacementStats then begin
+     Stats:=fPasLLMModelInferenceInstance.LanguagePlacementStats;
+     WriteLn(ErrOutput,'Language projections: CPU ',Stats.CPUProjections,', GPU ',Stats.GPUProjections);
+     WriteLn(ErrOutput,'Expert tiles: ',Stats.ExpertHits,' hits, ',Stats.ExpertMisses,' misses, ',Stats.ExpertBytes,' retained bytes');
+     WriteLn(ErrOutput,'Dense device tiles: ',Stats.DenseHits,' hits, ',Stats.DenseBytes,' retained bytes');
+     if Stats.ExpertBankBytes>0 then begin
+      WriteLn(ErrOutput,'Packed expert banks: ',Stats.ExpertBankBytes,' bytes within the dense cache, ',Stats.ExpertBankBatches,' device-routed batches');
      end;
     end;
 

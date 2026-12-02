@@ -1,0 +1,232 @@
+﻿(******************************************************************************
+ *                                    PasLLM                                  *
+ ******************************************************************************
+ *                        Version 2025-10-11-13-19-0000                       *
+ ******************************************************************************
+ *                                   License                                  *
+ *============================================================================*
+ *                                                                            *
+ * It is dual-licensed under the terms of the AGPL 3.0 license and            *
+ * a commercial license for proprietary use. See the license.txt file in the  *
+ * project root for details.                                                  *
+ *                                                                            *
+ ******************************************************************************
+ *                               AGPL 3.0 license                             *
+ *============================================================================*
+ *                                                                            *
+ * PasLLM - A LLM interference engine                                         *
+ * Copyright (C) 2025-2025, Benjamin Rosseaux (benjamin@rosseaux.com)         *
+ *                                                                            *
+ *  This program is free software: you can redistribute it and/or modify      *
+ *  it under the terms of the GNU Affero General Public License as published  *
+ *  by the Free Software Foundation, either version 3 of the License, or      *
+ *  (at your option) any later version.                                       *
+ *                                                                            *
+ *  This program is distributed in the hope that it will be useful,           *
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of            *
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the             *
+ *  GNU Affero General Public License for more details.                       *
+ *                                                                            *
+ *  You should have received a copy of the GNU Affero General Public License  *
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.    *
+ *                                                                            *
+ ******************************************************************************
+ *                              Commercial license                            *
+ *============================================================================*
+ *                                                                            *
+ * Contact the author (benjamin@rosseaux.com) for details, as it is custom    *
+ * for every use case.                                                        *
+ *                                                                            *
+ ******************************************************************************
+ *                  General guidelines for code contributors                  *
+ *============================================================================*
+ *                                                                            *
+ * 1. Make sure you are legally allowed to make a contribution under the same *
+ *    license(s).                                                             *
+ * 2. The license headers goes at the top of each source file, with           *
+ *    appropriate copyright notice.                                           *
+ * 3. After a pull request, check the status of your pull request on          *
+      http://github.com/BeRo1985/PasLLM                                       *
+ * 4. Write code, which is compatible with Delphi >=11.2 and FreePascal       *
+ *    >= 3.3.1                                                                *
+ * 5. Don't use Delphi-only, FreePascal-only or Lazarus-only libraries/units, *
+ *    but if needed, make it out-ifdef-able.                                  *
+ * 6. No use of third-party libraries/units as possible, but if needed, make  *
+ *    it out-ifdef-able.                                                      *
+ * 7. Try to use const when possible.                                         *
+ * 8. Make sure to comment out writeln, used while debugging.                 *
+ * 9. Make sure the code compiles on 32-bit and 64-bit platforms (x86-32,     *
+ *    x86-64, ARM, ARM64, etc.).                                              *
+ * 10. Make sure the code runs on platforms with weak and strong memory       *
+ *     models without any issues.                                             *
+ *                                                                            *
+ ******************************************************************************)
+unit PasLLM.Language.Tokenizer;
+{$i PasLLM.inc}
+
+interface
+
+uses SysUtils,PasLLM.Types,PasLLM.Loader.Language,PasLLM.Arch.ACEStep.LM.Grammar;
+
+type TPasLLMLanguageTokenizer=class
+      private
+       fVocabulary:TPasLLMBPEVocabulary;
+       fArchitecture:string;
+      public
+       constructor Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
+       destructor Destroy; override;
+       function Encode(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+       property Vocabulary:TPasLLMBPEVocabulary read fVocabulary;
+     end;
+
+implementation
+
+uses Math,FLRE,PUCU;
+
+constructor TPasLLMLanguageTokenizer.Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
+begin
+
+ inherited Create;
+ fArchitecture:=aFile.Architecture;
+
+ if assigned(aFile.Header) then begin
+  fVocabulary:=TPasLLMBPEVocabulary.CreateGGUF(aFile.Header.GetStringArray('tokenizer.ggml.tokens'),
+                                               aFile.Header.GetStringArray('tokenizer.ggml.merges'),
+                                               aFile.Header.GetIntegerArray('tokenizer.ggml.token_type'),aSize,fArchitecture='gemma4');
+ end else begin
+  fVocabulary:=TPasLLMBPEVocabulary.Create(aFile.Directory+'tokenizer.json',aSize,true,fArchitecture='gemma4');
+ end;
+
+end;
+
+destructor TPasLLMLanguageTokenizer.Destroy;
+begin
+ fVocabulary.Free;
+ inherited Destroy;
+end;
+
+function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
+      Prefix='[^\r\n\p{L}\p{N}]?';
+      Upper='[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]';
+      Lower='[\p{Ll}\p{Lm}\p{Lo}\p{M}]';
+      Contractions='(?i:''s|''t|''re|''ve|''m|''ll|''d)';
+      SpaceTail='|['+WhiteSpace+']*[\r\n]+|(['+WhiteSpace+']+)';
+      Inkling=Prefix+Upper+'*'+Lower+'+'+Contractions+'?|'+Prefix+Upper+'+'+Lower+'*'+Contractions+
+              '?|\p{N}{1,3}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n/]*'+SpaceTail;
+      Qwen=Contractions+'|'+Prefix+'[\p{L}\p{M}]+|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{M}\p{N}]+[\r\n]*'+SpaceTail;
+      Liquid=Contractions+'|'+Prefix+'\p{L}+|\p{N}{1,3}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n]*'+SpaceTail;
+      Tekken=Prefix+Upper+'*'+Lower+'+|'+Prefix+Upper+'+'+Lower+'*|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n/]*'+SpaceTail;
+var Pattern:TFLRE;
+    First,Next,ID,Size,Used:integer;
+    Output:TPasLLMInt32DynamicArray;
+
+ procedure Append(const aIDs:array of TPasLLMInt32);
+ var Capacity,Limit:Int64;
+ begin
+
+  if length(aIDs)>0 then begin
+   Limit:=Min(Int64(High(integer)),Int64(High(NativeInt) div SizeOf(TPasLLMInt32)));
+   if length(aIDs)>Limit-Used then begin
+    raise ERangeError.Create('Token count exceeds addressable memory');
+   end;
+
+   if length(Output)<Used+length(aIDs) then begin
+    Capacity:=Max(Int64(Used)+length(aIDs),(Int64(length(Output))*2)+64);
+    SetLength(Output,Min(Capacity,Limit));
+   end;
+
+   Move(aIDs[0],Output[Used],length(aIDs)*SizeOf(TPasLLMInt32));
+   inc(Used,length(aIDs));
+  end;
+
+ end;
+
+ procedure Ordinary(const aPiece:TPasLLMUTF8String);
+ var Piece:TPasLLMUTF8String;
+     Posn,Count,Last,WholeID:integer;
+     Segment:TPasLLMUTF8String;
+     Captures:TFLRECaptures;
+ begin
+
+  if fArchitecture='gemma4' then begin
+   Append(fVocabulary.EncodePiece(aPiece));
+   exit;
+  end;
+
+  if (fArchitecture='inkling2_loop') or (fArchitecture='lfm3') or (fArchitecture='mistral3') then begin
+   Piece:=aPiece;
+  end else begin
+   Piece:=PUCUUTF8Normalize(aPiece,true);
+  end;
+  Posn:=1;
+  while Posn<=length(Piece) do begin
+   if not Pattern.Match(Piece,Captures,Posn) or (Captures[0].Start<>Posn) or (Captures[0].Length<1) then begin
+    raise EConvertError.Create('Failed to split UTF-8 language input');
+   end;
+
+   Count:=Captures[0].Length;
+   if (Captures[1].Length>0) and (Posn+Count<=length(Piece)) then begin
+    Last:=(Posn+Count)-1;
+    while (ord(Piece[Last]) and $c0)=$80 do begin
+     dec(Last);
+    end;
+    if Last>Posn then begin
+     Count:=Last-Posn;
+    end;
+   end;
+
+   Segment:=copy(Piece,Posn,Count);
+   if ((fArchitecture='lfm3') or (fArchitecture='mistral3')) and fVocabulary.TryToken(Segment,WholeID) then begin
+    Append([WholeID]);
+   end else begin
+    Append(fVocabulary.EncodePiece(Segment));
+   end;
+   inc(Posn,Count);
+  end;
+
+ end;
+
+begin
+
+ if not PUCUUTF8Validate(aText) then begin
+  raise EConvertError.Create('Invalid UTF-8 language input');
+ end;
+ if fArchitecture='inkling2_loop' then begin
+  Pattern:=TFLRE.Create(Inkling,[rfUTF8]);
+ end else if fArchitecture='lfm3' then begin
+  Pattern:=TFLRE.Create(Liquid,[rfUTF8]);
+ end else if fArchitecture='mistral3' then begin
+  Pattern:=TFLRE.Create(Tekken,[rfUTF8]);
+ end else if fArchitecture='gemma4' then begin
+  Pattern:=nil;
+ end else begin
+  Pattern:=TFLRE.Create(Qwen,[rfUTF8]);
+ end;
+
+ try
+  First:=1;
+  Next:=1;
+  Used:=0;
+  while Next<=length(aText) do begin
+   ID:=fVocabulary.LiteralAt(aText,Next,Size);
+   if ID<0 then begin
+    inc(Next);
+   end else begin
+    Ordinary(copy(aText,First,Next-First));
+    Append([ID]);
+    inc(Next,Size);
+    First:=Next;
+   end;
+  end;
+
+  Ordinary(copy(aText,First,MaxInt));
+  SetLength(Output,Used);
+  result:=Output;
+ finally
+  Pattern.Free;
+ end;
+
+end;
+
+end.

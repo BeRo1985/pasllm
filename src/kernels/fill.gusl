@@ -1,0 +1,11 @@
+// Every element of a contiguous tensor set to one value
+buffer writeonly float y[];
+push uint yOffset;
+push uint count;
+push float value;
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+    y[yOffset + i] = value;
+  }
+}

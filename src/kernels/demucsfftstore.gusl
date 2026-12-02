@@ -1,0 +1,37 @@
+// Return complex channel planes or reconstruct one waveform sample with Hann overlap-add.
+buffer readonly float source[];
+buffer readonly float tables[];
+buffer writeonly float target[];
+push uint frames;
+push uint samples;
+push uint inverse;
+push uint count;
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+    if (inverse == 0u) {
+      uint plane = frames * 2048u;
+      uint component = i / plane;
+      uint bin = (i % plane) / frames;
+      uint frame = i % frames;
+      uint offset = (((((component / 2u) * frames) + frame) * 4096u) + bin) * 2u;
+      target[i] = source[offset + (component % 2u)] / 64.0;
+    } else {
+      uint channel = i / samples;
+      uint sample = (i % samples) + 1536u;
+      int last = int(sample / 1024u);
+      float sum = 0.0;
+      float envelope = 0.0;
+      for (int frame = last - 3; frame <= last; frame++) {
+        uint tap = uint(int(sample) - (frame * 1024));
+        float window = tables[tap];
+        envelope += window * window;
+        if ((frame >= 0) && (frame < int(frames))) {
+          uint offset = ((((channel * frames) + uint(frame)) * 4096u) + tap) * 2u;
+          sum += (source[offset] / 64.0) * window;
+        }
+      }
+      target[i] = sum / envelope;
+    }
+  }
+}

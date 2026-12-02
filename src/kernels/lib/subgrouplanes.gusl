@@ -1,0 +1,22 @@
+// Physical lanes and reductions within a compute subgroup
+const bool subgroupReduction = true;
+
+uint rowLane() {
+  return subgroupInvocation;
+}
+
+uint rowSlot() {
+  return subgroupID;
+}
+
+uint rowWidth() {
+  return subgroupSize;
+}
+
+float laneSum(float value) {
+  return subgroupAdd(value);
+}
+
+float laneMax(float value) {
+  return subgroupMax(value);
+}

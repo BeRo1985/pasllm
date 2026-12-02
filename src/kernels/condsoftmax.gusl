@@ -1,0 +1,71 @@
+// Normalize the scores of one query over the visible, unpadded keys of its head.
+buffer float scores[];
+buffer readonly uint mask[];
+push uint rows;
+push uint keys;
+push uint causal;
+push uint radius;
+push uint masked;
+push uint zeroMasked;
+shared float partial[256];
+
+bool visible(uint query, uint key) {
+  if ((causal != 0u) && (key > query)) {
+    return false;
+  }
+  if ((radius != 0u) && ((max(query, key) - min(query, key)) > radius)) {
+    return false;
+  }
+  if (masked != 0u) {
+    return mask[key] != 0u;
+  }
+  return true;
+}
+
+kernel(256) void main() {
+  for (uint row = groupID.x; row < rows; row += groupCount.x) {
+    uint base = row * keys;
+    float peak = -3.40282e38;
+    for (uint key = localIndex; key < keys; key += 256u) {
+      if (visible(row, key)) {
+        peak = max(peak, scores[base + key]);
+      }
+    }
+    partial[localIndex] = peak;
+    barrier();
+    for (uint span = 128u; span > 0u; span >>= 1) {
+      if (localIndex < span) {
+        partial[localIndex] = max(partial[localIndex], partial[localIndex + span]);
+      }
+      barrier();
+    }
+    peak = partial[0];
+    barrier();
+    float sum = 0.0;
+    for (uint key = localIndex; key < keys; key += 256u) {
+      float weight = 0.0;
+      if (peak == -3.40282e38) {
+        if (zeroMasked == 0u) {
+          weight = 1.0;
+        }
+      } else if (visible(row, key)) {
+        weight = exp((scores[base + key] - peak) * 0.08838834764831845);
+      }
+      scores[base + key] = weight;
+      sum += weight;
+    }
+    partial[localIndex] = sum;
+    barrier();
+    for (uint span = 128u; span > 0u; span >>= 1) {
+      if (localIndex < span) {
+        partial[localIndex] += partial[localIndex + span];
+      }
+      barrier();
+    }
+    sum = max(1.0, partial[0]);
+    for (uint key = localIndex; key < keys; key += 256u) {
+      scores[base + key] /= sum;
+    }
+    barrier();
+  }
+}

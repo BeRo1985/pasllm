@@ -1,0 +1,44 @@
+// Multiply an FP32 vector by packed GGUF rows.
+import ggufrows;
+buffer readonly vec4 inputs[];
+buffer readonly uint weights[];
+buffer writeonly float target[];
+push uint blocks;
+push uint blockBytes;
+push uint firstRow;
+push uint inputOffset;
+push uint weightRow;
+push uint inputStride;
+push uint outputStride;
+spec uint fixedBlockBytes = 0;
+spec bool slicedInput = false;
+spec bool promptRows = false;
+shared float partials[128];
+
+// Packed rows consume four floats at a time. Each expert starts on a vec4 boundary.
+uint inputBase() {
+  if (slicedInput && !promptRows) {
+    return inputOffset / 4u;
+  }
+  return (groupID.x * inputStride) / 4u;
+}
+
+uint weightWord(uint index) {
+  return weights[index];
+}
+
+kernel(128) void main() {
+  uint row = groupID.x;
+  uint targetBase = firstRow;
+
+  // A nonzero input stride selects the position-by-row grid of a prompt block.
+  if (promptRows || (inputStride != 0u)) {
+    row = groupID.y;
+    targetBase += groupID.x * outputStride;
+  }
+  float sum = packedRowSum(weightRow + row);
+
+  if (localIndex == 0u) {
+    target[targetBase + row] = sum;
+  }
+}

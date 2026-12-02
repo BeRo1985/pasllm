@@ -1,0 +1,40 @@
+// Normalize each query's scores over all keys within its own attention head.
+buffer float scores[];
+push uint keys;
+shared float partial[256];
+
+kernel(256) void main() {
+  uint base = groupID.x * keys;
+  float peak = -3.40282e38;
+  for (uint k = localIndex; k < keys; k += 256u) {
+    peak = max(peak, scores[base + k]);
+  }
+  partial[localIndex] = peak;
+  barrier();
+  for (uint span = 128u; span > 0u; span >>= 1) {
+    if (localIndex < span) {
+      partial[localIndex] = max(partial[localIndex], partial[localIndex + span]);
+    }
+    barrier();
+  }
+  peak = partial[0];
+  barrier();
+  float sum = 0.0;
+  for (uint k = localIndex; k < keys; k += 256u) {
+    float value = exp((scores[base + k] - peak) * 0.125);
+    scores[base + k] = value;
+    sum += value;
+  }
+  partial[localIndex] = sum;
+  barrier();
+  for (uint span = 128u; span > 0u; span >>= 1) {
+    if (localIndex < span) {
+      partial[localIndex] += partial[localIndex + span];
+    }
+    barrier();
+  }
+  sum = partial[0];
+  for (uint k = localIndex; k < keys; k += 256u) {
+    scores[base + k] /= sum;
+  }
+}

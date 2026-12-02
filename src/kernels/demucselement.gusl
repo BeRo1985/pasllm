@@ -1,0 +1,59 @@
+// Channel-first elementwise operations and permutations for both HTDemucs branches.
+buffer readonly float source[];
+buffer readonly float other[];
+buffer readonly float scale[];
+buffer readonly float bias[];
+buffer writeonly float target[];
+push uint mode;
+push uint count;
+push uint channels;
+push uint bins;
+push uint frames;
+
+float gelu(float value) {
+  float ratio = 1.0 / (1.0 + (0.23164189 * abs(value)));
+  float polynomial = (1.061405429 * ratio) - 1.453152027;
+  polynomial = (polynomial * ratio) + 1.421413741;
+  polynomial = (polynomial * ratio) - 0.284496736;
+  polynomial = (polynomial * ratio) + 0.254829592;
+  float tail = (polynomial * ratio) * exp(-0.5 * value * value);
+  if (value < 0.0) {
+    return (0.5 * value) * tail;
+  }
+  return value * (1.0 - (0.5 * tail));
+}
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+    uint plane = bins * frames;
+    uint channel = i / plane;
+    uint pos = i % plane;
+    float value = source[i];
+    if (mode == 0u) {
+      value = gelu(value);
+    } else if (mode == 1u) {
+      value = value / (1.0 + exp(-source[count + i]));
+    } else if (mode == 2u) {
+      value += other[i];
+    } else if (mode == 3u) {
+      value += other[i] * scale[channel];
+    } else if (mode == 4u) {
+      value = (value - other[0]) / (other[1] + 0.00001);
+    } else if (mode == 5u) {
+      value = (value * other[1]) + other[0];
+    } else if ((mode == 6u) || (mode == 7u)) {
+      uint group = pos / frames;
+      if (mode == 7u) {
+        group = pos;
+      }
+      value = (((value - other[group * 2u]) * other[(group * 2u) + 1u]) * scale[channel]) + bias[channel];
+    } else if (mode == 8u) {
+      value += (other[((pos / frames) * channels) + channel] * 10.0) * 0.2;
+    } else if (mode == 9u) {
+      value = source[(channel * plane) + ((pos % bins) * frames) + (pos / bins)];
+    } else if (mode == 10u) {
+      value = source[(channel * plane) + ((pos % frames) * bins) + (pos / frames)];
+    }
+    target[i] = value;
+  }
+}

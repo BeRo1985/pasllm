@@ -113,3 +113,6 @@ lib/
 # Application bundle for Mac OS
 *.app/
 
+# Machine-local checkpoint paths for the desktop applications.
+/bin/models.paths
+

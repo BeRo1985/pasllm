@@ -1,0 +1,21 @@
+// Retain the bit patterns of both KV rings and initialize their newly allocated rows.
+buffer readonly uint oldKeys[];
+buffer readonly uint oldValues[];
+buffer writeonly uint keys[];
+buffer writeonly uint values[];
+push uint used;
+push uint count;
+
+kernel(256) void main() {
+  for (uint index = globalID.x; index < count; index += groupCount.x * 256u) {
+    uint key = 0u;
+    uint value = 0u;
+    if (index < used) {
+      key = oldKeys[index];
+      value = oldValues[index];
+    }
+
+    keys[index] = key;
+    values[index] = value;
+  }
+}

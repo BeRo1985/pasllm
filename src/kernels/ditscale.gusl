@@ -1,0 +1,19 @@
+// Apply the per-channel adaptive scale and either a channel shift or a residual sequence.
+buffer readonly float inputValues[];
+buffer readonly float factors[];
+buffer readonly float addend[];
+buffer writeonly float target[];
+push uint count;
+push uint width;
+push uint addCount;
+push uint unitScale;
+
+kernel(256) void main() {
+  for (uint index = globalID.x; index < count; index += groupCount.x * 256u) {
+    float scale = factors[index % width];
+    if (unitScale != 0u) {
+      scale += 1.0;
+    }
+    target[index] = (inputValues[index] * scale) + addend[index % addCount];
+  }
+}

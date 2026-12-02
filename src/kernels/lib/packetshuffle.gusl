@@ -1,0 +1,14 @@
+// Exchange scaled quantization groups and floating-point partial sums between lanes
+const bool shufflePackets = true;
+
+float packetAt(float value, uint lane) {
+  return subgroupShuffle(value, lane);
+}
+
+int packetXor(int value, uint mask) {
+  return subgroupShuffleXor(value, mask);
+}
+
+float packetXor(float value, uint mask) {
+  return subgroupShuffleXor(value, mask);
+}

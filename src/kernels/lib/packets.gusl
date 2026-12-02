@@ -1,0 +1,14 @@
+// Portable path for devices without 32-lane subgroups with shuffle support
+const bool shufflePackets = false;
+
+float packetAt(float value, uint lane) {
+  return value;
+}
+
+int packetXor(int value, uint mask) {
+  return value;
+}
+
+float packetXor(float value, uint mask) {
+  return value;
+}

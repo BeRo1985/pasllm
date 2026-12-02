@@ -1,0 +1,47 @@
+// Rotary embedding of each head of each column. The sines and cosines come from the host, headDim values for each
+// column: the sine of a pair at its even index, the cosine after it. Interleaved pairs are neighbours, otherwise the
+// pairs are an element of the first half of the head and its counterpart in the second half.
+buffer readonly float a[];
+buffer writeonly float y[];
+buffer readonly float table[];
+push uint headDim;
+push uint heads;
+push uint columns;
+push uint nonInterleaved;
+push uint aOffset;
+push uint aStride1;
+push uint aStride2;
+push uint yOffset;
+push uint yStride1;
+push uint yStride2;
+push uint tableOffset;
+
+kernel(64) void main() {
+  uint pair = globalID.x;
+  uint halfDim = headDim / 2u;
+  if (pair >= halfDim) {
+    return;
+  }
+
+  // Load the rotation for each column position.
+  for (uint column = groupID.z; column < columns; column += groupCount.z) {
+    float sine = table[tableOffset + (column * headDim) + (pair * 2u)];
+    float cosine = table[tableOffset + (column * headDim) + (pair * 2u) + 1u];
+    uint first = pair * 2u;
+    uint second = first + 1u;
+    if (nonInterleaved != 0u) {
+      first = pair;
+      second = pair + halfDim;
+    }
+
+    // Apply the same rotation to every head at this position.
+    for (uint head = groupID.y; head < heads; head += groupCount.y) {
+      uint aBase = aOffset + (head * aStride1) + (column * aStride2);
+      uint yBase = yOffset + (head * yStride1) + (column * yStride2);
+      float v0 = a[aBase + first];
+      float v1 = a[aBase + second];
+      y[yBase + first] = (v0 * cosine) - (v1 * sine);
+      y[yBase + second] = (v0 * sine) + (v1 * cosine);
+    }
+  }
+}

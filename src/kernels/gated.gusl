@@ -1,0 +1,81 @@
+// A gated activation: the activation of a times b, element by element, with the activation in the spec constant
+// (0 SiLU, 1 GELU, 2 XIELU, 3 ReLU, 4 ReLU squared, 5 Swish, 6 SoftPlus, 7 Mish, 8 linear). XIELU acts on b alone.
+import rows;
+
+buffer readonly float a[];
+buffer readonly float b[];
+buffer writeonly float y[];
+push uint count;
+push uint rows;
+push uint aOffset;
+push uint aCount1;
+push uint aCount2;
+push uint aStride1;
+push uint aStride2;
+push uint aStride3;
+push uint bOffset;
+push uint bCount1;
+push uint bCount2;
+push uint bStride1;
+push uint bStride2;
+push uint bStride3;
+push uint yOffset;
+push uint yCount1;
+push uint yCount2;
+push uint yStride1;
+push uint yStride2;
+push uint yStride3;
+push float alphaP;
+push float alphaN;
+push float beta;
+push float epsilon;
+spec uint activation = 0;
+
+// ln(1 + e^x) for a beta of one, x itself above the threshold of 20
+float softPlus(float x) {
+  if (x > 20.0) {
+    return x;
+  }
+  return log(1.0 + exp(x));
+}
+
+float activate(float x) {
+  if ((activation == 0u) || (activation == 5u)) {
+    return x / (1.0 + exp(-x));
+  } else if (activation == 1u) {
+    return 0.5 * x * (1.0 + tanh(0.797885 * (x + (0.044715 * x * x * x))));
+  } else if (activation == 3u) {
+    return max(x, 0.0);
+  } else if (activation == 4u) {
+    float positive = max(x, 0.0);
+    return positive * positive;
+  } else if (activation == 6u) {
+    return softPlus(x);
+  } else if (activation == 7u) {
+    return x * tanh(softPlus(x));
+  }
+  return x;
+}
+
+// XIELU of x with the parameters of the push constants
+float xielu(float x) {
+  if (x > 0.0) {
+    return ((x * x) * alphaP) + (x * beta);
+  }
+  return (((exp(min(epsilon, x)) - 1.0) - x) * alphaN) + (x * beta);
+}
+
+kernel(256) void main() {
+  for (uint row = groupID.y; row < rows; row += groupCount.y) {
+    uint aBase = aOffset + rowOffset(row, aCount1, aCount2, aStride1, aStride2, aStride3);
+    uint bBase = bOffset + rowOffset(row, bCount1, bCount2, bStride1, bStride2, bStride3);
+    uint yBase = yOffset + rowOffset(row, yCount1, yCount2, yStride1, yStride2, yStride3);
+    for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+      if (activation == 2u) {
+        y[yBase + i] = xielu(b[bBase + i]);
+      } else {
+        y[yBase + i] = activate(a[aBase + i]) * b[bBase + i];
+      }
+    }
+  }
+}

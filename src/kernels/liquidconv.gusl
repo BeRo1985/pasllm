@@ -1,0 +1,46 @@
+// Apply Liquid's gated depthwise convolution to one token and advance its ring by one row.
+buffer readonly float projected[];
+buffer readonly float filterWeights[];
+buffer float history[];
+buffer writeonly float filtered[];
+buffer readonly float inputBias[];
+buffer readonly float convBias[];
+push uint width;
+push uint taps;
+push uint current;
+push uint inputOffset;
+push uint outputOffset;
+spec uint biased = 0;
+
+kernel(256) void main() {
+  for (uint channel = globalID.x; channel < width; channel += groupCount.x * 256u) {
+    float b = projected[inputOffset + channel];
+    float c = projected[inputOffset + width + channel];
+    float x = projected[inputOffset + (2u * width) + channel];
+    if (biased != 0u) {
+      b += inputBias[channel];
+      c += inputBias[width + channel];
+      x += inputBias[(2u * width) + channel];
+    }
+
+    // Visit the previous samples from oldest to newest, then use the current sample for the last tap.
+    float sum = 0.0;
+    uint slot = current;
+    uint firstWeight = channel * taps;
+    for (uint tap = 0u; tap + 1u < taps; tap++) {
+      slot++;
+      if (slot == taps) {
+        slot = 0u;
+      }
+      sum += history[(slot * width) + channel] * filterWeights[firstWeight + tap];
+    }
+
+    float sampleValue = b * x;
+    history[(current * width) + channel] = sampleValue;
+    sum += sampleValue * filterWeights[firstWeight + (taps - 1u)];
+    if (biased != 0u) {
+      sum += convBias[channel];
+    }
+    filtered[outputOffset + channel] = sum * c;
+  }
+}

@@ -25,7 +25,7 @@
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
-            <OtherUnitFiles Value="..;..\synapse;..\..\externals\pinja\src;..\..\externals\pasdblstrutils\src;..\..\externals\pashtmldown\src;..\..\externals\pasjson\src;..\..\externals\pasmp\src"/>
+            <OtherUnitFiles Value="..;..\synapse;..\..\externals\pinja\src;..\..\externals\pasdblstrutils\src;..\..\externals\pashtmldown\src;..\..\externals\pasjson\src;..\..\externals\pasmp\src;..\..\externals\flre\src;..\..\externals\gusl\src"/>
             <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
           </SearchPaths>
           <CodeGeneration>
@@ -117,7 +117,7 @@
     </Target>
     <SearchPaths>
       <IncludeFiles Value="$(ProjOutDir)"/>
-      <OtherUnitFiles Value="..;..\synapse;..\..\externals\pinja\src;..\..\externals\pasdblstrutils\src;..\..\externals\pashtmldown\src;..\..\externals\pasjson\src;..\..\externals\pasmp\src"/>
+      <OtherUnitFiles Value="..;..\synapse;..\..\externals\pinja\src;..\..\externals\pasdblstrutils\src;..\..\externals\pashtmldown\src;..\..\externals\pasjson\src;..\..\externals\pasmp\src;..\..\externals\flre\src;..\..\externals\gusl\src"/>
       <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
     </SearchPaths>
     <CodeGeneration>

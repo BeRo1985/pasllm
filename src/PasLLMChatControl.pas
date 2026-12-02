@@ -151,7 +151,7 @@ uses {$if defined(Unix)}
     {$endif}
      PasJSON,
      SyncObjs,
-     Classes,SysUtils,
+     Classes,SysUtils,IniFiles,
 {$ifdef FMX}
      System.Types,
      System.UITypes,
@@ -163,6 +163,8 @@ uses {$if defined(Unix)}
      FMX.Menus,
      FMX.ListBox,
      FMX.Edit,
+     FMX.SpinBox,
+     FMX.Text,
      FMX.Memo,
      FMX.Dialogs,
      FMX.Pickers,
@@ -171,6 +173,7 @@ uses {$if defined(Unix)}
      FMX.Layouts,
 {$else}
      Forms,Controls,Graphics,Dialogs,StdCtrls,ExtCtrls,
+     {$ifdef fpc}Spin,{$else}Vcl.Samples.Spin,{$endif}
      ComCtrls,Menus,
      ClipBrd,
 {$endif}
@@ -179,10 +182,10 @@ uses {$if defined(Unix)}
      LCLVersion,LResources,
      {$endif}
      Generics.Collections,{$ifndef FMX}Types,{$endif}Math,
-     PasMP,PasLLM,
+     PasMP,PasLLM,PasLLM.Application,
      PasHTMLDown,PasHTMLDownCanvasRenderer,
      httpsend,
-     ssl_openssl;
+     ssl_openssl3;
 
 type { TPasLLMChatControl }
      TPasLLMChatControl=class({$ifdef FMX}FMX.Controls.TControl{$else}{$ifdef fpc}TCustomControl{$else}TCustomControl{$endif}{$endif})
@@ -227,7 +230,7 @@ type { TPasLLMChatControl }
        type TChatRole=(System_,User,Assistant,Tool);
 
             // Nested types
-            TPasLLMModels=array of TPasLLMUTF8String;
+            TPasLLMModels=TPasLLMUTF8StringDynamicArray;
 
             TModel=record
              FileName:TPasLLMUTF8String;
@@ -468,6 +471,7 @@ type { TPasLLMChatControl }
                     ActionAborted=4;
                     ActionToolsChanged=5;
                     ActionTerminated=6;
+                    ActionResizeContext=7;
              private
               fChatControl:TPasLLMChatControl;
               fInputQueue:TStringQueue;
@@ -478,6 +482,9 @@ type { TPasLLMChatControl }
               fAction:TPasMPInt32; // Atomic action flag
               fProcessing:TPasMPBool32;
               fActiveModel:TPasLLMInt32;
+              fLoadedContextSize:TPasMPInt32;
+              fGPUBackend:TPasLLMBackendType;
+              fBackendError:TPasLLMUTF8String;
               fModel:TPasMPInt32;
               fSessionToLoad:TPasLLMUTF8String; // Session filename for ActionLoadSession
               fChatSession:TPasLLMModelInferenceInstance.TChatSession;
@@ -506,6 +513,9 @@ type { TPasLLMChatControl }
               procedure SessionOnTokenGenerated(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aToken:TPasLLMUTF8String);
               procedure SynchronizedSessionOnTokenGenerated;
               procedure SynchronizedSetToolsEnabled;
+              procedure ApplyRequestedBackend(const aInstance:TPasLLMModelInferenceInstance);
+              procedure SynchronizedBackendError;
+              procedure SynchronizedWorkerPoolError;
               procedure SynchronizedSetModelIndex;
               procedure SynchronizedSetMemoInputFocus;
               procedure SetSessionFromThread;
@@ -575,6 +585,8 @@ type { TPasLLMChatControl }
        fButtonClear:TButton;
        fButtonCopyLast:TButton;
        fCheckBoxTools:TCheckBox;
+       fCheckBoxGPU:TCheckBox;
+       fContextSizeEdit:{$ifdef FMX}TSpinBox{$else}TSpinEdit{$endif};
        fTimerOutput:TTimer;
 
        // Rendering
@@ -628,6 +640,9 @@ type { TPasLLMChatControl }
        fInLoadSession:Boolean;
 
        fToolsEnabled:Boolean;
+       fDeviceOptions:TPasLLMApplicationOptions;
+       fGPURequested:TPasMPInt32;
+       fRequestedContextSize:TPasMPInt32;
 
        fLastTypingAnimationPhase:TPasLLMInt32;
 
@@ -658,7 +673,6 @@ type { TPasLLMChatControl }
        // Input handling
        procedure SetupInputArea;
        procedure SetupMessageArea;
-       procedure ScanForModels;
        procedure OnComboModelChangeClear;
        procedure OnComboModelChange(aSender:TObject);
        procedure OnMemoInputKeyDown(aSender:TObject;var aKey:Word;{$ifdef FMX}var aKeyChar:WideChar;{$endif}aShift:TShiftState);
@@ -667,6 +681,11 @@ type { TPasLLMChatControl }
        procedure OnButtonClearClick(aSender:TObject);
        procedure OnButtonCopyLastClick(aSender:TObject);
        procedure OnCheckBoxToolsClick(aSender:TObject);
+       procedure OnCheckBoxGPUClick(aSender:TObject);
+{$if defined(LCL) and defined(linux)}
+       procedure OnPhysicalCoresClick(aSender:TObject);
+{$ifend}
+       procedure OnContextSizeChange(aSender:TObject);
        procedure OnTimerOutput(aSender:TObject);
        procedure UpdateInputState;
 
@@ -707,7 +726,7 @@ type { TPasLLMChatControl }
        function DIP(const aValue:{$ifdef FMX}TMarkDownRendererFloat{$else}TMarkDownRendererInt32{$endif}):{$ifdef FMX}TMarkDownRendererFloat{$else}TMarkDownRendererInt32{$endif};
 
 {$ifdef fpc}
-       procedure DoAutoAdjustLayout(const aMode:TLayoutAdjustmentPolicy;const aNewPPI,aOldPPI:Integer);
+       procedure DoAutoAdjustLayout(const aMode:TLayoutAdjustmentPolicy;const aXProportion,aYProportion:Double); override;
 {$else}
 {$ifndef FMX}
       protected
@@ -758,6 +777,7 @@ type { TPasLLMChatControl }
        function GenerateSessionFileName(const aTitle:TPasLLMUTF8String):TPasLLMUTF8String;
        function GetCurrentSessionFileName:TPasLLMUTF8String;
 
+       function AvailableModels:TPasLLMModels;
        procedure PopulateModelCombo;
 
        // Context menu handlers
@@ -874,6 +894,10 @@ type { TPasLLMChatControl }
 procedure Register;
 
 implementation
+
+const MinContextSize=1024;
+      MaxContextSize=1048576;
+      DefaultContextSize=4096;
 
 procedure Register;
 begin
@@ -3264,6 +3288,7 @@ end;
 
 function TPasLLMChatControl.TChatThread.OnInputHook(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String;
 var Input:TPasLLMUTF8String;
+    RequestedSize:TPasLLMInt32;
 begin
 
  fProcessing:=false;
@@ -3289,10 +3314,25 @@ begin
  end;
 
  result:='';
+
+ if not assigned(fChatControl) then begin
+  exit;
+ end;
+
+ // Rebuild at the next prompt, while the old session is idle and the input is still queued.
+ RequestedSize:=TPasMPInterlocked.Read(fChatControl.fRequestedContextSize);
+ if (RequestedSize<>fLoadedContextSize) and (aSender.CurrentPosition<RequestedSize) then begin
+  if TPasMPInterlocked.CompareExchange(fAction,ActionResizeContext,ActionNone)=ActionNone then begin
+   exit;
+  end;
+ end;
+
  while fInputQueue.Dequeue(Input) do begin
   result:=result+Input;
  end;
 
+ // Switch on the inference thread, between the previous answer and the next prompt.
+ ApplyRequestedBackend(aSender.Owner);
  fProcessing:=true;
 
  Synchronize(fChatControl.Process);
@@ -3315,7 +3355,7 @@ begin
  result:=Terminated;
  if not result then begin
   case TPasMPInterlocked.Read(fAction) of
-   ActionNewModel:begin
+   ActionNewModel,ActionResizeContext:begin
     result:=true;
    end;
    ActionNewSession:begin
@@ -3341,7 +3381,7 @@ end;
 function TPasLLMChatControl.TChatThread.OnCheckAbortHook(const aSender:TPasLLMModelInferenceInstance.TChatSession):boolean;
 begin
  case TPasMPInterlocked.Read(fAction) of
-  ActionNewModel:begin
+  ActionNewModel,ActionResizeContext:begin
    result:=true;
   end;
   ActionNewSession:begin
@@ -3594,6 +3634,53 @@ begin
  end;
 end;
 
+procedure TPasLLMChatControl.TChatThread.ApplyRequestedBackend(const aInstance:TPasLLMModelInferenceInstance);
+var Target:TPasLLMBackendType;
+    Control:TPasLLMChatControl;
+begin
+
+ // The UI publishes the next backend without touching the active inference instance.
+ Control:=fChatControl;
+ if Terminated or (not assigned(Control)) then begin
+  exit;
+ end;
+ if TPasMPInterlocked.Read(Control.fGPURequested)<>0 then begin
+  Target:=fGPUBackend;
+ end else begin
+  Target:=TPasLLMBackendType.CPU;
+ end;
+
+ // Keep the current backend and conversation usable if the device cannot be opened.
+ try
+  aInstance.SelectBackend(Target);
+ except
+  on E:Exception do begin
+   fBackendError:=E.Message;
+   TPasMPInterlocked.Write(Control.fGPURequested,ord(aInstance.BackendType<>TPasLLMBackendType.CPU));
+   Synchronize(SynchronizedBackendError);
+  end;
+ end;
+end;
+
+procedure TPasLLMChatControl.TChatThread.SynchronizedBackendError;
+begin
+ if assigned(fChatControl) then begin
+{$ifdef FMX}
+  fChatControl.fCheckBoxGPU.IsChecked:=TPasMPInterlocked.Read(fChatControl.fGPURequested)<>0;
+{$else}
+  fChatControl.fCheckBoxGPU.Checked:=TPasMPInterlocked.Read(fChatControl.fGPURequested)<>0;
+{$endif}
+  ShowMessage('Could not switch the inference backend. '+fBackendError);
+ end;
+end;
+
+procedure TPasLLMChatControl.TChatThread.SynchronizedWorkerPoolError;
+begin
+ if assigned(fChatControl) then begin
+  ShowMessage('Using the default CPU workers for this session. '+fBackendError);
+ end;
+end;
+
 procedure TPasLLMChatControl.TChatThread.SynchronizedSetModelIndex;
 begin
  // Set the model combobox item index from main thread
@@ -3633,22 +3720,59 @@ end;
 
 procedure TPasLLMChatControl.TChatThread.Execute;
 var Index,ModelIndex,Action:TPasLLMInt32;
-    PasMPInstance:TPasMP;
+    PasMPInstance,OwnedWorkerPool:TPasMP;
     PasLLMInstance:TPasLLM;
     PasLLMModel:TPasLLMModel;
     PasLLMModelInferenceInstance:TPasLLMModelInferenceInstance;
     Path,ModelFileName,ModelInfo:TPasLLMUTF8String;
     First:Boolean;
+    Options:TPasLLMApplicationOptions;
+    SavedConversation:TPasJSONItemObject;
 begin
- Path:=IncludeTrailingPathDelimiter(IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+'models');
+ SavedConversation:=nil;
+ Path:=IncludeTrailingPathDelimiter(fChatControl.fModelDirectory);
 
  fProcessing:=false;
- PasMPInstance:=TPasMP.CreateGlobalInstance;
  fActiveModel:=-1;
  fModel:=0;
  TPasMPInterlocked.Write(fAction,ActionNone);
- PasLLMInstance:=TPasLLM.Create(PasMPInstance);
+ OwnedWorkerPool:=nil;
+ PasLLMInstance:=nil;
  try
+
+  // Acquire the pool on the inference thread so its CPU allowance applies to its workers.
+  Options:=fChatControl.fDeviceOptions;
+  try
+   PasMPInstance:=Options.AcquireWorkerPool(OwnedWorkerPool);
+  except
+   on E:Exception do begin
+    fBackendError:=E.Message;
+    Synchronize(SynchronizedWorkerPoolError);
+    PasMPInstance:=TPasMP.CreateGlobalInstance;
+   end;
+  end;
+  PasLLMInstance:=TPasLLM.Create(PasMPInstance);
+
+  // Choose the platform GPU when the environment did not specify one.
+  if SameText(Trim(Options.Backend),'metal') then begin
+   fGPUBackend:=TPasLLMBackendType.Metal;
+   Options.Backend:='cpu';
+  end else if SameText(Trim(Options.Backend),'vulkan') then begin
+   fGPUBackend:=TPasLLMBackendType.Vulkan;
+   Options.Backend:='cpu';
+  end else begin
+{$if defined(darwin) or defined(macos)}
+   fGPUBackend:=TPasLLMBackendType.Metal;
+{$else}
+   fGPUBackend:=TPasLLMBackendType.Vulkan;
+{$ifend}
+  end;
+
+  // A manual enable after starting with zero device layers offloads the whole model.
+  if StrToIntDef(Trim(Options.DeviceLayers),-1)=0 then begin
+   Options.DeviceLayers:='all';
+  end;
+  Options.Apply(PasLLMInstance);
 
   repeat
 
@@ -3717,11 +3841,12 @@ begin
     ModelFileName:='';
    end;
 
-   ModelFileName:=Path+ModelFileName;
+   ModelFileName:=PasLLMResolveModelSource(Path,ModelFileName);
 
-   if (Length(ModelFileName)>0) and FileExists(ModelFileName) then begin
+   if (fActiveModel>=0) and (fActiveModel<length(fChatControl.fModels)) and PasLLMModelSourceExists(ModelFileName) then begin
 
-    PasLLMModel:=TPasLLMModel.Create(PasLLMInstance,ModelFileName,4096);
+    fLoadedContextSize:=TPasMPInterlocked.Read(fChatControl.fRequestedContextSize);
+    PasLLMModel:=TPasLLMModel.Create(PasLLMInstance,ModelFileName,fLoadedContextSize);
     try
 
      // Optional configuration
@@ -3730,6 +3855,8 @@ begin
 
      PasLLMModelInferenceInstance:=TPasLLMModelInferenceInstance.Create(PasLLMModel);
      try
+      // Apply the selected device before replaying or creating a conversation.
+      ApplyRequestedBackend(PasLLMModelInferenceInstance);
 
       repeat
 
@@ -3747,6 +3874,7 @@ begin
         AddDefaultTools;
 
         fChatSession.OnInput:=OnInputHook;
+        fChatSession.UseMarkdownThinkTags:=true;
         fChatSession.OnOutput:=OnOutputHook;
         fChatSession.OnCheckTerminated:=OnCheckTerminatedHook;
         fChatSession.OnCheckAbort:=OnCheckAbortHook;
@@ -3755,6 +3883,12 @@ begin
 
         // Handle actions
         case Action of
+         ActionResizeContext:begin
+          fChatSession.LoadSessionContentFromJSONObject(SavedConversation);
+          FreeAndNil(SavedConversation);
+          // The queued prompt can proceed as soon as replay finishes.
+          fEvent.SetEvent;
+         end;
          ActionNewSession:begin
           // Start fresh session
           fChatSession.Reset;
@@ -3802,6 +3936,12 @@ begin
          end;
         until Terminated;
 
+        if TPasMPInterlocked.Read(fAction)=ActionResizeContext then begin
+         FreeAndNil(SavedConversation);
+         SavedConversation:=fChatSession.SaveToJSONObject;
+         SavedConversation.Properties['state']:=TPasJSONItemString.Create('user_input');
+        end;
+
        finally
         FreeAndNil(fChatSession);
         Synchronize(SetSessionFromThread);
@@ -3810,9 +3950,12 @@ begin
        Action:=TPasMPInterlocked.Read(fAction);
        case Action of
         ActionNewSession:begin
+         if fLoadedContextSize<>TPasMPInterlocked.Read(fChatControl.fRequestedContextSize) then begin
+          break;
+         end;
          First:=true;
         end;
-        ActionNewModel,ActionLoadSession:begin
+        ActionNewModel,ActionLoadSession,ActionResizeContext:begin
          break;
         end;
         else begin
@@ -3840,7 +3983,9 @@ begin
   fActionDoneEvent.SetEvent; // Signal that action is complete
 
  finally
+  FreeAndNil(SavedConversation);
   FreeAndNil(PasLLMInstance);
+  FreeAndNil(OwnedWorkerPool);
  end;
 end;
 
@@ -4012,6 +4157,7 @@ end;
 { TPasLLMChatControl }
 
 constructor TPasLLMChatControl.Create(aOwner:TComponent);
+var Settings:TIniFile;
 begin
 
  inherited Create(aOwner);
@@ -4100,6 +4246,21 @@ begin
 {$endif}
 
  fToolsEnabled:=false;
+
+ fDeviceOptions:=TPasLLMApplicationOptions.FromEnvironment;
+ Settings:=TIniFile.Create(fStorageDirectory+'settings.ini');
+ try
+{$if defined(LCL) and defined(linux)}
+  fDeviceOptions.CPUCores:=Settings.ReadString('Chat','CPUCores',fDeviceOptions.CPUCores);
+{$ifend}
+  fRequestedContextSize:=EnsureRange(Settings.ReadInteger('Chat','ContextWindowSize',DefaultContextSize),MinContextSize,MaxContextSize);
+ finally
+  FreeAndNil(Settings);
+ end;
+
+ // Seed the checkbox from the same environment options used by the command line.
+ fGPURequested:=ord((SameText(Trim(fDeviceOptions.Backend),'vulkan') or SameText(Trim(fDeviceOptions.Backend),'metal')) and
+                    (StrToIntDef(Trim(fDeviceOptions.DeviceLayers),-1)<>0));
 
  // Set up input area
  SetupInputArea;
@@ -4291,6 +4452,10 @@ end;
 procedure TPasLLMChatControl.SetupInputArea;
 var ButtonWidth,ButtonHeight:TPasLLMInt32;
     Models:TPasLLMModels;
+    ContextLabel:TLabel;
+{$if defined(LCL) and defined(linux)}
+    PhysicalCores:TCheckBox;
+{$ifend}
 begin
 
  ButtonWidth:=80;
@@ -4313,6 +4478,7 @@ begin
  fPanelInput:=TPanel.Create(Self);
  fPanelInput.Parent:=Self;
  fPanelInput.Align:=TAlignLayout.Bottom;
+ fPanelInput.Height:=9*ButtonHeight;
 {$else}
  fPanelInput:=TPanel.Create(Self);
  fPanelInput.Parent:=Self;
@@ -4327,7 +4493,7 @@ begin
  fPanelInput.AutoSize:=true;
 {$else}
  fPanelInput.Align:=TAlign.alBottom;
- fPanelInput.Height:=200;
+ fPanelInput.Height:=DIP(250);
  fPanelInput.AutoSize:=true;
 {$endif}
 {$endif}
@@ -4365,6 +4531,7 @@ begin
  fPanelButtons:=TPanel.Create(fPanelInput);
  fPanelButtons.Parent:=fPanelInput;
  fPanelButtons.Align:=TAlignLayout.Right;
+ fPanelButtons.Width:=DIP(144);
 
  fGridPanelLayout:=TGridPanelLayout.Create(fPanelButtons);
  fGridPanelLayout.Parent:=fPanelButtons;
@@ -4374,17 +4541,11 @@ begin
   fGridPanelLayout.ColumnCollection.Clear;
   fGridPanelLayout.RowCollection.Clear;
   fGridPanelLayout.ColumnCollection.Add;
-  fGridPanelLayout.RowCollection.Add;
-  fGridPanelLayout.RowCollection.Add;
-  fGridPanelLayout.RowCollection.Add;
-  fGridPanelLayout.RowCollection.Add;
-  fGridPanelLayout.RowCollection.Add;
   fGridPanelLayout.ColumnCollection[0].Value:=100.0;
-  fGridPanelLayout.RowCollection[0].Value:=20;
-  fGridPanelLayout.RowCollection[1].Value:=20;
-  fGridPanelLayout.RowCollection[2].Value:=20;
-  fGridPanelLayout.RowCollection[3].Value:=20;
-  fGridPanelLayout.RowCollection[4].Value:=20;
+  while fGridPanelLayout.RowCollection.Count<8 do begin
+   fGridPanelLayout.RowCollection.Add;
+   fGridPanelLayout.RowCollection[fGridPanelLayout.RowCollection.Count-1].Value:=100.0/8;
+  end;
  finally
   fGridPanelLayout.EndUpdate;
  end;
@@ -4412,6 +4573,7 @@ begin
 {$endif}
  fPanelButtons.BevelInner:=TPanelBevel.bvNone;
  fPanelButtons.BevelOuter:=TPanelBevel.bvLowered;
+ fPanelButtons.Constraints.MinWidth:=DIP(144);
  fPanelButtons.AutoSize:=true;
 {$endif}
 
@@ -4433,11 +4595,13 @@ begin
  fButtonSend.BorderSpacing.Right:=DIP(4);
  fButtonSend.BorderSpacing.Top:=DIP(4);
  fButtonSend.BorderSpacing.Bottom:=DIP(4);
+ fButtonSend.AnchorSide[akLeft].Side:=asrLeft;
+ fButtonSend.AnchorSide[akLeft].Control:=fPanelButtons;
  fButtonSend.AnchorSide[akRight].Side:=asrRight;
  fButtonSend.AnchorSide[akRight].Control:=fPanelButtons;
  fButtonSend.AnchorSide[akTop].Side:=asrTop;
  fButtonSend.AnchorSide[akTop].Control:=fPanelButtons;
- fButtonSend.Anchors:=[akTop,akRight];
+ fButtonSend.Anchors:=[akTop,akLeft,akRight];
 {$else}
  fButtonSend.Align:=TAlign.alTop;
 {$endif}
@@ -4463,11 +4627,13 @@ begin
  fButtonStop.BorderSpacing.Right:=DIP(4);
  fButtonStop.BorderSpacing.Top:=DIP(4);
  fButtonStop.BorderSpacing.Bottom:=DIP(4);
+ fButtonStop.AnchorSide[akLeft].Side:=asrLeft;
+ fButtonStop.AnchorSide[akLeft].Control:=fPanelButtons;
  fButtonStop.AnchorSide[akRight].Side:=asrRight;
  fButtonStop.AnchorSide[akRight].Control:=fPanelButtons;
  fButtonStop.AnchorSide[akTop].Side:=asrBottom;
  fButtonStop.AnchorSide[akTop].Control:=fButtonSend;
- fButtonStop.Anchors:=[akTop,akRight];
+ fButtonStop.Anchors:=[akTop,akLeft,akRight];
 {$else}
  fButtonStop.Align:=TAlign.alTop;
 {$endif}
@@ -4492,11 +4658,13 @@ begin
  fButtonClear.BorderSpacing.Right:=DIP(4);
  fButtonClear.BorderSpacing.Top:=DIP(4);
  fButtonClear.BorderSpacing.Bottom:=DIP(4);
+ fButtonClear.AnchorSide[akLeft].Side:=asrLeft;
+ fButtonClear.AnchorSide[akLeft].Control:=fPanelButtons;
  fButtonClear.AnchorSide[akRight].Side:=asrRight;
  fButtonClear.AnchorSide[akRight].Control:=fPanelButtons;
  fButtonClear.AnchorSide[akTop].Side:=asrBottom;
  fButtonClear.AnchorSide[akTop].Control:=fButtonStop;
- fButtonClear.Anchors:=[akTop,akRight];
+ fButtonClear.Anchors:=[akTop,akLeft,akRight];
 {$else}
  fButtonClear.Align:=TAlign.alTop;
 {$endif}
@@ -4520,11 +4688,13 @@ begin
  fButtonCopyLast.BorderSpacing.Right:=DIP(4);
  fButtonCopyLast.BorderSpacing.Top:=DIP(4);
  fButtonCopyLast.BorderSpacing.Bottom:=DIP(4);
+ fButtonCopyLast.AnchorSide[akLeft].Side:=asrLeft;
+ fButtonCopyLast.AnchorSide[akLeft].Control:=fPanelButtons;
  fButtonCopyLast.AnchorSide[akRight].Side:=asrRight;
  fButtonCopyLast.AnchorSide[akRight].Control:=fPanelButtons;
  fButtonCopyLast.AnchorSide[akTop].Side:=asrBottom;
  fButtonCopyLast.AnchorSide[akTop].Control:=fButtonClear;
- fButtonCopyLast.Anchors:=[akTop,akRight];
+ fButtonCopyLast.Anchors:=[akTop,akLeft,akRight];
 {$else}
  fButtonCopyLast.Align:=TAlign.alTop;
 {$endif}
@@ -4566,6 +4736,99 @@ begin
 {$else}
  fCheckBoxTools.Checked:=fToolsEnabled;
 {$endif}
+
+ // Place the inference device switch directly below Tools in every widgetset.
+{$ifdef FMX}
+ fCheckBoxGPU:=TCheckBox.Create(fGridPanelLayout);
+ fCheckBoxGPU.Parent:=fGridPanelLayout;
+ fCheckBoxGPU.Align:=TAlignLayout.Client;
+ fCheckBoxGPU.Text:='GPU';
+ fCheckBoxGPU.IsChecked:=fGPURequested<>0;
+ fCheckBoxGPU.OnChange:=OnCheckBoxGPUClick;
+{$else}
+ fCheckBoxGPU:=TCheckBox.Create(fPanelButtons);
+ fCheckBoxGPU.Parent:=fPanelButtons;
+ fCheckBoxGPU.Width:=DIP(ButtonWidth);
+ fCheckBoxGPU.Height:=DIP(ButtonHeight);
+{$ifdef fpc}
+ fCheckBoxGPU.BorderSpacing.Assign(fCheckBoxTools.BorderSpacing);
+ fCheckBoxGPU.AnchorSide[akLeft].Control:=fPanelButtons;
+ fCheckBoxGPU.AnchorSide[akRight].Control:=fPanelButtons;
+ fCheckBoxGPU.AnchorSide[akRight].Side:=asrRight;
+ fCheckBoxGPU.AnchorSide[akTop].Control:=fCheckBoxTools;
+ fCheckBoxGPU.AnchorSide[akTop].Side:=asrBottom;
+ fCheckBoxGPU.Anchors:=[akTop,akLeft,akRight];
+{$else}
+ fCheckBoxGPU.Top:=fCheckBoxTools.Top+fCheckBoxTools.Height;
+ fCheckBoxGPU.Align:=TAlign.alTop;
+{$endif}
+ fCheckBoxGPU.Caption:='GPU';
+ fCheckBoxGPU.Checked:=fGPURequested<>0;
+ fCheckBoxGPU.OnClick:=OnCheckBoxGPUClick;
+{$endif}
+
+ // The model allocates the token cache when it opens.
+ ContextLabel:=TLabel.Create(Self);
+{$ifdef FMX}
+ ContextLabel.Parent:=fGridPanelLayout;
+ ContextLabel.Align:=TAlignLayout.Client;
+ ContextLabel.Text:='Context Window Size';
+ fContextSizeEdit:=TSpinBox.Create(Self);
+ fContextSizeEdit.Parent:=fGridPanelLayout;
+ fContextSizeEdit.Align:=TAlignLayout.Client;
+ fContextSizeEdit.ValueType:=TNumValueType.Integer;
+ fContextSizeEdit.Max:=MaxContextSize;
+ fContextSizeEdit.Min:=MinContextSize;
+{$else}
+ ContextLabel.Parent:=fPanelButtons;
+ ContextLabel.Caption:='Context Window Size';
+ fContextSizeEdit:=TSpinEdit.Create(Self);
+ fContextSizeEdit.Parent:=fPanelButtons;
+ fContextSizeEdit.MaxValue:=MaxContextSize;
+ fContextSizeEdit.MinValue:=MinContextSize;
+ ContextLabel.FocusControl:=fContextSizeEdit;
+{$ifdef fpc}
+ ContextLabel.AnchorSide[akLeft].Control:=fCheckBoxGPU;
+ ContextLabel.AnchorSide[akTop].Control:=fCheckBoxGPU;
+ ContextLabel.AnchorSide[akTop].Side:=asrBottom;
+ ContextLabel.BorderSpacing.Top:=DIP(4);
+
+ fContextSizeEdit.AnchorSide[akLeft].Control:=ContextLabel;
+ fContextSizeEdit.AnchorSide[akRight].Control:=fPanelButtons;
+ fContextSizeEdit.AnchorSide[akRight].Side:=asrRight;
+ fContextSizeEdit.AnchorSide[akTop].Control:=ContextLabel;
+ fContextSizeEdit.AnchorSide[akTop].Side:=asrBottom;
+ fContextSizeEdit.Anchors:=[akLeft,akTop,akRight];
+ fContextSizeEdit.BorderSpacing.Around:=DIP(4);
+{$else}
+ ContextLabel.Top:=fCheckBoxGPU.Top+fCheckBoxGPU.Height;
+ ContextLabel.Align:=alTop;
+ fContextSizeEdit.Top:=ContextLabel.Top+ContextLabel.Height;
+ fContextSizeEdit.Align:=alTop;
+{$endif}
+{$endif}
+ fContextSizeEdit.Name:='ContextWindowSize';
+ fContextSizeEdit.Increment:=1024;
+ fContextSizeEdit.Value:=fRequestedContextSize;
+ fContextSizeEdit.Hint:='Tokens. Applies on the next prompt if the history fits, or when opening a chat.';
+ fContextSizeEdit.ShowHint:=true;
+ fContextSizeEdit.OnChange:=OnContextSizeChange;
+ fContextSizeEdit.OnExit:=OnContextSizeChange;
+
+{$if defined(LCL) and defined(linux)}
+ // Store the choice for the next worker pool when the desktop application starts again.
+ PhysicalCores:=TCheckBox.Create(fPanelButtons);
+ PhysicalCores.Parent:=fPanelButtons;
+ PhysicalCores.Caption:='&Physical CPU cores (next start)';
+ PhysicalCores.AutoSize:=true;
+ PhysicalCores.AnchorSide[akLeft].Control:=fPanelButtons;
+ PhysicalCores.AnchorSide[akTop].Control:=fContextSizeEdit;
+ PhysicalCores.AnchorSide[akTop].Side:=asrBottom;
+ PhysicalCores.Anchors:=[akTop,akLeft];
+ PhysicalCores.BorderSpacing.Around:=DIP(4);
+ PhysicalCores.Checked:=SameText(Trim(fDeviceOptions.CPUCores),'physical');
+ PhysicalCores.OnClick:=OnPhysicalCoresClick;
+{$ifend}
 
  // Input memo
 {$ifdef FMX}
@@ -4743,86 +5006,36 @@ begin
 
 end;
 
-procedure TPasLLMChatControl.ScanForModels;
-var Index,Count:TPasLLMInt32;
-    SearchRec:TSearchRec;
-    ModelFileName:TPasLLMUTF8String;
-    Model:PModel;
-    TemporaryModel:TModel;
+function TPasLLMChatControl.AvailableModels:TPasLLMModels;
 begin
- fModels:=nil;
- Count:=0;
- if FindFirst(fModelDirectory+'*.safetensors',faAnyFile,SearchRec)=0 then begin
-  try
-   repeat
-    ModelFileName:=SearchRec.Name;
-    if length(fModels)<=Count then begin
-     SetLength(fModels,(Count+1)+((Count+2) shr 1)); // Increase size by 50% to avoid frequent reallocations
-    end;
-    Model:=@fModels[Count];
-    Model^.FileName:=ModelFileName;
-    inc(Count);
-   until FindNext(SearchRec)<>0;
-   FindClose(SearchRec);
-  finally
-   // Ensure the array is exactly the right size
-   SetLength(fModels,Count);
-  end;
- end;
-
- // Sort the models by file name
- if Count>1 then begin
-  Index:=0;
-  while (Index+1)<Count do begin
-   if fModels[Index].FileName>fModels[Index+1].FileName then begin
-    // Swap the models
-    TemporaryModel:=fModels[Index];
-    fModels[Index]:=fModels[Index+1];
-    fModels[Index+1]:=TemporaryModel;
-    if Index>0 then begin
-     dec(Index);
-    end else begin
-     inc(Index);
-    end;
-   end else begin
-    inc(Index);
-   end;
-  end;
- end;
+ result:=PasLLMModelSources(fModelDirectory);
 end;
 
 procedure TPasLLMChatControl.PopulateModelCombo;
 var Index:TPasLLMInt32;
-    ModelFileName:TPasLLMUTF8String;
     Models:TPasLLMModels;
 begin
  fComboBoxModel.Items.BeginUpdate;
  try
   fComboBoxModel.Clear;
 
-  // First try OnRequestModelList event if assigned
+  // Keep the worker's model index and the visible list in the same order.
+  Models:=nil;
   if assigned(fOnRequestModelList) then begin
-   Models:=nil;
-   fOnRequestModelList(Self,Models);
-   if length(Models)>0 then begin
-    for Index:=0 to length(Models)-1 do begin
-     if length(Models[Index])>0 then begin
-      fComboBoxModel.Items.Add(Models[Index]);
-     end;
-    end;
-   end;
+   fOnRequestModelList(self,Models);
+  end;
+  if length(Models)=0 then begin
+   Models:=AvailableModels;
   end;
 
-  // If no models from event, scan for local models
-  if fComboBoxModel.Items.Count=0 then begin
-   ScanForModels;
-   for Index:=0 to length(fModels)-1 do begin
-    ModelFileName:=fModels[Index].FileName;
-    if length(ModelFileName)>0 then begin
-     fComboBoxModel.Items.Add(ModelFileName);
-    end;
+  SetLength(fModels,length(Models));
+  for Index:=0 to length(Models)-1 do begin
+   if length(Models[Index])>0 then begin
+    fModels[fComboBoxModel.Items.Count].FileName:=Models[Index];
+    fComboBoxModel.Items.Add(Models[Index]);
    end;
   end;
+  SetLength(fModels,fComboBoxModel.Items.Count);
  finally
   fComboBoxModel.Items.EndUpdate;
  end;
@@ -4856,11 +5069,13 @@ end;
 {$endif}
 
 {$ifdef fpc}
-procedure TPasLLMChatControl.DoAutoAdjustLayout(const aMode:TLayoutAdjustmentPolicy;const aNewPPI,aOldPPI:Integer);
+procedure TPasLLMChatControl.DoAutoAdjustLayout(const aMode:TLayoutAdjustmentPolicy;const aXProportion,aYProportion:Double);
+var PPI:TPasLLMInt32;
 begin
- inherited DoAutoAdjustLayout(aMode,aNewPPI,aOldPPI);
- if (aOldPPI<>0) and (aNewPPI<>aOldPPI) then begin
-  fPPI:=aNewPPI;
+ inherited DoAutoAdjustLayout(aMode,aXProportion,aYProportion);
+ PPI:=GetCurrentPPI;
+ if (fPPI<>PPI) and assigned(fPanelInput) then begin
+  fPPI:=PPI;
   CalculateLayout;
   Invalidate;
  end;
@@ -5232,6 +5447,7 @@ begin
  end;
 
  // Add to history
+ OnContextSizeChange(fContextSizeEdit);
  AddToPromptHistory(Prompt);
  fHistoryIndex:=-1;
 
@@ -5291,6 +5507,53 @@ begin
  CopyLastAssistantMessage;
 end;
 
+procedure TPasLLMChatControl.OnContextSizeChange(aSender:TObject);
+var Size:TPasLLMInt32;
+    Settings:TIniFile;
+begin
+
+ Size:=EnsureRange({$ifdef FMX}round(fContextSizeEdit.Value){$else}fContextSizeEdit.Value{$endif},MinContextSize,MaxContextSize);
+ if TPasMPInterlocked.Exchange(fRequestedContextSize,Size)=Size then begin
+  exit;
+ end;
+
+ Settings:=TIniFile.Create(fStorageDirectory+'settings.ini');
+ try
+  Settings.WriteInteger('Chat','ContextWindowSize',Size);
+ finally
+  FreeAndNil(Settings);
+ end;
+
+end;
+
+{$if defined(LCL) and defined(linux)}
+procedure TPasLLMChatControl.OnPhysicalCoresClick(aSender:TObject);
+var Settings:TIniFile;
+begin
+
+ Settings:=TIniFile.Create(fStorageDirectory+'settings.ini');
+ try
+  if TCheckBox(aSender).Checked then begin
+   Settings.WriteString('Chat','CPUCores','physical');
+  end else begin
+   Settings.WriteString('Chat','CPUCores','default');
+  end;
+ finally
+  FreeAndNil(Settings);
+ end;
+
+end;
+{$ifend}
+
+procedure TPasLLMChatControl.OnCheckBoxGPUClick(aSender:TObject);
+begin
+{$ifdef FMX}
+ TPasMPInterlocked.Write(fGPURequested,ord(fCheckBoxGPU.IsChecked));
+{$else}
+ TPasMPInterlocked.Write(fGPURequested,ord(fCheckBoxGPU.Checked));
+{$endif}
+end;
+
 procedure TPasLLMChatControl.OnCheckBoxToolsClick(aSender:TObject);
 begin
 {$ifdef FMX}
@@ -5331,6 +5594,8 @@ begin
  fButtonSend.Enabled:=not fIsWorking;
  fButtonStop.Enabled:=fIsWorking;
  fComboBoxModel.Enabled:=not fIsWorking;
+ fCheckBoxGPU.Enabled:=not fIsWorking;
+ fContextSizeEdit.Enabled:=not fIsWorking;
  fMemoInput.Enabled:=not fIsWorking;
 
 {$ifdef FMX}
@@ -5516,7 +5781,7 @@ var Role:TChatRole;
 begin
 
  Role:=StringToRole(aMessage.Role);
- MessageIndex:=AddMessage(Role,aMessage.Content);
+ MessageIndex:=AddMessage(Role,aMessage.MarkdownContent);
 
  if Role=TChatRole.Assistant then begin
   fCurrentStreamingIndex:=MessageIndex;
@@ -5543,6 +5808,8 @@ begin
    end;
    fIsWorking:=false;
    fCurrentStreamingIndex:=-1;
+  end;
+  else begin
   end;
  end;
 
@@ -6179,7 +6446,7 @@ begin
        // Rebuild UI messages from session messages
        for Index:=0 to fSession.Messages.Count-1 do begin
         ChatRole:=StringToRole(fSession.Messages[Index].Role);
-        AddMessage(ChatRole,fSession.Messages[Index].Content);
+        AddMessage(ChatRole,fSession.Messages[Index].MarkdownContent);
        end;
 
        // Recalculate layout and scroll to bottom

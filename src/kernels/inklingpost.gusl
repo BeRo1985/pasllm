@@ -1,0 +1,42 @@
+// Each lane filters one output channel and keeps its raw inputs in a circular history.
+import roundoff;
+
+buffer float data[];
+buffer readonly float weights[];
+buffer float history[];
+push uint width;
+push uint taps;
+push uint position;
+push float scale;
+push float scaleLow;
+
+kernel(256) precise void main() {
+  for (uint channel = globalID.x; channel < width; channel += groupCount.x * 256u) {
+    uint slot = position % taps;
+    float sample = data[channel];
+    history[(slot * width) + channel] = sample;
+
+    float sum = sample;
+    float correction = 0.0;
+    for (uint tap = 0u; tap < min(taps, position + 1u); tap++) {
+      if (tap != 0u) {
+        sample = history[(slot * width) + channel];
+      }
+      float weight = weights[(channel * taps) + ((taps - 1u) - tap)];
+      float product = sample * weight;
+      float next = sum + product;
+
+      // Recover the low part of each product and addition before rounding the filtered row.
+      correction += productError(sample, weight, product) + sumError(sum, product, next);
+      sum = next;
+
+      if (slot == 0u) {
+        slot = taps;
+      }
+      slot--;
+    }
+
+    float scaled = sum * scale;
+    data[channel] = scaled + ((productError(sum, scale, scaled) + correction * scale) + sum * scaleLow);
+  }
+}

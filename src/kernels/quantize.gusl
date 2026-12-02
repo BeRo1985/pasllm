@@ -1,0 +1,139 @@
+// The rows of a float tensor quantized, one invocation for each group of 32 values, in the format of the spec
+// constant:
+// 0 Q80: the largest magnitude over 127 is the scale, the values divided by it and rounded to the nearest even integer,
+//   the scale stored as a half after them; groups whose scale is below 1e-6 become zero. 34 bytes per group.
+// 1 F8 E5M2: each value on its own, rounded like the CPU does it. 32 bytes per group.
+import rows;
+
+buffer readonly float x[];
+buffer writeonly int8 q[];
+push uint count;
+push uint rows;
+push uint xOffset;
+push uint xCount1;
+push uint xCount2;
+push uint xStride1;
+push uint xStride2;
+push uint xStride3;
+push uint qOffset;
+push uint qCount1;
+push uint qCount2;
+push uint qStride1;
+push uint qStride2;
+push uint qStride3;
+spec uint format = 0;
+
+// A float as fp8 E5M2: NaN stays NaN, magnitudes from 61440 on become infinity, the mantissa is rounded to two bits
+// with ties up when anything below the cut is set, subnormals included
+uint toFP8E5M2(float value) {
+  uint bits = floatBitsToUint(value);
+  uint result = (bits >> 24) & 0x80u;
+  if (((bits & 0x7f800000u) == 0x7f800000u) && ((bits & 0x7fffffu) != 0u)) {
+    return result | 0x7eu;
+  }
+  if (abs(value) >= 61440.0) {
+    return result | 0x7cu;
+  }
+  int exponent = int((bits >> 23) & 0xffu) - 112;
+  if ((bits == 0u) || (exponent < -2)) {
+    return result;
+  }
+  uint mantissa = bits & 0x7fffffu;
+  uint denormal = 0u;
+  uint roundUp = 0u;
+  if (exponent <= 0) {
+    denormal = 1u;
+    uint offset = uint(1 - exponent);
+    if ((mantissa & ((1u << offset) - 1u)) != 0u) {
+      roundUp = 1u;
+    }
+    mantissa = (mantissa | 0x800000u) >> offset;
+  }
+  if ((mantissa & 0x2fffffu) != 0u) {
+    roundUp = 1u;
+  }
+
+  // Round to nearest, breaking ties toward an even mantissa.
+  if (((mantissa & 0x100000u) != 0u) && (roundUp != 0u)) {
+    mantissa += 0x200000u;
+    if ((mantissa & 0x800000u) != 0u) {
+      mantissa = 0u;
+      exponent += 1;
+    }
+  }
+
+  // Restore the exponent field for a normal FP8 value.
+  if (denormal == 0u) {
+    result = result | (uint(exponent) << 2);
+  }
+  return result | (mantissa >> 21);
+}
+
+// An FP32 division can round onto a half integer on either side of the true quotient.
+int quantizeQ80(float value, float scale) {
+  float magnitude = abs(value / scale);
+  uint lower = uint(magnitude);
+  float midpoint = float(lower) + 0.5;
+  if (abs(magnitude - midpoint) > 0.00003125) {
+    return int(roundEven(value / scale));
+  }
+
+  // Near a half integer, compare 2*abs(value) with (2*lower+1)*scale using exact significands.
+  uint inputBits = floatBitsToUint(abs(value));
+  uint scaleBits = floatBitsToUint(scale);
+  if (((inputBits >> 23) + 1u) < (scaleBits >> 23)) {
+    return 0;
+  }
+  uint shift = ((inputBits >> 23) + 1u) - (scaleBits >> 23);
+  uint inputMantissa = (inputBits & 0x7fffffu) | 0x800000u;
+  uint scaleMantissa = (scaleBits & 0x7fffffu) | 0x800000u;
+  uint left = inputMantissa << shift;
+  uint right = ((2u * lower) + 1u) * scaleMantissa;
+  if ((left > right) || ((left == right) && ((lower & 1u) != 0u))) {
+    lower++;
+  }
+
+  // Restore the sign after the unsigned midpoint comparison.
+  if (value < 0.0) {
+    return -int(lower);
+  }
+  return int(lower);
+}
+
+kernel(64) void main() {
+  uint groups = count / 32u;
+  uint group = globalID.x;
+  if (group >= groups) {
+    return;
+  }
+
+  // Quantize each activation row assigned to the workgroup.
+  for (uint row = groupID.y; row < rows; row += groupCount.y) {
+    uint xBase = xOffset + rowOffset(row, xCount1, xCount2, xStride1, xStride2, xStride3) + (group * 32u);
+    if (format == 1u) {
+      uint fBase = qOffset + rowOffset(row, qCount1, qCount2, qStride1, qStride2, qStride3) + (group * 32u);
+      for (uint i = 0u; i < 32u; i++) {
+        q[fBase + i] = int(toFP8E5M2(x[xBase + i]));
+      }
+    } else {
+      uint qBase = qOffset + rowOffset(row, qCount1, qCount2, qStride1, qStride2, qStride3) + (group * 34u);
+      float largest = 0.0;
+      for (uint i = 0u; i < 32u; i++) {
+        largest = max(largest, abs(x[xBase + i]));
+      }
+      float scale = largest * uintBitsToFloat(0x3c010204u);
+      if (scale < 0.000001) {
+        for (uint i = 0u; i < 34u; i++) {
+          q[qBase + i] = 0;
+        }
+      } else {
+        for (uint i = 0u; i < 32u; i++) {
+          q[qBase + i] = quantizeQ80(x[xBase + i], scale);
+        }
+        uint bits = packHalf2x16(vec2(scale, 0.0));
+        q[qBase + 32u] = int(bits & 0xffu);
+        q[qBase + 33u] = int((bits >> 8) & 0xffu);
+      }
+    }
+  }
+}

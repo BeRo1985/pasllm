@@ -1,0 +1,39 @@
+// Snake or residual addition on channel-first activations.
+buffer readonly uint source[];
+buffer readonly uint skipValues[];
+buffer readonly float alpha[];
+buffer readonly float inverseBeta[];
+buffer writeonly float target[];
+push uint count;
+push uint frames;
+push uint format;
+push uint residual;
+
+float expandWord(uint word, uint i) {
+  if (format == 0u) {
+    return uintBitsToFloat(word);
+  }
+  uint bits = (word >> ((i % 2u) * 16u)) & 65535u;
+  if (format == 1u) {
+    return uintBitsToFloat(bits << 16u);
+  }
+  return unpackHalf2x16(bits).x;
+}
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+    uint index = i;
+    if (format != 0u) {
+      index = i / 2u;
+    }
+    float value = expandWord(source[index], i);
+    if (residual != 0u) {
+      value += expandWord(skipValues[index], i);
+    } else {
+      uint channel = i / frames;
+      float wave = sin(alpha[channel] * value);
+      value += inverseBeta[channel] * (wave * wave);
+    }
+    target[i] = value;
+  }
+}

@@ -1,0 +1,44 @@
+// Multiply two packed expert matrices by shared or separate FP32 vectors.
+import ggufrows;
+buffer readonly vec4 inputs[];
+buffer readonly uint weights[];
+buffer readonly uint secondWeights[];
+buffer writeonly float target[];
+push uint blocks;
+push uint blockBytes;
+push uint firstRow;
+push uint inputOffset;
+push uint rows;
+push uint inputStride;
+push uint weightRow;
+push uint secondWeightRow;
+spec uint fixedBlockBytes = 0;
+spec bool slicedInput = false;
+shared float partials[128];
+
+// Packed rows consume four floats at a time. Each expert starts on a vec4 boundary.
+uint inputBase() {
+  if (slicedInput) {
+    return (inputOffset + (groupID.y * inputStride)) / 4u;
+  }
+  return 0u;
+}
+
+uint weightWord(uint index) {
+  if (groupID.y == 0u) {
+    return weights[index];
+  }
+  return secondWeights[index];
+}
+
+kernel(128) void main() {
+  uint row = groupID.x;
+  uint base = weightRow;
+  if (groupID.y != 0u) {
+    base = secondWeightRow;
+  }
+  float sum = packedRowSum(base + row);
+  if (localIndex == 0u) {
+    target[(firstRow + row) + (groupID.y * rows)] = sum;
+  }
+}

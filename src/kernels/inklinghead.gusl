@@ -1,0 +1,81 @@
+// One workgroup prepares a query, relative, key or value head for attention.
+buffer float projections[];
+buffer readonly float weights[];
+buffer float history[];
+buffer writeonly float cache[];
+spec uint operation = 0u;
+spec bool dynamicTaps = false;
+push uint width;
+push uint offset;
+push uint taps;
+push uint position;
+push uint cacheOffset;
+push uint tapOffset;
+push uint channelStride;
+push uint tapFirst;
+push int tapStride;
+push float scale;
+push float threshold;
+push float tau;
+push float epsilon;
+shared float energy[128];
+
+kernel(128) void main() {
+  uint head = groupID.x;
+  uint lane = localIndex;
+  uint column = (head * width) + lane;
+  uint rowWidth = groupCount.x * width;
+  float value = 0.0;
+
+  if (lane < width) {
+    value = projections[offset + column];
+    if (operation == 0u) {
+      value *= weights[column];
+    } else {
+      // The current projection and the preceding raw rows enter the filter in tap order.
+      uint slot = position % taps;
+      history[(slot * rowWidth) + column] = value;
+      float sum = value;
+      for (uint tap = 0u; tap < min(taps, position + 1u); tap++) {
+        float sample = value;
+        if (tap != 0u) {
+          sample = history[(slot * rowWidth) + column];
+        }
+        uint index = (column * channelStride) + uint(int(tapFirst) + (int(tap) * tapStride));
+        float weight = weights[index];
+        if (dynamicTaps) {
+          weight += projections[(tapOffset + (head * taps)) + tap];
+        }
+        sum += sample * weight;
+        if (slot == 0u) {
+          slot = taps;
+        }
+        slot--;
+      }
+      value = sum * scale;
+    }
+  }
+
+  // Every lane participates in the reduction, including short relative heads.
+  energy[lane] = value * value;
+  barrier();
+  for (uint stride = 64u; stride > 0u; stride /= 2u) {
+    if (lane < stride) {
+      energy[lane] += energy[lane + stride];
+    }
+    barrier();
+  }
+
+  if (lane < width) {
+    if (operation == 2u) {
+      cache[cacheOffset + column] = value / sqrt((energy[0] / float(width)) + epsilon);
+    } else {
+      float factor = tau * min(1.0, threshold / (sqrt(energy[0]) + 0.000001));
+      if (operation == 0u) {
+        projections[offset + column] = value * factor;
+      } else {
+        cache[cacheOffset + column] = value * factor;
+      }
+    }
+  }
+}

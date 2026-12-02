@@ -1,0 +1,30 @@
+// Combine the unnormalized attention outputs using the maximum and the sum of each key tile.
+buffer readonly float tiles[];
+buffer writeonly float y[];
+push uint headDim;
+push uint heads;
+push uint count;
+push uint yOffset;
+push uint yStride;
+
+kernel(128) void main() {
+  uint head = groupID.x;
+  uint column = groupID.y;
+  uint stride = headDim + 2u;
+  uint base = (((column * heads) + head) * count) * stride;
+  for (uint channel = localIndex; channel < headDim; channel += 128u) {
+    float maximum = tiles[base + headDim];
+    for (uint i = 1u; i < count; i++) {
+      maximum = max(maximum, tiles[base + (i * stride) + headDim]);
+    }
+    float sum = 0.0;
+    float total = 0.0;
+    for (uint i = 0u; i < count; i++) {
+      uint tile = base + (i * stride);
+      float weight = exp(tiles[tile + headDim] - maximum);
+      sum += tiles[tile + channel] * weight;
+      total += tiles[tile + headDim + 1u] * weight;
+    }
+    y[yOffset + (column * yStride) + (head * headDim) + channel] = sum / total;
+  }
+}

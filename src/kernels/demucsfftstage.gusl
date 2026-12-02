@@ -1,0 +1,30 @@
+// Each invocation owns one disjoint butterfly pair within a single FFT stage.
+buffer float values[];
+buffer readonly float tables[];
+push uint halfSpan;
+push uint inverse;
+push uint frames;
+
+kernel(256) void main() {
+  uint index = globalID.x;
+  uint offset = index % halfSpan;
+  uint frame = (groupID.z * frames) + groupID.y;
+  uint left = ((frame * 4096u) + ((index - offset) * 2u) + offset) * 2u;
+  uint right = left + (halfSpan * 2u);
+  uint angle = offset * (2048u / halfSpan);
+  float c = tables[4096u + angle];
+  float s = tables[6144u + angle];
+  if (inverse == 0u) {
+    s = -s;
+  }
+  float re = values[right];
+  float im = values[right + 1u];
+  float tr = (c * re) - (s * im);
+  float ti = (s * re) + (c * im);
+  re = values[left];
+  im = values[left + 1u];
+  values[left] = re + tr;
+  values[left + 1u] = im + ti;
+  values[right] = re - tr;
+  values[right + 1u] = im - ti;
+}

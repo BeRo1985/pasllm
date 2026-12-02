@@ -1,0 +1,77 @@
+// Center each partial sum at an observed sample so nearly constant inputs retain their variance.
+buffer readonly float source[];
+buffer writeonly float target[];
+push uint mode;
+push uint frames;
+push uint bins;
+push uint population;
+push uint blocks;
+push uint finish;
+shared float sums[256];
+shared float squares[256];
+
+uint address(uint group, uint index) {
+  if (mode == 1u) {
+    return ((((index / frames) * bins) + group) * frames) + (index % frames);
+  }
+  if (mode == 2u) {
+    return (index * frames) + group;
+  }
+  return index;
+}
+
+kernel(256) void main() {
+  uint group = groupID.y;
+  uint block = groupID.x;
+  uint slot = (group * blocks) + block;
+  uint first = block * 1024u;
+  uint size = min(1024u, population - first);
+  float origin = 0.0;
+  float sum = 0.0;
+  float square = 0.0;
+  if (finish == 0u) {
+    origin = source[address(group, first)];
+    for (uint index = localIndex; index < size; index += 256u) {
+      float delta = source[address(group, first + index)] - origin;
+      sum += delta;
+      square += delta * delta;
+    }
+  } else {
+    size = population;
+    origin = source[(group * blocks) * 2u];
+    for (uint index = localIndex; index < blocks; index += 256u) {
+      uint offset = ((group * blocks) + index) * 2u;
+      float weight = float(min(1024u, population - (index * 1024u)));
+      float delta = source[offset] - origin;
+      sum += delta * weight;
+      square += source[offset + 1u] + ((delta * delta) * weight);
+    }
+  }
+  sums[localIndex] = sum;
+  squares[localIndex] = square;
+  barrier();
+  for (uint span = 128u; span > 0u; span >>= 1) {
+    if (localIndex < span) {
+      sums[localIndex] += sums[localIndex + span];
+      squares[localIndex] += squares[localIndex + span];
+    }
+    barrier();
+  }
+
+  // Finish the mean and variance for this reduction group.
+  if (localIndex == 0u) {
+    float delta = sums[0] / float(size);
+    float moment = max(0.0, squares[0] - (sums[0] * delta));
+    if (finish == 0u) {
+      target[slot * 2u] = origin + delta;
+      target[(slot * 2u) + 1u] = moment;
+    } else {
+      target[group * 2u] = origin + delta;
+      if (mode == 0u) {
+        target[(group * 2u) + 1u] = sqrt(moment / float(size - 1u));
+      } else {
+        target[(group * 2u) + 1u] = 1.0 / sqrt((moment / float(size)) + 0.00001);
+      }
+    }
+  }
+}

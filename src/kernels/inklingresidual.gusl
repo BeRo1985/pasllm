@@ -1,0 +1,142 @@
+// Form the residual, score its normalized sources and mix the input for the expert router.
+import roundoff;
+
+buffer float outputData[];
+buffer readonly float bank[];
+buffer readonly float query[];
+buffer float work[];
+spec uint operation = 0u;
+push uint width;
+push uint blocks;
+push uint residualOffset;
+push uint hasSkip;
+push uint hasMessage;
+push float epsilon;
+shared float partial[128];
+shared float partialLow[128];
+
+// Divide a two-part numerator by a positive two-part denominator and recover the quotient remainder.
+float quotientError(float high, float low, float divisor, float divisorLow, float quotient) {
+  float product = quotient * divisor;
+  return (((high - product) - productError(quotient, divisor, product)) + (low - quotient * divisorLow)) / divisor;
+}
+
+float addWeighted(float previous, float value, float weight, float weightLow) {
+  float product = value * weight;
+  float next = previous + product;
+  return next + ((sumError(previous, product, next) + productError(value, weight, product)) + value * weightLow);
+}
+
+kernel(128) precise void main() {
+  uint lane = localIndex;
+  uint current = 2u * width;
+  uint scores = current + width;
+  uint row = groupID.x;
+
+  if (operation != 2u) {
+    float sum = 0.0;
+    float low = 0.0;
+    for (uint column = lane; column < width; column += 128u) {
+      float value = 0.0;
+      float factor = 0.0;
+      if (operation == 0u) {
+        value = outputData[column];
+        if (hasSkip != 0u) {
+          value += bank[(blocks * width) + column];
+        }
+        outputData[residualOffset + column] = value;
+        factor = value;
+      } else if (operation == 1u) {
+        value = work[current + column];
+        if (row < blocks) {
+          value = bank[(row * width) + column];
+        }
+        factor = query[column];
+      } else {
+        value = work[column];
+        factor = value;
+      }
+
+      float product = value * factor;
+      float next = sum + product;
+      low += productError(value, factor, product) + sumError(sum, product, next);
+      sum = next;
+    }
+
+    partial[lane] = sum;
+    partialLow[lane] = low;
+    barrier();
+    for (uint stride = 64u; stride > 0u; stride /= 2u) {
+      if (lane < stride) {
+        float left = partial[lane];
+        float right = partial[lane + stride];
+        float next = left + right;
+        partialLow[lane] += partialLow[lane + stride] + sumError(left, right, next);
+        partial[lane] = next;
+      }
+      barrier();
+    }
+
+    if (operation != 1u) {
+      // One Newton correction retains the low part of the reciprocal root for the final product.
+      float mean = partial[0] / float(width);
+      float meanLow = quotientError(partial[0], partialLow[0], float(width), 0.0, mean);
+      float variance = mean + epsilon;
+      float varianceLow = meanLow + sumError(mean, epsilon, variance);
+      float scale = 1.0 / sqrt(variance);
+      float square = scale * scale;
+      float check = square * variance;
+      float checkLow = (productError(square, variance, check) + productError(scale, scale, square) * variance) + square * varianceLow;
+      float scaleLow = (0.5 * scale) * ((1.0 - check) - checkLow);
+
+      for (uint column = lane; column < width; column += 128u) {
+        if (operation == 0u) {
+          work[current + column] = addWeighted(0.0, outputData[residualOffset + column], scale, scaleLow);
+        } else {
+          float weighted = scale * query[column];
+          float weightedLow = productError(scale, query[column], weighted) + scaleLow * query[column];
+          outputData[column] = addWeighted(0.0, work[column], weighted, weightedLow);
+        }
+      }
+    } else if (lane == 0u) {
+      float root = sqrt(float(width));
+      float square = root * root;
+      float rootLow = ((float(width) - square) - productError(root, root, square)) / (2.0 * root);
+      float score = partial[0] / root;
+      work[scores + row] = score + quotientError(partial[0], partialLow[0], root, rootLow, score);
+    }
+  } else {
+    // Keep source order in the softmax and the weighted sum.
+    if (lane == 0u) {
+      float peak = work[scores];
+      for (uint source = 1u; source <= blocks; source++) {
+        peak = max(peak, work[scores + source]);
+      }
+      float total = 0.0;
+      float totalLow = 0.0;
+      for (uint source = 0u; source <= blocks; source++) {
+        partial[source] = exp(work[scores + source] - peak);
+        float next = total + partial[source];
+        totalLow += sumError(total, partial[source], next);
+        total = next;
+      }
+      for (uint source = 0u; source <= blocks; source++) {
+        float weight = partial[source] / total;
+        partialLow[source] = quotientError(partial[source], 0.0, total, totalLow, weight);
+        partial[source] = weight;
+      }
+    }
+    barrier();
+
+    for (uint column = globalID.x; column < width; column += groupCount.x * 128u) {
+      float mixed = 0.0;
+      for (uint source = 0u; source < blocks; source++) {
+        mixed = addWeighted(mixed, bank[(source * width) + column], partial[source], partialLow[source]);
+      }
+      work[column] = addWeighted(mixed, work[current + column], partial[blocks], partialLow[blocks]);
+      if (hasMessage != 0u) {
+        work[width + column] = bank[((blocks + hasSkip) * width) + column];
+      }
+    }
+  }
+}

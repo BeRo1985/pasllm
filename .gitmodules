@@ -13,3 +13,12 @@
 [submodule "externals/pinja"]
 	path = externals/pinja
 	url = https://github.com/BeRo1985/pinja.git
+[submodule "externals/rnl"]
+	path = externals/rnl
+	url = https://github.com/BeRo1985/rnl.git
+[submodule "externals/flre"]
+	path = externals/flre
+	url = https://github.com/BeRo1985/flre.git
+[submodule "externals/gusl"]
+	path = externals/gusl
+	url = https://github.com/BeRo1985/gusl.git

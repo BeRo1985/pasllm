@@ -1,0 +1,72 @@
+// Token-major FP32 projection with contiguous reads from both the input and the weight rows.
+buffer readonly float tokens[];
+buffer readonly uint weights[];
+buffer writeonly float target[];
+push uint rows;
+push uint columns;
+push uint depth;
+push uint format;
+shared float inputs[256];
+shared float filters[256];
+
+float weightAt(uint index) {
+  if (format == 0u) {
+    return uintBitsToFloat(weights[index]);
+  }
+
+  // Unpack a half-precision weight from its containing word.
+  if (format == 1u) {
+    uint word = weights[index / 2u] >> ((index % 2u) * 16u);
+    return uintBitsToFloat(word << 16u);
+  }
+  uint group = index / 32u;
+  uint offset = (group * 34u) + (index % 32u);
+  uint bits = (weights[offset / 4u] >> ((offset % 4u) * 8u)) & 255u;
+  int value = int(bits ^ 128u) - 128;
+  uint scale = (group * 17u) + 16u;
+  uint halfBits = weights[scale / 2u] >> ((scale % 2u) * 16u);
+  return float(value) * unpackHalf2x16(halfBits).x;
+}
+
+kernel(256) void main() {
+  uint lane = localIndex % 16u;
+  uint slot = localIndex / 16u;
+  uint token = (groupID.y * 16u) + slot;
+  uint channel = (groupID.x * 16u) + lane;
+  uint filter = (groupID.x * 16u) + slot;
+  float total = 0.0;
+  float blockSum = 0.0;
+  for (uint base = 0u; base < depth; base += 16u) {
+    float value = 0.0;
+    float weight = 0.0;
+    uint element = base + lane;
+    if ((token < rows) && (element < depth)) {
+      value = tokens[(token * depth) + element];
+    }
+    if ((filter < columns) && (element < depth)) {
+      weight = weightAt((filter * depth) + element);
+    }
+    inputs[localIndex] = value;
+    filters[localIndex] = weight;
+    barrier();
+
+    // Bound the serial accumulation depth before adding this tile's dot product.
+    float partial = 0.0;
+    for (uint index = 0u; index < 16u; index++) {
+      partial += inputs[(slot * 16u) + index] * filters[(lane * 16u) + index];
+    }
+
+    // Sum eight tiles before combining the blocks of a long projection.
+    blockSum += partial;
+    if (((base & 127u) == 112u) || ((base + 16u) >= depth)) {
+      total += blockSum;
+      blockSum = 0.0;
+    }
+    barrier();
+  }
+
+  // Store only outputs inside the projection matrix.
+  if ((token < rows) && (channel < columns)) {
+    target[(token * columns) + channel] = total;
+  }
+}

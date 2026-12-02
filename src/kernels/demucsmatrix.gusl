@@ -1,0 +1,53 @@
+// FP32 row-major matrix views, including transposed views and output submatrices.
+buffer readonly float left[];
+buffer readonly float right[];
+buffer readonly float bias[];
+buffer writeonly float target[];
+push uint rows;
+push uint columns;
+push uint depth;
+push uint leftBase;
+push uint leftRow;
+push uint leftInner;
+push uint rightBase;
+push uint rightInner;
+push uint rightColumn;
+push uint targetBase;
+push uint targetRow;
+push uint biasBase;
+push uint useBias;
+shared float tileA[256];
+shared float tileB[256];
+
+kernel(256) void main() {
+  uint x = localIndex % 16u;
+  uint y = localIndex / 16u;
+  uint column = (groupID.x * 16u) + x;
+  uint row = (groupID.y * 16u) + y;
+  float value = 0.0;
+  for (uint start = 0u; start < depth; start += 16u) {
+    float a = 0.0;
+    float b = 0.0;
+    if ((row < rows) && ((start + x) < depth)) {
+      a = left[leftBase + (row * leftRow) + ((start + x) * leftInner)];
+    }
+    if ((column < columns) && ((start + y) < depth)) {
+      b = right[rightBase + ((start + y) * rightInner) + (column * rightColumn)];
+    }
+    tileA[localIndex] = a;
+    tileB[localIndex] = b;
+    barrier();
+    for (uint k = 0u; k < 16u; k++) {
+      value += tileA[(y * 16u) + k] * tileB[(k * 16u) + x];
+    }
+    barrier();
+  }
+
+  // Apply the optional bias and store the completed output tile.
+  if ((row < rows) && (column < columns)) {
+    if (useBias != 0u) {
+      value += bias[biasBase + row];
+    }
+    target[targetBase + (row * targetRow) + column] = value;
+  }
+}

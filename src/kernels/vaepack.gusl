@@ -1,0 +1,22 @@
+// Round activation pairs to the checkpoint storage format for the next layer.
+buffer readonly float source[];
+buffer writeonly uint target[];
+push uint pairs;
+push uint format;
+
+uint bfloat(float value) {
+  uint bits = floatBitsToUint(value);
+  return (bits + (32767u + ((bits >> 16u) & 1u))) >> 16u;
+}
+
+kernel(256) void main() {
+  for (uint i = globalID.x; i < pairs; i += groupCount.x * 256u) {
+    float a = source[i * 2u];
+    float b = source[(i * 2u) + 1u];
+    if (format == 1u) {
+      target[i] = bfloat(a) | (bfloat(b) << 16u);
+    } else {
+      target[i] = packHalf2x16(vec2(a, b));
+    }
+  }
+}

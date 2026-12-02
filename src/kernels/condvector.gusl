@@ -1,0 +1,75 @@
+// Multiply one or two FP32 vectors by the same BF16 or FP32 weight rows.
+import lanes;
+buffer readonly float inputs[];
+buffer readonly uint weights[];
+buffer writeonly float target[];
+push uint depth;
+push uint first;
+push uint count;
+push uint branches;
+push uint target0;
+push uint target1;
+push uint floatWeights;
+shared float sums0[128];
+shared float sums1[128];
+
+kernel(128) void main() {
+  uint lane = localIndex % 32u;
+  uint row = (groupID.x * 4u) + (localIndex / 32u);
+  if (subgroupReduction && (rowWidth() == 32u)) {
+    lane = rowLane();
+    row = (groupID.x * 4u) + rowSlot();
+  }
+
+  // A lane consumes one packed pair of weights from each consecutive 32-word span.
+  float sum0 = 0.0;
+  float sum1 = 0.0;
+  if ((row < count) && (floatWeights != 0u)) {
+    uint base = (first + row) * depth;
+    for (uint i = lane; i < depth; i += 32u) {
+      float weight = uintBitsToFloat(weights[base + i]);
+      sum0 += inputs[i] * weight;
+      if (branches == 2u) {
+        sum1 += inputs[depth + i] * weight;
+      }
+    }
+  } else if (row < count) {
+    uint base = (first + row) * (depth / 2u);
+    for (uint i = lane; i < (depth / 2u); i += 32u) {
+      uint word = weights[base + i];
+      float lo = uintBitsToFloat(word << 16u);
+      float hi = uintBitsToFloat(word & 0xffff0000u);
+      sum0 += (inputs[i * 2u] * lo) + (inputs[(i * 2u) + 1u] * hi);
+      if (branches == 2u) {
+        sum1 += (inputs[depth + (i * 2u)] * lo) + (inputs[depth + (i * 2u) + 1u] * hi);
+      }
+    }
+  }
+
+  // Reduce the four independent rows even on devices with other subgroup sizes.
+  if (subgroupReduction && (rowWidth() == 32u)) {
+    sum0 = laneSum(sum0);
+    sum1 = laneSum(sum1);
+  } else {
+    sums0[localIndex] = sum0;
+    sums1[localIndex] = sum1;
+    barrier();
+    for (uint stride = 16u; stride > 0u; stride >>= 1) {
+      if (lane < stride) {
+        sums0[localIndex] += sums0[localIndex + stride];
+        sums1[localIndex] += sums1[localIndex + stride];
+      }
+      barrier();
+    }
+    sum0 = sums0[localIndex];
+    sum1 = sums1[localIndex];
+  }
+
+  // Branch offsets may point directly at their new KV cache rows.
+  if ((lane == 0u) && (row < count)) {
+    target[target0 + row] = sum0;
+    if (branches == 2u) {
+      target[target1 + row] = sum1;
+    }
+  }
+}

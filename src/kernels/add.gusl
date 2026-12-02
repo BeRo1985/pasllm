@@ -1,0 +1,64 @@
+// The rows of a plus the rows of b times a factor; b may be a single row that is added to every row of a. With the spec
+// constant scaled the factor of each row is the weight of the expert in the slot of the selection, and b is left out
+// where that weight is zero.
+import rows;
+
+buffer readonly float a[];
+buffer readonly float b[];
+buffer writeonly float y[];
+buffer readonly float selection[];
+push uint count;
+push uint rows;
+push uint aOffset;
+push uint aCount1;
+push uint aCount2;
+push uint aStride1;
+push uint aStride2;
+push uint aStride3;
+push uint bOffset;
+push uint bCount1;
+push uint bCount2;
+push uint bStride1;
+push uint bStride2;
+push uint bStride3;
+push uint bRows;
+push uint yOffset;
+push uint yCount1;
+push uint yCount2;
+push uint yStride1;
+push uint yStride2;
+push uint yStride3;
+push float factor;
+push uint expertSlot;
+push uint selectionOffset;
+push uint selectionStride1;
+push uint selectionStride2;
+spec uint scaled = 0;
+
+kernel(256) void main() {
+  for (uint row = groupID.y; row < rows; row += groupCount.y) {
+    uint bRow = row;
+    if (bRows == 1u) {
+      bRow = 0u;
+    }
+    float rowFactor = factor;
+    uint useB = 1u;
+    if (scaled != 0u) {
+      rowFactor = selection[selectionOffset + (expertSlot * selectionStride1) + (row * selectionStride2) + 1u];
+      useB = 0u;
+      if (abs(rowFactor) > 0.0) {
+        useB = 1u;
+      }
+    }
+    uint aBase = aOffset + rowOffset(row, aCount1, aCount2, aStride1, aStride2, aStride3);
+    uint bBase = bOffset + rowOffset(bRow, bCount1, bCount2, bStride1, bStride2, bStride3);
+    uint yBase = yOffset + rowOffset(row, yCount1, yCount2, yStride1, yStride2, yStride3);
+    for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
+      if (useB != 0u) {
+        y[yBase + i] = a[aBase + i] + (b[bBase + i] * rowFactor);
+      } else {
+        y[yBase + i] = a[aBase + i];
+      }
+    }
+  }
+}

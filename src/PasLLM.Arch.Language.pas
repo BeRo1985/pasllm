@@ -1,0 +1,2119 @@
+﻿(******************************************************************************
+ *                                    PasLLM                                  *
+ ******************************************************************************
+ *                        Version 2025-10-11-13-19-0000                       *
+ ******************************************************************************
+ *                                   License                                  *
+ *============================================================================*
+ *                                                                            *
+ * It is dual-licensed under the terms of the AGPL 3.0 license and            *
+ * a commercial license for proprietary use. See the license.txt file in the  *
+ * project root for details.                                                  *
+ *                                                                            *
+ ******************************************************************************
+ *                               AGPL 3.0 license                             *
+ *============================================================================*
+ *                                                                            *
+ * PasLLM - A LLM interference engine                                         *
+ * Copyright (C) 2025-2025, Benjamin Rosseaux (benjamin@rosseaux.com)         *
+ *                                                                            *
+ *  This program is free software: you can redistribute it and/or modify      *
+ *  it under the terms of the GNU Affero General Public License as published  *
+ *  by the Free Software Foundation, either version 3 of the License, or      *
+ *  (at your option) any later version.                                       *
+ *                                                                            *
+ *  This program is distributed in the hope that it will be useful,           *
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of            *
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the             *
+ *  GNU Affero General Public License for more details.                       *
+ *                                                                            *
+ *  You should have received a copy of the GNU Affero General Public License  *
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.    *
+ *                                                                            *
+ ******************************************************************************
+ *                              Commercial license                            *
+ *============================================================================*
+ *                                                                            *
+ * Contact the author (benjamin@rosseaux.com) for details, as it is custom    *
+ * for every use case.                                                        *
+ *                                                                            *
+ ******************************************************************************
+ *                  General guidelines for code contributors                  *
+ *============================================================================*
+ *                                                                            *
+ * 1. Make sure you are legally allowed to make a contribution under the same *
+ *    license(s).                                                             *
+ * 2. The license headers goes at the top of each source file, with           *
+ *    appropriate copyright notice.                                           *
+ * 3. After a pull request, check the status of your pull request on          *
+      http://github.com/BeRo1985/PasLLM                                       *
+ * 4. Write code, which is compatible with Delphi >=11.2 and FreePascal       *
+ *    >= 3.3.1                                                                *
+ * 5. Don't use Delphi-only, FreePascal-only or Lazarus-only libraries/units, *
+ *    but if needed, make it out-ifdef-able.                                  *
+ * 6. No use of third-party libraries/units as possible, but if needed, make  *
+ *    it out-ifdef-able.                                                      *
+ * 7. Try to use const when possible.                                         *
+ * 8. Make sure to comment out writeln, used while debugging.                 *
+ * 9. Make sure the code compiles on 32-bit and 64-bit platforms (x86-32,     *
+ *    x86-64, ARM, ARM64, etc.).                                              *
+ * 10. Make sure the code runs on platforms with weak and strong memory       *
+ *     models without any issues.                                             *
+ *                                                                            *
+ ******************************************************************************)
+unit PasLLM.Arch.Language;
+{$i PasLLM.inc}
+
+interface
+
+uses Classes,SysUtils,SyncObjs,PasJSON,PasMP,PasLLM.Types,PasLLM.Collections,PasLLM.SafeTensors,PasLLM.Loader.GGUF,
+     PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Arch.ACEStep.Condition.Layers;
+
+type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
+
+     TPasLLMLanguagePlacement=(Layers,Tiered);
+     TPasLLMLanguageTileReader=function(const aName:string;const aFirst,aCount:Int64):TPasLLMFloatDynamicArray of object;
+     TPasLLMLanguagePlacementStats=record
+      CPUProjections,GPUProjections,ExpertHits,ExpertMisses,ExpertBytes:Int64;
+      DenseHits,DenseBytes:Int64;
+      ExpertBankBytes:Int64;
+      ExpertBankBatches:Int64;
+     end;
+
+     TPasLLMLanguageImage=record
+      Width:TPasLLMInt32;
+      Height:TPasLLMInt32;
+      RGB:TPasLLMUInt8DynamicArray;
+     end;
+
+     TPasLLMLanguageImageTokens=record
+      Width:TPasLLMInt32;
+      Height:TPasLLMInt32;
+      Values:TPasLLMFloatDynamicArray;
+     end;
+
+     TPasLLMLanguageAudio=record
+      Samples:TPasLLMFloatDynamicArray;
+      SampleRate:TPasLLMInt32;
+     end;
+
+     TPasLLMPackedTiles=array of TPasLLMGPUBuffer;
+
+     { TPasLLMPackedMatrix }
+     TPasLLMPackedMatrix=class
+      private
+       fWidth,fRows,fTileRows,fBlocks,fBlockBytes:TPasLLMInt32;
+       fWeightRow:TPasLLMUInt32;
+       fPermutedHeads:boolean;
+       fProjectionKernel:TPasLLMGPUKernel;
+       fTiles:TPasLLMPackedTiles;
+      public
+       constructor Create(const aWidth,aRows,aTileRows,aBlocks,aBlockBytes:TPasLLMInt32;const aPermutedHeads:boolean;const aTiles:TPasLLMPackedTiles);
+       destructor Destroy; override;
+       function ProjectionKernel(const aContext:TPasLLMGPUContext):TPasLLMGPUKernel;
+       procedure RecordRows(const aGPU:TPasLLMBackendGPU;const aInput,aOutput:TPasLLMGPUBuffer;
+                            const aPositions,aOffset,aStride:TPasLLMInt32;const aBarrier:boolean=true);
+       procedure RecordProjection(const aGPU:TPasLLMBackendGPU;const aKernel:TPasLLMGPUKernel;
+                                  const aInput,aOutput:TPasLLMGPUBuffer;const aOffset:TPasLLMUInt32=0;
+                                  const aBarrier:boolean=true;const aInputOffset:TPasLLMUInt32=0);
+       function TryRecordProjectionPair(const aOther:TPasLLMPackedMatrix;const aGPU:TPasLLMBackendGPU;const aKernel:TPasLLMGPUKernel;
+                                        const aInput,aOutput:TPasLLMGPUBuffer;const aOffset,aInputOffset,aInputStride:TPasLLMUInt32;
+                                        const aBarrier:boolean):boolean;
+       property Width:TPasLLMInt32 read fWidth;
+       property Rows:TPasLLMInt32 read fRows;
+       property PermutedHeads:boolean read fPermutedHeads;
+       property Tiles:TPasLLMPackedTiles read fTiles;
+     end;
+
+     TPasLLMPackedMatrixArray=array of TPasLLMPackedMatrix;
+
+     // Individual projections and device-selected ranks share these GGUF bytes.
+     TPasLLMPackedExpertBank=record
+      Name:string;
+      Buffer:TPasLLMGPUBuffer;
+      Views:TPasLLMPackedMatrixArray;
+      Rows:TPasLLMInt32;
+      Blocks:TPasLLMInt32;
+      BlockBytes:TPasLLMInt32;
+     end;
+     PPasLLMPackedExpertBank=^TPasLLMPackedExpertBank;
+
+     { TPasLLMPackedExpertBanks }
+     TPasLLMPackedExpertBanks=class
+      private
+       fMatrices:array[0..1] of TPasLLMPackedExpertBank;
+      public
+       constructor Create;
+       destructor Destroy; override;
+       function Matrix(const aIndex:TPasLLMInt32):PPasLLMPackedExpertBank;
+     end;
+
+     TPasLLMExpertBankLayer=record
+      Checked:boolean;
+      Banks:TPasLLMPackedExpertBanks;
+     end;
+     TPasLLMExpertBankLayers=array of TPasLLMExpertBankLayer;
+
+     { TPasLLMLanguageWeights }
+     TPasLLMLanguageWeights=class
+      private
+       fHost:TPasLLMCondLayers;
+       fCPUQ8KActivations:boolean;
+       fPlacement:TPasLLMLanguagePlacement;
+       fDepth,fDeviceLayers:integer;
+       fBudget,fClock:Int64;
+       fEntries:TList;
+       fStates:TList;
+       fDense:TPasLLMStringHashMap<TPasLLMGPUBuffer>;
+       fMatrices:TPasLLMStringHashMap<TPasLLMPackedMatrix>;
+       fBankLayers:TPasLLMExpertBankLayers;
+       fVectorInputs:array[0..3] of TPasLLMGPUBuffer;
+       fVectorOutput:TPasLLMGPUBuffer;
+       fScratch:array[0..16] of TPasLLMGPUBuffer;
+       fDenseBudget:Int64;
+       fAutoDenseCache:boolean;
+       fSeen:array[0..16383] of string;
+       fStats:TPasLLMLanguagePlacementStats;
+       procedure Drop(const aIndex:integer);
+       procedure ClearCache(const aPreserveState:boolean=true);
+       procedure PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                            const aFromIndex,aToIndex:TPasMPNativeInt);
+       function TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aOutputs:TPasLLMInt32;
+                              out aOutput:TPasLLMFloatDynamicArray):boolean;
+       function GetVectorInput:TPasLLMGPUBuffer;
+       function ProjectTile(const aName:string;const aExpert,aWidth:integer;const aInput:TPasLLMFloatDynamicArray;
+                            const aFirst,aCount:Int64;const aRead:TPasLLMLanguageTileReader;const aSoftCap:TPasLLMFloat=0.0):TPasLLMFloatDynamicArray;
+       function ProjectRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aExpert:TPasLLMInt32;
+                            const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
+      protected
+       fGGUF:boolean;
+       fOps:TPasLLMCondLayers;
+       function TryHostRows(const aTensor:TPasLLMGGUFTensor;const aLock:TCriticalSection;const aInput:TPasLLMFloatDynamicArray;
+                            const aWidth,aOutputs:TPasLLMInt32;const aBase:TPasLLMInt64;const aSoftCap:TPasLLMFloat;
+                            out aOutput:TPasLLMFloatDynamicArray):boolean;
+       function PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor; virtual;
+       function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
+                                const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean; virtual;
+       function ProjectPackedGGUF(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32;
+                                  const aTensor:TPasLLMGGUFTensor;const aBase:TPasLLMInt64;const aPermutedHeads:boolean;
+                                  const aLock:TCriticalSection;const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
+      public
+       constructor Create; virtual;
+       destructor Destroy; override;
+       procedure SetDevice(const aDevice:TPasLLMBackendGPU;const aPool:TPasMP);
+       procedure SetPlacement(const aMode:TPasLLMLanguagePlacement;const aDepth,aDeviceLayers:integer;
+                              const aExpertCacheBytes:Int64;const aDenseCacheBytes:Int64=0);
+       function DeviceForLayer(const aName:string):TPasLLMBackendGPU;
+       // The layer holds the device lock while recording commands with these session-owned buffers.
+       function CachedMatrix(const aName:string):TPasLLMPackedMatrix;
+       function PrepareExpertBanks(const aContext:TPasLLMGPUContext;const aLayer,aWidth,aExperts:TPasLLMInt32;
+                                   const aGate,aDown:string):TPasLLMPackedExpertBanks;
+       procedure CountExpertBankBatch;
+       function CachedDenseMatrix(const aName:string;const aWidth:TPasLLMInt32;out aRows:TPasLLMInt32):TPasLLMGPUBuffer;
+       // Skip the initial upload only when the caller initializes every element on the device under the lock.
+       function StateBuffer(const aContext:TPasLLMGPUContext;const aMemory:TPasLLMFloatDynamicArray;
+                            const aMutable:boolean=true;const aUpload:boolean=true):TPasLLMGPUBuffer;
+       function TryGrowKV(const aGPU:TPasLLMBackendGPU;var aKeys,aValues:TPasLLMFloatDynamicArray;
+                          const aCount,aUsed:TPasLLMSizeInt):boolean;
+       function Scratch(const aContext:TPasLLMGPUContext;const aSlot,aFloats:TPasLLMInt32;
+                        const aOptional:boolean=false):TPasLLMGPUBuffer;
+       function UploadVector(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                             const aOptional:boolean=false):TPasLLMGPUBuffer;
+       function TryPrepareReadback(const aContext:TPasLLMGPUContext;const aFloats:TPasLLMInt32):boolean;
+       procedure PrepareVectors(const aContext:TPasLLMGPUContext;const aInput,aOutput:TPasLLMFloatDynamicArray);
+       procedure CountResident(const aTiles:TPasLLMInt32);
+       property VectorInput:TPasLLMGPUBuffer read GetVectorInput;
+       property VectorOutput:TPasLLMGPUBuffer read fVectorOutput;
+       function TryGatedMLP(const aPrefix:string;const aInput:TPasLLMFloatDynamicArray;
+                            out aOutput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32=1):boolean; overload;
+       function TryGatedMLP(const aGateName,aUpName,aDownName:string;const aInput:TPasLLMFloatDynamicArray;
+                            out aOutput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32=1):boolean; overload;
+       procedure ReleaseState(const aMemory:TPasLLMFloatDynamicArray;const aReadBack:boolean=false);
+       function RunRecurrent(const aDevice:TPasLLMBackendGPU;const aKernel:TPasLLMUTF8String;
+                             const aInput,aMemory,aOutput:TPasLLMFloatDynamicArray;const aNames:array of TPasLLMUTF8String;
+                             const aValues:array of TPasLLMUInt32;const aGroupsX,aGroupsY:TPasLLMUInt32):boolean;
+       property Stats:TPasLLMLanguagePlacementStats read fStats;
+       property CPUQ8KActivations:boolean read fCPUQ8KActivations write fCPUQ8KActivations;
+       function Has(const aName:string):boolean; virtual; abstract;
+       function DataType(const aName:string):string; virtual; abstract;
+       function Shape(const aName:string):TPasLLMSafeTensorsShape; virtual; abstract;
+       function ReadInt64(const aName:string):TPasLLMSafeTensorsShape; virtual; abstract;
+       function Slice(const aName:string;const aFirst,aCount:TPasLLMInt64):TPasLLMFloatDynamicArray; virtual; abstract;
+       function Read(const aName:string):TPasLLMFloatDynamicArray;
+       function Linear(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aExpert:TPasLLMInt32=-1;
+                       const aSoftCap:TPasLLMFloat=0.0):TPasLLMFloatDynamicArray;
+       function LinearDecodedExpert(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aExpert,aRows:integer;
+                                    const aRead:TPasLLMLanguageTileReader):TPasLLMFloatDynamicArray;
+       function LinearRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32;
+                           const aExpert:TPasLLMInt32=-1):TPasLLMFloatDynamicArray;
+       property GGUF:boolean read fGGUF;
+     end;
+
+     { TPasLLMLanguageDecoder }
+     TPasLLMLanguageDecoder=class
+      protected
+       fWeights:TPasLLMLanguageWeights;
+       fConfig:TPasJSONItemObject;
+       fRootConfig:TPasJSONItemObject;
+      public
+       constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); virtual;
+       destructor Destroy; override;
+       procedure Reset; virtual; abstract;
+       procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
+                      const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); virtual; abstract;
+       function EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens; virtual; abstract;
+       function EncodeAudio(const aAudio:TPasLLMLanguageAudio):TPasLLMFloatDynamicArray; virtual;
+       function Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray; virtual;
+     end;
+
+     TPasLLMLanguageDecoderClass=class of TPasLLMLanguageDecoder;
+
+implementation
+
+uses Math,PasLLM.Arch.ACEStep.Condition.GPU,PasLLM.Tensor,PasLLM.Backend.CPU.GGUF;
+
+type TPasLLMQ8KRowDot=function(const aWeights:pointer;const aBlocks:TPasLLMQ8KBlocks):TPasLLMFloat;
+     TPasLLMHostRows=record
+      Encoding:TPasLLMGGMLType;
+      PackedData:PPasLLMUInt8Array;
+      Input:PPasLLMFloatArray;
+      Q8K:TPasLLMQ8KBlocks;
+      Q8KDot:TPasLLMQ8KRowDot;
+      Output:PPasLLMFloatArray;
+      Stride:TPasLLMSizeInt;
+      Width:TPasLLMInt32;
+      Outputs:TPasLLMInt32;
+      Positions:TPasLLMInt32;
+      SoftCap:TPasLLMFloat;
+     end;
+     PPasLLMHostRows=^TPasLLMHostRows;
+
+type TExpertTile=class
+     public
+      Key:string;
+      Values:TPasLLMFloatDynamicArray;
+      LastUse:Int64;
+     end;
+
+     { TPasLLMRecurrentState }
+     TPasLLMRecurrentState=class
+     private
+      fHost:TPasLLMFloatDynamicArray;
+      fBuffer:TPasLLMGPUBuffer;
+      fMutable:boolean;
+     public
+      constructor Create(const aHost:TPasLLMFloatDynamicArray;const aMutable:boolean);
+      destructor Destroy; override;
+     end;
+
+{ TPasLLMRecurrentState }
+
+constructor TPasLLMRecurrentState.Create(const aHost:TPasLLMFloatDynamicArray;const aMutable:boolean);
+begin
+ inherited Create;
+
+ fHost:=aHost;
+ fMutable:=aMutable;
+end;
+
+destructor TPasLLMRecurrentState.Destroy;
+begin
+ FreeAndNil(fBuffer);
+
+ inherited Destroy;
+end;
+
+{ TPasLLMPackedMatrix }
+
+constructor TPasLLMPackedMatrix.Create(const aWidth,aRows,aTileRows,aBlocks,aBlockBytes:TPasLLMInt32;const aPermutedHeads:boolean;
+                                       const aTiles:TPasLLMPackedTiles);
+begin
+ inherited Create;
+
+ fWidth:=aWidth;
+ fRows:=aRows;
+ fTileRows:=aTileRows;
+ fBlocks:=aBlocks;
+ fBlockBytes:=aBlockBytes;
+ fPermutedHeads:=aPermutedHeads;
+ fTiles:=aTiles;
+end;
+
+destructor TPasLLMPackedMatrix.Destroy;
+begin
+ inherited Destroy;
+end;
+
+// Select the K-quant unpacking used by both uploaded and resident tiles.
+function PackedProjectionKernel(const aContext:TPasLLMGPUContext;const aBlockBytes:TPasLLMInt32):TPasLLMGPUKernel;
+begin
+ if aBlockBytes in [144,176,210] then begin
+  result:=aContext.GetKernel('ggufvector',['fixedBlockBytes'],[aBlockBytes]);
+ end else begin
+  result:=aContext.GetKernel('ggufvector',[],[]);
+ end;
+end;
+
+// Specialize the K-quant unpacking for a matrix that stays resident for the session.
+function TPasLLMPackedMatrix.ProjectionKernel(const aContext:TPasLLMGPUContext):TPasLLMGPUKernel;
+begin
+
+ if not assigned(fProjectionKernel) then begin
+  fProjectionKernel:=PackedProjectionKernel(aContext,fBlockBytes);
+ end;
+ result:=fProjectionKernel;
+
+end;
+
+procedure TPasLLMPackedMatrix.RecordProjection(const aGPU:TPasLLMBackendGPU;const aKernel:TPasLLMGPUKernel;
+                                              const aInput,aOutput:TPasLLMGPUBuffer;const aOffset:TPasLLMUInt32;
+                                              const aBarrier:boolean;const aInputOffset:TPasLLMUInt32);
+var Index,First,Count:TPasLLMInt32;
+begin
+
+ First:=0;
+ for Index:=0 to length(fTiles)-1 do begin
+  Count:=min(fTileRows,fRows-First);
+  aGPU.RecordKernel(aKernel,[aInput,fTiles[Index],aOutput],['blocks','blockBytes','firstRow','inputOffset','weightRow'],
+                    [fBlocks,fBlockBytes,aOffset+First,aInputOffset,fWeightRow],Count,1,1,aBarrier and (Index=(length(fTiles)-1)));
+  inc(First,Count);
+ end;
+
+end;
+
+// Adjacent workgroups use one packed weight row for multiple prompt positions.
+procedure TPasLLMPackedMatrix.RecordRows(const aGPU:TPasLLMBackendGPU;const aInput,aOutput:TPasLLMGPUBuffer;
+                                        const aPositions,aOffset,aStride:TPasLLMInt32;const aBarrier:boolean);
+var Index,First,Count:TPasLLMInt32;
+    Kernel:TPasLLMGPUKernel;
+begin
+
+ // Prompt rows and individual tokens share the pipeline for this weight format.
+ Kernel:=ProjectionKernel(aGPU.GPUContext);
+
+ First:=0;
+ for Index:=0 to length(fTiles)-1 do begin
+  Count:=min(fTileRows,fRows-First);
+  aGPU.RecordKernel(Kernel,[aInput,fTiles[Index],aOutput],
+                    ['blocks','blockBytes','firstRow','inputStride','outputStride','weightRow'],
+                    [fBlocks,fBlockBytes,aOffset+First,fWidth,aStride,fWeightRow],
+                    aPositions,Count,1,aBarrier and (Index=(length(fTiles)-1)));
+  inc(First,Count);
+ end;
+
+end;
+
+// Two workgroup rows select independent weight buffers and write consecutive expert vectors.
+function TPasLLMPackedMatrix.TryRecordProjectionPair(const aOther:TPasLLMPackedMatrix;const aGPU:TPasLLMBackendGPU;const aKernel:TPasLLMGPUKernel;
+                                                     const aInput,aOutput:TPasLLMGPUBuffer;const aOffset,aInputOffset,aInputStride:TPasLLMUInt32;
+                                                     const aBarrier:boolean):boolean;
+var Index,First,Count:TPasLLMInt32;
+begin
+
+ // Pair only slices with the same GGUF encoding and matching tile boundaries.
+ if (fRows<>aOther.fRows) or (fBlocks<>aOther.fBlocks) or (fBlockBytes<>aOther.fBlockBytes) or
+    (length(fTiles)<>length(aOther.fTiles)) or ((length(fTiles)>1) and (fTileRows<>aOther.fTileRows)) then begin
+  exit(false);
+ end;
+
+ First:=0;
+ for Index:=0 to length(fTiles)-1 do begin
+  Count:=min(fTileRows,fRows-First);
+  aGPU.RecordKernel(aKernel,[aInput,fTiles[Index],aOther.fTiles[Index],aOutput],
+                    ['blocks','blockBytes','firstRow','rows','inputOffset','inputStride','weightRow','secondWeightRow'],
+                    [fBlocks,fBlockBytes,aOffset+First,fRows,aInputOffset,aInputStride,fWeightRow,aOther.fWeightRow],
+                    Count,2,1,aBarrier and (Index=(length(fTiles)-1)));
+  inc(First,Count);
+ end;
+ result:=true;
+
+end;
+
+{ TPasLLMPackedExpertBanks }
+
+constructor TPasLLMPackedExpertBanks.Create;
+begin
+ inherited Create;
+end;
+
+destructor TPasLLMPackedExpertBanks.Destroy;
+var Index,Expert:TPasLLMInt32;
+begin
+
+ for Index:=0 to length(fMatrices)-1 do begin
+  for Expert:=0 to length(fMatrices[Index].Views)-1 do begin
+   FreeAndNil(fMatrices[Index].Views[Expert]);
+  end;
+  FreeAndNil(fMatrices[Index].Buffer);
+ end;
+
+ inherited Destroy;
+
+end;
+
+function TPasLLMPackedExpertBanks.Matrix(const aIndex:TPasLLMInt32):PPasLLMPackedExpertBank;
+begin
+ result:=@fMatrices[aIndex];
+end;
+
+{ TPasLLMLanguageWeights }
+
+constructor TPasLLMLanguageWeights.Create;
+begin
+
+ inherited Create;
+
+ fOps:=TPasLLMCondLayers.Create;
+ fHost:=TPasLLMCondLayers.Create;
+ fEntries:=TList.Create;
+ fStates:=TList.Create;
+ fDense:=TPasLLMStringHashMap<TPasLLMGPUBuffer>.Create(nil);
+ fMatrices:=TPasLLMStringHashMap<TPasLLMPackedMatrix>.Create(nil);
+ fDeviceLayers:=TPasLLMOffload.AllLayers;
+
+end;
+
+destructor TPasLLMLanguageWeights.Destroy;
+begin
+
+ ClearCache(false);
+ FreeAndNil(fMatrices);
+ FreeAndNil(fStates);
+ FreeAndNil(fDense);
+ FreeAndNil(fEntries);
+ FreeAndNil(fHost);
+ FreeAndNil(fOps);
+
+ inherited Destroy;
+
+end;
+
+function TPasLLMLanguageWeights.PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor;
+begin
+ aLock:=nil;
+ result:=nil;
+end;
+
+procedure TPasLLMLanguageWeights.SetDevice(const aDevice:TPasLLMBackendGPU;const aPool:TPasMP);
+var Ops:TPasLLMCondLayers;
+begin
+
+ ClearCache;
+ FreeAndNil(fHost);
+ fHost:=TPasLLMCondLayers.Create(aPool);
+ if assigned(aDevice) then begin
+  Ops:=TPasLLMCondLayersGPU.Create(aDevice,aPool);
+ end else begin
+  Ops:=TPasLLMCondLayers.Create(aPool);
+ end;
+
+ FreeAndNil(fOps);
+ fOps:=Ops;
+
+end;
+
+procedure TPasLLMLanguageWeights.Drop(const aIndex:integer);
+var Entry:TExpertTile;
+begin
+
+ Entry:=TExpertTile(fEntries[aIndex]);
+ fOps.ReleasePacked(Entry);
+ dec(fStats.ExpertBytes,Int64(length(Entry.Values))*SizeOf(TPasLLMFloat));
+ fEntries.Delete(aIndex);
+ Entry.Free;
+
+end;
+
+procedure TPasLLMLanguageWeights.SetPlacement(const aMode:TPasLLMLanguagePlacement;const aDepth,aDeviceLayers:integer;
+                                             const aExpertCacheBytes:Int64;const aDenseCacheBytes:Int64);
+begin
+
+ if (aDepth<1) or (aExpertCacheBytes<0) or (aDenseCacheBytes<(-1)) then begin
+  raise EArgumentException.Create('Invalid language model placement or cache size');
+ end;
+ ClearCache;
+ fPlacement:=aMode;
+ fDepth:=aDepth;
+ fDeviceLayers:=aDeviceLayers;
+ fBudget:=aExpertCacheBytes;
+ fAutoDenseCache:=aDenseCacheBytes=-1;
+ if fAutoDenseCache then begin
+  fDenseBudget:=Int64(128) shl 20;
+ end else begin
+  fDenseBudget:=aDenseCacheBytes;
+ end;
+
+end;
+
+procedure TPasLLMLanguageWeights.ClearCache(const aPreserveState:boolean);
+var Buffer:TPasLLMGPUBuffer;
+    GPU:TPasLLMCondLayersGPU;
+    State:TPasLLMRecurrentState;
+    Matrix:TPasLLMPackedMatrix;
+    Index:TPasLLMInt32;
+begin
+
+ if assigned(fEntries) then begin
+  while fEntries.Count>0 do begin
+   Drop(fEntries.Count-1);
+  end;
+ end;
+
+ if (fOps is TPasLLMCondLayersGPU) then begin
+  GPU:=TPasLLMCondLayersGPU(fOps);
+  GPU.Backend.GPUContext.Lock.Acquire;
+  try
+   GPU.Backend.GPUContext.WaitIdle;
+   // A device or placement change can continue an existing sequence on the host.
+   while fStates.Count>0 do begin
+    State:=TPasLLMRecurrentState(fStates[fStates.Count-1]);
+    if aPreserveState and State.fMutable then begin
+     GPU.Backend.GPUContext.ReadBuffer(State.fBuffer,0,pointer(State.fHost),length(State.fHost)*SizeOf(TPasLLMFloat));
+    end;
+    fStates.Delete(fStates.Count-1);
+    FreeAndNil(State);
+   end;
+
+   FreeAndNil(fVectorOutput);
+   for Index:=0 to length(fVectorInputs)-1 do begin
+    FreeAndNil(fVectorInputs[Index]);
+   end;
+   for Index:=0 to high(fScratch) do begin
+    FreeAndNil(fScratch[Index]);
+   end;
+   for Matrix in fMatrices.Values do begin
+    Matrix.Free;
+   end;
+   fMatrices.Clear;
+   for Index:=0 to length(fBankLayers)-1 do begin
+    FreeAndNil(fBankLayers[Index].Banks);
+   end;
+   fBankLayers:=nil;
+   fStats.ExpertBankBytes:=0;
+   for Buffer in fDense.Values do begin
+    Buffer.Free;
+   end;
+   fDense.Clear;
+   fStats.DenseBytes:=0;
+  finally
+   GPU.Backend.GPUContext.Lock.Release;
+  end;
+ end;
+
+end;
+
+// Both storage formats put the physical decoder layer number immediately after layers. or blk.
+function LayerNumber(const aName:string):integer;
+var Start,Stop:integer;
+begin
+
+ Start:=pos('.layers.',aName);
+ if Start>0 then begin
+  inc(Start,8);
+ end else if copy(aName,1,4)='blk.' then begin
+  Start:=5;
+ end else begin
+  exit(-1);
+ end;
+ Stop:=Start;
+ while (Stop<=length(aName)) and (aName[Stop] in ['0'..'9']) do begin
+  inc(Stop);
+ end;
+ result:=StrToIntDef(copy(aName,Start,Stop-Start),-1);
+
+end;
+
+function TPasLLMLanguageWeights.DeviceForLayer(const aName:string):TPasLLMBackendGPU;
+begin
+ result:=nil;
+ if (fOps is TPasLLMCondLayersGPU) and TPasLLMOffload.UsesDevice(LayerNumber(aName),fDepth,fDeviceLayers) then begin
+  result:=TPasLLMCondLayersGPU(fOps).Backend;
+ end;
+end;
+
+procedure TPasLLMLanguageWeights.ReleaseState(const aMemory:TPasLLMFloatDynamicArray;const aReadBack:boolean);
+var Index:TPasLLMInt32;
+    State:TPasLLMRecurrentState;
+    Context:TPasLLMGPUContext;
+begin
+
+ for Index:=0 to fStates.Count-1 do begin
+  State:=TPasLLMRecurrentState(fStates[Index]);
+  if pointer(State.fHost)=pointer(aMemory) then begin
+   Context:=TPasLLMCondLayersGPU(fOps).Backend.GPUContext;
+   Context.Lock.Acquire;
+   try
+    if aReadBack and State.fMutable then begin
+     Context.ReadBuffer(State.fBuffer,0,pointer(aMemory),length(aMemory)*SizeOf(TPasLLMFloat));
+    end;
+    fStates.Delete(Index);
+    FreeAndNil(State);
+   finally
+    Context.Lock.Release;
+   end;
+   break;
+  end;
+ end;
+
+end;
+
+procedure EnsureBuffer(const aContext:TPasLLMGPUContext;var aBuffer:TPasLLMGPUBuffer;
+                       const aSize:TPasLLMSizeInt;const aUsage:TPasLLMGPUBufferUsage);
+begin
+ if (not assigned(aBuffer)) or (aBuffer.Size<TPasLLMSizeUInt(aSize)) then begin
+  FreeAndNil(aBuffer);
+  aBuffer:=aContext.AllocateBuffer(aSize,aUsage);
+ end;
+end;
+
+function TPasLLMLanguageWeights.GetVectorInput:TPasLLMGPUBuffer;
+begin
+ result:=fVectorInputs[0];
+end;
+
+// Preserve the smaller buffer for the ordinary path if the larger fused batch cannot fit.
+function TryEnsureBuffer(const aContext:TPasLLMGPUContext;var aBuffer:TPasLLMGPUBuffer;
+                         const aSize:TPasLLMSizeInt;const aUsage:TPasLLMGPUBufferUsage):boolean;
+var Replacement:TPasLLMGPUBuffer;
+begin
+
+ if (not assigned(aBuffer)) or (aBuffer.Size<TPasLLMSizeUInt(aSize)) then begin
+  Replacement:=aContext.TryAllocateBuffer(aSize,aUsage);
+  if not assigned(Replacement) then begin
+   exit(false);
+  end;
+  FreeAndNil(aBuffer);
+  aBuffer:=Replacement;
+ end;
+ result:=true;
+
+end;
+
+function TPasLLMLanguageWeights.TryPrepareReadback(const aContext:TPasLLMGPUContext;const aFloats:TPasLLMInt32):boolean;
+begin
+ result:=TryEnsureBuffer(aContext,fVectorOutput,TPasLLMSizeInt(aFloats)*SizeOf(TPasLLMFloat),TPasLLMGPUBufferUsage.ReadBack);
+end;
+
+// Keep distinct input rows available throughout a batch of projections.
+function TPasLLMLanguageWeights.UploadVector(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;
+                                            const aInput:TPasLLMFloatDynamicArray;const aOptional:boolean):TPasLLMGPUBuffer;
+var Bytes:TPasLLMSizeInt;
+begin
+
+ if (aSlot<0) or (aSlot>=length(fVectorInputs)) then begin
+  raise ERangeError.Create('Invalid language input vector slot');
+ end;
+
+ Bytes:=length(aInput)*SizeOf(TPasLLMFloat);
+ if aOptional then begin
+  if not TryEnsureBuffer(aContext,fVectorInputs[aSlot],Bytes,TPasLLMGPUBufferUsage.Upload) then begin
+   exit(nil);
+  end;
+ end else begin
+  EnsureBuffer(aContext,fVectorInputs[aSlot],Bytes,TPasLLMGPUBufferUsage.Upload);
+ end;
+ result:=fVectorInputs[aSlot];
+ aContext.WriteBuffer(result,0,pointer(aInput),Bytes);
+
+end;
+
+procedure TPasLLMLanguageWeights.PrepareVectors(const aContext:TPasLLMGPUContext;const aInput,aOutput:TPasLLMFloatDynamicArray);
+begin
+ EnsureBuffer(aContext,fVectorOutput,length(aOutput)*SizeOf(TPasLLMFloat),TPasLLMGPUBufferUsage.ReadBack);
+ UploadVector(aContext,0,aInput);
+end;
+
+function TPasLLMLanguageWeights.Scratch(const aContext:TPasLLMGPUContext;const aSlot,aFloats:TPasLLMInt32;
+                                        const aOptional:boolean):TPasLLMGPUBuffer;
+var Bytes:TPasLLMSizeInt;
+begin
+
+ if (aSlot<0) or (aSlot>high(fScratch)) then begin
+  raise ERangeError.Create('Invalid language device workspace slot');
+ end;
+ Bytes:=TPasLLMSizeInt(aFloats)*SizeOf(TPasLLMFloat);
+
+ // A growing attention workspace can fall back to the host when device memory is exhausted.
+ if aOptional then begin
+  if (not assigned(fScratch[aSlot])) or (fScratch[aSlot].Size<TPasLLMSizeUInt(Bytes)) then begin
+   FreeAndNil(fScratch[aSlot]);
+   if aContext.CanCacheDeviceBuffer(Bytes) then begin
+    fScratch[aSlot]:=aContext.TryAllocateDeviceBuffer(Bytes);
+   end;
+  end;
+ end else begin
+  EnsureBuffer(aContext,fScratch[aSlot],Bytes,TPasLLMGPUBufferUsage.DeviceLocal);
+ end;
+ result:=fScratch[aSlot];
+
+end;
+
+function TPasLLMLanguageWeights.CachedMatrix(const aName:string):TPasLLMPackedMatrix;
+var Layer,Separator,Index,Expert:TPasLLMInt32;
+    Banks:TPasLLMPackedExpertBanks;
+    Name:string;
+begin
+
+ if fMatrices.TryGet(aName,result) then begin
+  exit;
+ end;
+
+ result:=nil;
+ Separator:=pos('#',aName);
+ if Separator=0 then begin
+  exit;
+ end;
+ Layer:=LayerNumber(aName);
+ if (Layer<0) or (Layer>=length(fBankLayers)) then begin
+  exit;
+ end;
+ Banks:=fBankLayers[Layer].Banks;
+ if not assigned(Banks) then begin
+  exit;
+ end;
+
+ Name:=copy(aName,1,Separator-1);
+ Expert:=StrToIntDef(copy(aName,Separator+1,length(aName)),-1);
+ for Index:=0 to length(Banks.fMatrices)-1 do begin
+  if (Name=Banks.fMatrices[Index].Name) and (Expert>=0) and (Expert<length(Banks.fMatrices[Index].Views)) then begin
+   exit(Banks.fMatrices[Index].Views[Expert]);
+  end;
+ end;
+
+end;
+
+function DenseTileKey(const aName:string;const aFirst,aCount:TPasLLMInt64):string;
+begin
+ result:=((aName+'/'+IntToStr(aFirst))+'/')+IntToStr(aCount);
+end;
+
+// Only a complete FP32 tile can be bound directly as a dense matrix.
+function TPasLLMLanguageWeights.CachedDenseMatrix(const aName:string;const aWidth:TPasLLMInt32;out aRows:TPasLLMInt32):TPasLLMGPUBuffer;
+var Dims:TPasLLMSafeTensorsShape;
+begin
+
+ result:=nil;
+ aRows:=0;
+ if fStats.DenseBytes=0 then begin
+  exit;
+ end;
+
+ Dims:=Shape(aName);
+ if (length(Dims)<>2) or (Dims[1]<>aWidth) or (Dims[0]<1) or (Dims[0]>high(TPasLLMInt32)) then begin
+  exit;
+ end;
+
+ if fDense.TryGet(DenseTileKey(aName,0,Dims[0]*aWidth),result) then begin
+  aRows:=Dims[0];
+ end else begin
+  result:=nil;
+ end;
+
+end;
+
+procedure TPasLLMLanguageWeights.CountResident(const aTiles:TPasLLMInt32);
+begin
+ inc(fStats.GPUProjections,aTiles);
+ inc(fStats.DenseHits,aTiles);
+end;
+
+procedure TPasLLMLanguageWeights.CountExpertBankBatch;
+begin
+ inc(fStats.ExpertBankBatches);
+end;
+
+function TPasLLMLanguageWeights.TryGatedMLP(const aPrefix:string;const aInput:TPasLLMFloatDynamicArray;
+                                          out aOutput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32):boolean;
+begin
+ result:=TryGatedMLP(aPrefix+'gate_proj.weight',aPrefix+'up_proj.weight',aPrefix+'down_proj.weight',aInput,aOutput,aPositions);
+end;
+
+function TPasLLMLanguageWeights.TryGatedMLP(const aGateName,aUpName,aDownName:string;const aInput:TPasLLMFloatDynamicArray;
+                                           out aOutput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32):boolean;
+var Gate,Up,Down:TPasLLMPackedMatrix;
+    GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Activate:TPasLLMGPUKernel;
+    GateBuffer,UpBuffer:TPasLLMGPUBuffer;
+    Count:TPasLLMInt32;
+begin
+
+ result:=false;
+ GPU:=DeviceForLayer(aGateName);
+ if (not assigned(GPU)) or (not fMatrices.TryGet(aGateName,Gate)) or
+    (not fMatrices.TryGet(aUpName,Up)) or (not fMatrices.TryGet(aDownName,Down)) then begin
+  exit;
+ end;
+ if (aPositions<1) or (aPositions>65535) or ((TPasLLMInt64(Gate.Width)*aPositions)<>length(aInput)) or
+    (Up.Width<>Gate.Width) or (Up.Rows<>Gate.Rows) or (Down.Width<>Gate.Rows) then begin
+  exit;
+ end;
+
+ // The two projections, SwiGLU and the output projection share device-local intermediate vectors.
+ Context:=GPU.GPUContext;
+ if (TPasLLMUInt64(max(Gate.Width,max(Gate.Rows,Down.Rows)))*TPasLLMUInt32(aPositions))>
+    min(TPasLLMUInt64(high(TPasLLMInt32)),min(TPasLLMUInt64(high(TPasLLMSizeInt)),Context.MaximumStorageBufferRange) div sizeof(TPasLLMFloat)) then begin
+  exit;
+ end;
+ Count:=Gate.Rows*aPositions;
+ Context.Lock.Acquire;
+ try
+
+  // Keep the ordinary projections available if the two intermediate vectors do not fit.
+  GateBuffer:=Scratch(Context,0,Count,true);
+  UpBuffer:=Scratch(Context,1,Count,true);
+  if (not assigned(GateBuffer)) or (not assigned(UpBuffer)) or (not TryPrepareReadback(Context,Down.Rows*aPositions)) then begin
+   exit;
+  end;
+  if not assigned(UploadVector(Context,0,aInput,true)) then begin
+   exit;
+  end;
+
+  Activate:=Context.GetKernel('gated',[],[]);
+
+  GPU.BeginKernelBatch;
+  try
+   if aPositions=1 then begin
+    Gate.RecordProjection(GPU,Gate.ProjectionKernel(Context),VectorInput,GateBuffer,0,false);
+    Up.RecordProjection(GPU,Up.ProjectionKernel(Context),VectorInput,UpBuffer);
+   end else begin
+    Gate.RecordRows(GPU,VectorInput,GateBuffer,aPositions,0,Gate.Rows,false);
+    Up.RecordRows(GPU,VectorInput,UpBuffer,aPositions,0,Up.Rows);
+   end;
+   GPU.RecordKernel(Activate,[GateBuffer,UpBuffer,GateBuffer],['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2'],
+                    [1,Count,1,1,1,1,1,1],min(65535,1+((Count-1) div 256)));
+   if aPositions=1 then begin
+    Down.RecordProjection(GPU,Down.ProjectionKernel(Context),GateBuffer,fVectorOutput);
+   end else begin
+    Down.RecordRows(GPU,GateBuffer,fVectorOutput,aPositions,0,Down.Rows);
+   end;
+  except
+   GPU.EndKernelBatch(false);
+   raise;
+  end;
+  GPU.EndKernelBatch(true);
+
+  SetLength(aOutput,Down.Rows*aPositions);
+  Context.ReadBuffer(fVectorOutput,0,pointer(aOutput),length(aOutput)*SizeOf(TPasLLMFloat));
+  CountResident(length(Gate.Tiles)+length(Up.Tiles)+length(Down.Tiles));
+  result:=true;
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
+// Copy the existing prefix on the device before publishing either replacement.
+function TPasLLMLanguageWeights.TryGrowKV(const aGPU:TPasLLMBackendGPU;var aKeys,aValues:TPasLLMFloatDynamicArray;
+                                         const aCount,aUsed:TPasLLMSizeInt):boolean;
+var NewKeys,NewValues:TPasLLMFloatDynamicArray;
+    OldK,OldV,K,V:TPasLLMGPUBuffer;
+    Context:TPasLLMGPUContext;
+begin
+
+ result:=false;
+ Context:=aGPU.GPUContext;
+ if (aUsed<=0) or (aUsed>aCount) or (aUsed>length(aKeys)) or (aUsed>length(aValues)) or
+    (TPasLLMUInt64(aCount)>high(TPasLLMUInt32)) or
+    ((TPasLLMUInt64(aCount)*SizeOf(TPasLLMFloat))>Context.MaximumStorageBufferRange) then begin
+  exit;
+ end;
+
+ SetLength(NewKeys,aCount);
+ SetLength(NewValues,aCount);
+ try
+  Context.Lock.Acquire;
+  try
+
+   // Keep the old pair available if only one of the larger buffers fits.
+   OldK:=StateBuffer(Context,aKeys);
+   OldV:=StateBuffer(Context,aValues);
+   if (not assigned(OldK)) or (not assigned(OldV)) then begin
+    exit;
+   end;
+   K:=StateBuffer(Context,NewKeys,true,false);
+   V:=StateBuffer(Context,NewValues,true,false);
+   if (not assigned(K)) or (not assigned(V)) then begin
+    exit;
+   end;
+
+   aGPU.DispatchKernel('inklingcachegrow',[OldK,OldV,K,V],['used','count'],[aUsed,aCount],
+                       min(65535,1+((aCount-1) div 256)));
+
+  finally
+   Context.Lock.Release;
+  end;
+
+  ReleaseState(aKeys);
+  ReleaseState(aValues);
+  aKeys:=NewKeys;
+  aValues:=NewValues;
+  result:=true;
+
+ finally
+  if not result then begin
+   ReleaseState(NewKeys);
+   ReleaseState(NewValues);
+  end;
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.StateBuffer(const aContext:TPasLLMGPUContext;const aMemory:TPasLLMFloatDynamicArray;
+                                           const aMutable,aUpload:boolean):TPasLLMGPUBuffer;
+var Index:TPasLLMInt32;
+    State:TPasLLMRecurrentState;
+    Bytes:TPasLLMSizeInt;
+begin
+
+ for Index:=0 to fStates.Count-1 do begin
+  State:=TPasLLMRecurrentState(fStates[Index]);
+  if pointer(State.fHost)=pointer(aMemory) then begin
+   exit(State.fBuffer);
+  end;
+ end;
+
+ Bytes:=length(aMemory)*SizeOf(TPasLLMFloat);
+ if not aContext.CanCacheDeviceBuffer(Bytes) then begin
+  exit(nil);
+ end;
+
+ State:=TPasLLMRecurrentState.Create(aMemory,aMutable);
+ try
+  State.fBuffer:=aContext.TryAllocateDeviceBuffer(Bytes);
+  if not assigned(State.fBuffer) then begin
+   exit(nil);
+  end;
+  if aUpload then begin
+   aContext.WriteBuffer(State.fBuffer,0,pointer(aMemory),Bytes);
+  end;
+  fStates.Add(State);
+  result:=State.fBuffer;
+  State:=nil;
+ finally
+  FreeAndNil(State);
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.RunRecurrent(const aDevice:TPasLLMBackendGPU;const aKernel:TPasLLMUTF8String;
+                                            const aInput,aMemory,aOutput:TPasLLMFloatDynamicArray;const aNames:array of TPasLLMUTF8String;
+                                            const aValues:array of TPasLLMUInt32;const aGroupsX,aGroupsY:TPasLLMUInt32):boolean;
+var Context:TPasLLMGPUContext;
+    State:TPasLLMGPUBuffer;
+begin
+
+ Context:=aDevice.GPUContext;
+ Context.Lock.Acquire;
+ try
+  State:=StateBuffer(Context,aMemory);
+  if not assigned(State) then begin
+   exit(false);
+  end;
+  PrepareVectors(Context,aInput,aOutput);
+  aDevice.DispatchKernel(aKernel,[VectorInput,State,fVectorOutput],aNames,aValues,aGroupsX,aGroupsY);
+  Context.ReadBuffer(fVectorOutput,0,pointer(aOutput),length(aOutput)*SizeOf(TPasLLMFloat));
+  result:=true;
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
+// Leave space for activations and KV state when caching weights in their GGUF representation.
+function AutomaticDenseCacheLimit(const aContext:TPasLLMGPUContext):TPasLLMInt64;
+var Capacity:TPasLLMUInt64;
+begin
+ Capacity:=aContext.DeviceMemoryBytes;
+ result:=Capacity-min(Capacity div 4,TPasLLMUInt64(2) shl 30);
+end;
+
+// Admit both banks under the same lock and budget as the individual packed projections.
+function TPasLLMLanguageWeights.PrepareExpertBanks(const aContext:TPasLLMGPUContext;const aLayer,aWidth,aExperts:TPasLLMInt32;
+                                                   const aGate,aDown:string):TPasLLMPackedExpertBanks;
+var Banks:TPasLLMPackedExpertBanks;
+    Bank:PPasLLMPackedExpertBank;
+    Tensors:array[0..1] of TPasLLMGGUFTensor;
+    Tensor:TPasLLMGGUFTensor;
+    Locks:array[0..1] of TCriticalSection;
+    Tile:TPasLLMPackedTiles;
+    Data:TPasLLMUInt8DynamicArray;
+    Index,Expert,Depth,BlockSize,Count:TPasLLMInt32;
+    Bytes,Limit,Offset:TPasLLMInt64;
+    Key,GatePrefix,DownPrefix:string;
+begin
+
+ result:=nil;
+ if (not fGGUF) or (fPlacement<>TPasLLMLanguagePlacement.Layers) or (aLayer<0) or (aLayer>=fDepth) or
+    (aExperts<1) or (aExperts>128) then begin
+  exit;
+ end;
+ if (not (fOps is TPasLLMCondLayersGPU)) or (TPasLLMCondLayersGPU(fOps).Backend.GPUContext<>aContext) or
+    (not TPasLLMOffload.UsesDevice(aLayer,fDepth,fDeviceLayers)) or (aContext.MaximumStorageBufferRange=0) then begin
+  exit;
+ end;
+ if length(fBankLayers)=0 then begin
+  SetLength(fBankLayers,fDepth);
+ end;
+ if fBankLayers[aLayer].Checked then begin
+  exit(fBankLayers[aLayer].Banks);
+ end;
+ fBankLayers[aLayer].Checked:=true;
+
+ Limit:=fDenseBudget;
+ if fAutoDenseCache then begin
+  Limit:=AutomaticDenseCacheLimit(aContext);
+ end;
+ if Limit<=fStats.DenseBytes then begin
+  exit;
+ end;
+
+ // A previously streamed expert can own only its last tile if the other tiles exceeded the budget.
+ GatePrefix:='gguf/'+aGate+'#';
+ DownPrefix:='gguf/'+aDown+'#';
+ for Key in fDense.Keys do begin
+  if (pos(GatePrefix,Key)=1) or (pos(DownPrefix,Key)=1) then begin
+   exit;
+  end;
+ end;
+
+ Banks:=TPasLLMPackedExpertBanks.Create;
+ try
+  Banks.fMatrices[0].Name:=aGate;
+  Banks.fMatrices[1].Name:=aDown;
+  Bytes:=0;
+
+  // Check descriptor range and model shapes before allocating either buffer.
+  for Index:=0 to length(Tensors)-1 do begin
+
+   Bank:=@Banks.fMatrices[Index];
+   Tensor:=PackedSource(Bank^.Name,Locks[Index]);
+   Tensors[Index]:=Tensor;
+   if not assigned(Tensor) then begin
+    exit;
+   end;
+   if (Tensor.GGMLType<>TPasLLMGGMLType.NVFP4) or (Tensor.CountDimensions<>3) or (Tensor.Dimensions[2]<>aExperts) or
+      (Tensor.Dimensions[0]<1) or (Tensor.Dimensions[0]>65535) or (Tensor.Dimensions[1]<1) or (Tensor.Dimensions[1]>65535) or
+      (Tensor.DataSize<1) or (Tensor.DataSize>high(TPasLLMInt32)) or (TPasLLMUInt64(Tensor.DataSize)>aContext.MaximumStorageBufferRange) then begin
+    exit;
+   end;
+
+   Depth:=Tensor.Dimensions[0];
+   Bank^.Rows:=Tensor.Dimensions[1];
+   BlockSize:=TPasLLMGGUF.GGMLTypeBlockSize(Tensor.GGMLType);
+   Bank^.Blocks:=Depth div BlockSize;
+   Bank^.BlockBytes:=TPasLLMGGUF.GGMLTypeSize(Tensor.GGMLType);
+   if ((Depth mod BlockSize)<>0) or (Tensor.DataSize<>(((Int64(aExperts)*Bank^.Rows)*Bank^.Blocks)*Bank^.BlockBytes)) then begin
+    exit;
+   end;
+   inc(Bytes,Tensor.DataSize);
+
+   if Index=0 then begin
+    if (Depth<>aWidth) or odd(Bank^.Rows) then begin
+     exit;
+    end;
+   end else if (Depth<>(Banks.fMatrices[0].Rows div 2)) or (Bank^.Rows<>aWidth) then begin
+    exit;
+   end;
+
+  end;
+
+  if (Bytes>(Limit-fStats.DenseBytes)) or (not aContext.CanCacheDeviceBuffer(Bytes)) then begin
+   exit;
+  end;
+  for Index:=0 to length(Tensors)-1 do begin
+   Banks.fMatrices[Index].Buffer:=aContext.TryAllocateDeviceBuffer(Tensors[Index].DataSize);
+   if not assigned(Banks.fMatrices[Index].Buffer) then begin
+    exit;
+   end;
+  end;
+
+  // Each ordinary expert descriptor addresses its own rows in the same allocation.
+  SetLength(Data,4 shl 20);
+  for Index:=0 to length(Tensors)-1 do begin
+   Bank:=@Banks.fMatrices[Index];
+   Offset:=0;
+   while Offset<Tensors[Index].DataSize do begin
+    Count:=min(Int64(length(Data)),Tensors[Index].DataSize-Offset);
+    Locks[Index].Acquire;
+    try
+     Tensors[Index].ReadDataRange(Offset,Count,pointer(Data));
+    finally
+     Locks[Index].Release;
+    end;
+    aContext.WriteBuffer(Bank^.Buffer,Offset,pointer(Data),Count);
+    inc(Offset,Count);
+   end;
+
+   Tile:=[Bank^.Buffer];
+   SetLength(Bank^.Views,aExperts);
+   for Expert:=0 to aExperts-1 do begin
+    Bank^.Views[Expert]:=TPasLLMPackedMatrix.Create(Tensors[Index].Dimensions[0],Bank^.Rows,Bank^.Rows,
+                                                    Bank^.Blocks,Bank^.BlockBytes,false,Tile);
+    Bank^.Views[Expert].fWeightRow:=Expert*Bank^.Rows;
+   end;
+  end;
+
+  fBankLayers[aLayer].Banks:=Banks;
+  result:=Banks;
+  Banks:=nil;
+  inc(fStats.DenseBytes,Bytes);
+  inc(fStats.ExpertBankBytes,Bytes);
+ finally
+  FreeAndNil(Banks);
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.ProjectTile(const aName:string;const aExpert,aWidth:integer;const aInput:TPasLLMFloatDynamicArray;
+                                            const aFirst,aCount:Int64;const aRead:TPasLLMLanguageTileReader;
+                                            const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
+var Ops:TPasLLMCondLayers;
+    GPU:TPasLLMCondLayersGPU;
+    Resident:TPasLLMGPUBuffer;
+    Entry,Other:TExpertTile;
+    Index,Oldest:integer;
+    Slot:cardinal;
+    Key:string;
+    Bytes,Limit:TPasLLMInt64;
+    Values:TPasLLMFloatDynamicArray;
+    Value:PPasLLMFloat;
+    X,W:TPasLLMCondTensor;
+begin
+
+ Ops:=fOps;
+ if not TPasLLMOffload.UsesDevice(LayerNumber(aName),fDepth,fDeviceLayers) then begin
+  Ops:=fHost;
+ end;
+ Entry:=nil;
+ Resident:=nil;
+ Bytes:=aCount*SizeOf(TPasLLMFloat);
+ Key:='';
+ if (aExpert<0) and (Ops is TPasLLMCondLayersGPU) and (fDenseBudget>0) then begin
+  Key:=DenseTileKey(aName,aFirst,aCount);
+  if fDense.TryGet(Key,Resident) then begin
+   inc(fStats.DenseHits);
+  end;
+ end;
+
+ if (aExpert>=0) and (fPlacement=TPasLLMLanguagePlacement.Tiered) then begin
+
+  // Only repeated routed tiles enter the bounded cache. Cold expert misses run on the CPU.
+  inc(fClock);
+  Key:=aName+'/'+IntToStr(aFirst)+'/'+IntToStr(aCount);
+  for Index:=0 to fEntries.Count-1 do begin
+   Other:=TExpertTile(fEntries[Index]);
+   if Other.Key=Key then begin
+    Entry:=Other;
+    break;
+   end;
+  end;
+
+  if assigned(Entry) then begin
+   inc(fStats.ExpertHits);
+  end else begin
+   inc(fStats.ExpertMisses);
+   Slot:=0;
+   for Index:=1 to length(Key) do begin
+    Slot:=((Slot*31)+ord(Key[Index])) and high(fSeen);
+   end;
+   if (fSeen[Slot]=Key) and (Bytes<=fBudget) then begin
+    while fStats.ExpertBytes>fBudget-Bytes do begin
+     Oldest:=0;
+     for Index:=1 to fEntries.Count-1 do begin
+      if TExpertTile(fEntries[Index]).LastUse<TExpertTile(fEntries[Oldest]).LastUse then begin
+       Oldest:=Index;
+      end;
+     end;
+     Drop(Oldest);
+    end;
+
+    Values:=aRead(aName,aFirst,aCount);
+    Entry:=TExpertTile.Create;
+    Entry.Key:=Key;
+    Entry.Values:=Values;
+    fEntries.Add(Entry);
+    inc(fStats.ExpertBytes,Bytes);
+   end else begin
+    Ops:=fHost;
+    fSeen[Slot]:=Key;
+   end;
+  end;
+ end;
+
+ if assigned(Entry) then begin
+  Entry.LastUse:=fClock;
+  Values:=Entry.Values;
+ end else if not assigned(Resident) then begin
+  Values:=aRead(aName,aFirst,aCount);
+ end;
+ Ops.BeginLayer;
+ try
+  X:=Ops.Load(aInput,aWidth);
+  if Ops is TPasLLMCondLayersGPU then begin
+   inc(fStats.GPUProjections);
+   GPU:=TPasLLMCondLayersGPU(Ops);
+
+   // Keep the first eligible dense tiles on the device. A sweep across a large model cannot evict them.
+   if (aExpert<0) and (Key<>'') and (not assigned(Resident)) then begin
+
+    // Native FP32 tiles share the packed weight budget. Expanded tiles keep their smaller limit.
+    Limit:=fDenseBudget;
+    if fAutoDenseCache and fGGUF and (DataType(aName)='F32') then begin
+     Limit:=AutomaticDenseCacheLimit(GPU.Backend.GPUContext);
+    end;
+
+    if (Bytes<=(Limit-fStats.DenseBytes)) and GPU.Backend.GPUContext.CanCacheDeviceBuffer(Bytes) then begin
+     Resident:=GPU.Backend.GPUContext.TryAllocateDeviceBuffer(Bytes);
+    end;
+
+    if assigned(Resident) then begin
+     try
+      GPU.Backend.GPUContext.WriteBuffer(Resident,0,pointer(Values),Bytes);
+      fDense.Add(Key,Resident);
+     except
+      Resident.Free;
+      raise;
+     end;
+     inc(fStats.DenseBytes,Bytes);
+    end;
+   end;
+   if assigned(Resident) then begin
+    W:=Default(TPasLLMCondTensor);
+    W.Width:=aWidth;
+    W.Rows:=aCount div aWidth;
+    W.Buffer:=Resident;
+   end else begin
+    W:=GPU.LoadWeight(Values,aWidth,Entry);
+   end;
+   if X.Rows=1 then begin
+    result:=Ops.Read(GPU.ProjectVector(X,W,aSoftCap));
+   end else begin
+    result:=Ops.Read(Ops.Project(X,W));
+   end;
+  end else begin
+   inc(fStats.CPUProjections);
+   W:=Ops.Load(Values,aWidth);
+   result:=Ops.Read(Ops.Project(X,W));
+
+   // CPU placement applies the same cap to the completed dot products.
+   if aSoftCap>0.0 then begin
+    for Index:=0 to length(result)-1 do begin
+     Value:=@result[Index];
+     Value^:=aSoftCap*tanh(Value^/aSoftCap);
+    end;
+   end;
+  end;
+ finally
+  Ops.EndLayer;
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.Read(const aName:string):TPasLLMFloatDynamicArray;
+var Dims:TPasLLMSafeTensorsShape;
+    Count:TPasLLMInt64;
+    Index:TPasLLMInt32;
+begin
+
+ Dims:=Shape(aName);
+ Count:=1;
+ for Index:=0 to length(Dims)-1 do begin
+  if (Dims[Index]<1) or (Count>((High(TPasLLMSizeInt) div SizeOf(TPasLLMFloat)) div Dims[Index])) then begin
+   raise ERangeError.Create('Tensor exceeds addressable memory: '+aName);
+  end;
+  Count:=Count*Dims[Index];
+ end;
+
+ result:=Slice(aName,0,Count);
+
+end;
+
+function TPasLLMLanguageWeights.TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
+                                                const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean;
+begin
+ result:=false;
+end;
+
+// Run a single-token projection from the checkpoint's packed rows. Only one upload tile needs host memory.
+function TPasLLMLanguageWeights.ProjectPackedGGUF(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32;
+                                                  const aTensor:TPasLLMGGUFTensor;const aBase:TPasLLMInt64;const aPermutedHeads:boolean;
+                                                  const aLock:TCriticalSection;const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
+var GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Kernel:TPasLLMGPUKernel;
+    Weight,Temporary:TPasLLMGPUBuffer;
+    Matrix:TPasLLMPackedMatrix;
+    ResidentTiles:TPasLLMPackedTiles;
+    Recording:boolean;
+    Blocks,BlockSize,BlockBytes,First,Count,TileRows:TPasLLMInt32;
+    RowBytes,Limit,Bytes,AlignedBytes:TPasLLMInt64;
+    Raw:TPasLLMUInt8DynamicArray;
+    Key:string;
+
+ procedure FinishBatch(const aSubmit:boolean);
+ begin
+  if Recording then begin
+   Recording:=false;
+   GPU.EndKernelBatch(aSubmit);
+  end;
+ end;
+
+begin
+
+ GPU:=TPasLLMCondLayersGPU(fOps).Backend;
+ Context:=GPU.GPUContext;
+ BlockSize:=TPasLLMGGUF.GGMLTypeBlockSize(aTensor.GGMLType);
+ Blocks:=length(aInput) div BlockSize;
+ BlockBytes:=TPasLLMGGUF.GGMLTypeSize(aTensor.GGMLType);
+ RowBytes:=TPasLLMInt64(Blocks)*BlockBytes;
+ Limit:=fDenseBudget;
+ if fAutoDenseCache then begin
+  Limit:=AutomaticDenseCacheLimit(Context);
+ end;
+
+ // A dispatch fits both the device's portable group count and a bounded staging buffer.
+ Bytes:=16 shl 20;
+ if Limit>0 then begin
+  Bytes:=min(Bytes,Limit);
+ end;
+ TileRows:=min(Int64(65535),max(Int64(1),Bytes div RowBytes));
+ result:=nil;
+ SetLength(result,aRows);
+ Recording:=false;
+ Context.Lock.Acquire;
+ try
+  // These vectors cross the host boundary once per projection and are reused across layers.
+  PrepareVectors(Context,aInput,result);
+
+  Matrix:=CachedMatrix(aName);
+  if assigned(Matrix) then begin
+   GPU.BeginKernelBatch;
+   Recording:=true;
+   Matrix.RecordProjection(GPU,Matrix.ProjectionKernel(Context),VectorInput,fVectorOutput);
+   if aSoftCap>0.0 then begin
+    GPU.RecordSoftCap(fVectorOutput,aRows,aSoftCap);
+   end;
+   FinishBatch(true);
+   Context.ReadBuffer(fVectorOutput,0,pointer(result),length(result)*SizeOf(TPasLLMFloat));
+   CountResident(length(Matrix.Tiles));
+   exit;
+  end;
+
+  // The initial tile upload uses the same projection kernel as later cache hits.
+  Kernel:=PackedProjectionKernel(Context,BlockBytes);
+  if Limit>0 then begin
+   SetLength(ResidentTiles,1+((aRows-1) div TileRows));
+  end;
+  First:=0;
+  while First<aRows do begin
+   Count:=min(aRows-First,TileRows);
+   Bytes:=Count*RowBytes;
+   AlignedBytes:=(Bytes+3) and (not Int64(3));
+   Key:='gguf/'+aName+'/'+IntToStr(First);
+   Temporary:=nil;
+   try
+
+    // Read and upload only on a cache miss. Q6_K ends on a halfword for odd block counts.
+    if fDense.TryGet(Key,Weight) then begin
+     inc(fStats.DenseHits);
+    end else begin
+     FinishBatch(true);
+     SetLength(Raw,AlignedBytes);
+     aLock.Acquire;
+     try
+      aTensor.ReadDataRange(((aBase div BlockSize)*BlockBytes)+(First*RowBytes),Bytes,pointer(Raw));
+     finally
+      aLock.Release;
+     end;
+
+     Weight:=nil;
+     if (AlignedBytes<=(Limit-fStats.DenseBytes)) and Context.CanCacheDeviceBuffer(AlignedBytes) then begin
+      Weight:=Context.TryAllocateDeviceBuffer(AlignedBytes);
+     end;
+     if assigned(Weight) then begin
+      Temporary:=Weight;
+      Context.WriteBuffer(Weight,0,pointer(Raw),AlignedBytes);
+      fDense.Add(Key,Weight);
+      Temporary:=nil;
+      inc(fStats.DenseBytes,AlignedBytes);
+     end else begin
+      Temporary:=Context.AllocateBuffer(AlignedBytes,TPasLLMGPUBufferUsage.DeviceLocal);
+      Weight:=Temporary;
+      Context.WriteBuffer(Weight,0,pointer(Raw),AlignedBytes);
+     end;
+    end;
+
+    // All resident tiles write disjoint rows of the same result in one submission.
+    if not Recording then begin
+     GPU.BeginKernelBatch;
+     Recording:=true;
+    end;
+    GPU.RecordKernel(Kernel,[VectorInput,Weight,fVectorOutput],['blocks','blockBytes','firstRow'],
+                     [Blocks,BlockBytes,First],Count);
+
+    // Earlier tiles may already have been submitted. The final tile completes the shared output.
+    if (aSoftCap>0.0) and ((First+Count)=aRows) then begin
+     GPU.RecordSoftCap(fVectorOutput,aRows,aSoftCap);
+    end;
+
+    if assigned(Temporary) then begin
+     FinishBatch(true);
+     ResidentTiles:=nil;
+    end else if assigned(ResidentTiles) then begin
+     ResidentTiles[First div TileRows]:=Weight;
+    end;
+    inc(fStats.GPUProjections);
+
+   finally
+    if assigned(Temporary) then begin
+     FinishBatch(false);
+     Temporary.Free;
+    end;
+   end;
+   inc(First,Count);
+  end;
+
+  FinishBatch(true);
+  Context.ReadBuffer(fVectorOutput,0,pointer(result),length(result)*SizeOf(TPasLLMFloat));
+  if assigned(ResidentTiles) then begin
+   Matrix:=TPasLLMPackedMatrix.Create(length(aInput),aRows,TileRows,Blocks,BlockBytes,aPermutedHeads,ResidentTiles);
+   try
+    fMatrices.Add(aName,Matrix);
+   except
+    Matrix.Free;
+    raise;
+   end;
+  end;
+ finally
+  FinishBatch(false);
+  Context.Lock.Release;
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.Linear(const aName:string;const aInput:TPasLLMFloatDynamicArray;
+                                       const aExpert:TPasLLMInt32;const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
+begin
+ result:=ProjectRows(aName,aInput,length(aInput),aExpert,aSoftCap);
+end;
+
+function TPasLLMLanguageWeights.LinearDecodedExpert(const aName:string;const aInput:TPasLLMFloatDynamicArray;
+                                                    const aExpert,aRows:integer;const aRead:TPasLLMLanguageTileReader):TPasLLMFloatDynamicArray;
+var Width,First,Count:integer;
+    Part:TPasLLMFloatDynamicArray;
+    Base:Int64;
+begin
+
+ Width:=length(aInput);
+ if (aExpert<0) or (aRows<1) or (Width=0) or (not assigned(aRead)) or
+    (Int64(aRows)*Width>High(Int64) div (Int64(aExpert)+1)) then begin
+  raise ERangeError.Create('Invalid decoded expert projection '+aName);
+ end;
+ {$if SizeOf(Pointer)<8}
+ if aRows>(High(TPasLLMSizeInt) div SizeOf(TPasLLMFloat)) then begin
+  raise ERangeError.Create('Decoded expert output exceeds addressable memory: '+aName);
+ end;
+ {$ifend}
+ Base:=Int64(aExpert)*aRows*Width;
+ result:=nil;
+ SetLength(result,aRows);
+ First:=0;
+ while First<aRows do begin
+  Count:=min(aRows-First,max(1,(1024*1024) div Width));
+  Part:=ProjectTile(aName,aExpert,Width,aInput,Base+(Int64(First)*Width),Int64(Count)*Width,aRead);
+  Move(Part[0],result[First],Count*SizeOf(TPasLLMFloat));
+  inc(First,Count);
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.LinearRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32;
+                                           const aExpert:TPasLLMInt32):TPasLLMFloatDynamicArray;
+begin
+ result:=ProjectRows(aName,aInput,aWidth,aExpert,0.0);
+end;
+
+type TPasLLMRowDot=function(const aWeight,aInput:PPasLLMFloatArray;const aWidth:TPasLLMInt32):TPasLLMFloat;
+                            {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
+
+function DotRow(const aWeight,aInput:PPasLLMFloatArray;const aWidth:TPasLLMInt32):TPasLLMFloat;
+                {$if defined(fpc) and defined(cpuamd64)}ms_abi_default;{$ifend}
+var Column:TPasLLMInt32;
+begin
+ result:=0.0;
+ for Column:=0 to aWidth-1 do begin
+  result:=result+(aWeight^[Column]*aInput^[Column]);
+ end;
+end;
+
+{$ifdef cpuamd64}
+// Accumulate a decoded GGUF row with two independent vector sums.
+function DotRowAVX(const aWeight,aInput:PPasLLMFloatArray;const aWidth:TPasLLMInt32):TPasLLMFloat;
+                    assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ vxorps ymm0,ymm0,ymm0
+ vxorps ymm1,ymm1,ymm1
+@Loop:
+ vmovups ymm2,[rcx]
+ vmovups ymm3,[rcx+32]
+ vfmadd231ps ymm0,ymm2,[rdx]
+ vfmadd231ps ymm1,ymm3,[rdx+32]
+ add rcx,64
+ add rdx,64
+ sub r8d,16
+ jnz @Loop
+ vaddps ymm0,ymm0,ymm1
+ vextractf128 xmm1,ymm0,1
+ vaddps xmm0,xmm0,xmm1
+ vhaddps xmm0,xmm0,xmm0
+ vhaddps xmm0,xmm0,xmm0
+ vzeroupper
+end;
+
+type TPasLLMPackedDotScales=array[0..15] of TPasLLMFloat;
+     TPasLLMPackedDot=function(const aPacked:PPasLLMUInt8Array;const aInput:PPasLLMFloatArray;const aWidth:TPasLLMInt32;
+                               var aScales:TPasLLMPackedDotScales):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
+
+// Decode each 32-weight Q4_K group in registers, keeping the two sums in the order of DotRowAVX.
+function DotRowQ4K(const aPacked:PPasLLMUInt8Array;const aInput:PPasLLMFloatArray;const aWidth:TPasLLMInt32;
+                   var aScales:TPasLLMPackedDotScales):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+const Nibbles:TPasLLMUInt32=$0f0f0f0f;
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ vxorps ymm0,ymm0,ymm0
+ vxorps ymm1,ymm1,ymm1
+
+@Block:
+ // Gather the low six bits of the first four scales and minima.
+ mov eax,[rcx+4]
+ mov r10d,[rcx+8]
+ mov r11d,eax
+ and r11d,$3f3f3f3f
+ mov [r9],r11d
+ mov r11d,r10d
+ and r11d,$3f3f3f3f
+ mov [r9+8],r11d
+
+ // The final four combine two high bits from those bytes with a separate nibble.
+ shr eax,2
+ and eax,$30303030
+ mov r11d,[rcx+12]
+ and r11d,$0f0f0f0f
+ or eax,r11d
+ mov [r9+4],eax
+ shr r10d,2
+ and r10d,$30303030
+ mov eax,[rcx+12]
+ shr eax,4
+ and eax,$0f0f0f0f
+ or r10d,eax
+ mov [r9+12],r10d
+
+ // Apply the two FP16 block factors once to all eight groups.
+ vmovd xmm2,dword ptr [rcx]
+ vcvtph2ps xmm2,xmm2
+ vshufps xmm3,xmm2,xmm2,$55
+ vbroadcastss ymm2,xmm2
+ vbroadcastss ymm3,xmm3
+ vpmovzxbd ymm4,qword ptr [r9]
+ vpmovzxbd ymm5,qword ptr [r9+8]
+ vcvtdq2ps ymm4,ymm4
+ vcvtdq2ps ymm5,ymm5
+ vmulps ymm4,ymm4,ymm2
+ vmulps ymm5,ymm5,ymm3
+ vmovups [r9],ymm4
+ vmovups [r9+32],ymm5
+
+ xor r10d,r10d
+@Group:
+ vbroadcastss ymm4,dword ptr [r9+r10*4]
+ vbroadcastss ymm5,dword ptr [r9+r10*4+32]
+ mov eax,r10d
+ shr eax,1
+ shl eax,5
+ lea rax,[rcx+rax+16]
+ xor r11d,r11d
+
+@Half:
+ // Two consecutive groups share bytes, with the second group in the high nibbles.
+ vmovdqu xmm2,[rax+r11]
+ test r10d,1
+ jz @Low
+ vpsrlw xmm2,xmm2,4
+@Low:
+ vpbroadcastd xmm3,dword ptr [rip+Nibbles]
+ vpand xmm2,xmm2,xmm3
+ vpmovzxbd ymm3,xmm2
+ vpsrldq xmm2,xmm2,8
+ vpmovzxbd ymm2,xmm2
+ vcvtdq2ps ymm3,ymm3
+ vcvtdq2ps ymm2,ymm2
+ vmulps ymm3,ymm3,ymm4
+ vmulps ymm2,ymm2,ymm4
+ vsubps ymm3,ymm3,ymm5
+ vsubps ymm2,ymm2,ymm5
+ vfmadd231ps ymm0,ymm3,[rdx]
+ vfmadd231ps ymm1,ymm2,[rdx+32]
+
+ add rdx,64
+ add r11d,16
+ cmp r11d,32
+ jb @Half
+ inc r10d
+ cmp r10d,8
+ jb @Group
+ add rcx,144
+ sub r8d,256
+ jnz @Block
+
+ vaddps ymm0,ymm0,ymm1
+ vextractf128 xmm1,ymm0,1
+ vaddps xmm0,xmm0,xmm1
+ vhaddps xmm0,xmm0,xmm0
+ vhaddps xmm0,xmm0,xmm0
+ vzeroupper
+end;
+
+// Combine the two Q6_K bit planes before multiplying by the signed scale of each 16 weights.
+function DotRowQ6K(const aPacked:PPasLLMUInt8Array;const aInput:PPasLLMFloatArray;const aWidth:TPasLLMInt32;
+                   var aScales:TPasLLMPackedDotScales):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+const Nibbles:TPasLLMUInt32=$0f0f0f0f;
+      HighBits:TPasLLMUInt32=$30303030;
+      Bias:TPasLLMUInt32=$20202020;
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ vxorps ymm0,ymm0,ymm0
+ vxorps ymm1,ymm1,ymm1
+
+@Block:
+ // The FP16 scale occupies the last two bytes, including in the last block of a file.
+ movzx eax,word ptr [rcx+208]
+ vmovd xmm2,eax
+ vcvtph2ps xmm2,xmm2
+ vbroadcastss ymm2,xmm2
+ vpmovsxbd ymm3,qword ptr [rcx+192]
+ vpmovsxbd ymm4,qword ptr [rcx+200]
+ vcvtdq2ps ymm3,ymm3
+ vcvtdq2ps ymm4,ymm4
+ vmulps ymm3,ymm3,ymm2
+ vmulps ymm4,ymm4,ymm2
+ vmovups [r9],ymm3
+ vmovups [r9+32],ymm4
+ xor r10d,r10d
+
+@Group:
+ // Each half has four groups sharing one high plane and two low planes.
+ mov eax,r10d
+ and eax,4
+ shl eax,3
+ vmovdqu ymm3,[rcx+rax+128]
+ add eax,eax
+ mov r11d,r10d
+ and r11d,1
+ shl r11d,5
+ add eax,r11d
+ vmovdqu ymm2,[rcx+rax]
+ test r10d,2
+ jz @Low
+ vpsrlw ymm2,ymm2,4
+@Low:
+ vpbroadcastd ymm5,dword ptr [rip+Nibbles]
+ vpand ymm2,ymm2,ymm5
+ mov eax,r10d
+ and eax,3
+ add eax,eax
+ vmovd xmm4,eax
+ vpsrlw ymm3,ymm3,xmm4
+ vpsllw ymm3,ymm3,4
+ vpbroadcastd ymm5,dword ptr [rip+HighBits]
+ vpand ymm3,ymm3,ymm5
+ vpor ymm2,ymm2,ymm3
+ vpbroadcastd ymm5,dword ptr [rip+Bias]
+ vpsubb ymm2,ymm2,ymm5
+ vextracti128 xmm3,ymm2,1
+
+ // The first and second 16 codes use consecutive scales and the same two accumulators.
+ vbroadcastss ymm5,dword ptr [r9+r10*8]
+ vpmovsxbd ymm4,xmm2
+ vpsrldq xmm2,xmm2,8
+ vpmovsxbd ymm2,xmm2
+ vcvtdq2ps ymm4,ymm4
+ vcvtdq2ps ymm2,ymm2
+ vmulps ymm4,ymm4,ymm5
+ vmulps ymm2,ymm2,ymm5
+ vfmadd231ps ymm0,ymm4,[rdx]
+ vfmadd231ps ymm1,ymm2,[rdx+32]
+ vbroadcastss ymm5,dword ptr [r9+r10*8+4]
+ vpmovsxbd ymm4,xmm3
+ vpsrldq xmm3,xmm3,8
+ vpmovsxbd ymm3,xmm3
+ vcvtdq2ps ymm4,ymm4
+ vcvtdq2ps ymm3,ymm3
+ vmulps ymm4,ymm4,ymm5
+ vmulps ymm3,ymm3,ymm5
+ vfmadd231ps ymm0,ymm4,[rdx+64]
+ vfmadd231ps ymm1,ymm3,[rdx+96]
+
+ add rdx,128
+ inc r10d
+ cmp r10d,8
+ jb @Group
+ add rcx,210
+ sub r8d,256
+ jnz @Block
+
+ vaddps ymm0,ymm0,ymm1
+ vextractf128 xmm1,ymm0,1
+ vaddps xmm0,xmm0,xmm1
+ vhaddps xmm0,xmm0,xmm0
+ vhaddps xmm0,xmm0,xmm0
+ vzeroupper
+end;
+{$endif}
+
+procedure TPasLLMLanguageWeights.PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                                           const aFromIndex,aToIndex:TPasMPNativeInt);
+{$ifdef cpuamd64}
+const PackedFeatures=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask) or PasLLMCPUFeatures_X86_F16C_Mask;
+{$endif}
+var Job:PPasLLMHostRows;
+    Values:TPasLLMFloatDynamicArray;
+    Input:PPasLLMFloatArray;
+    Row,Position:TPasLLMSizeInt;
+    Dot:TPasLLMRowDot;
+    {$ifdef cpuamd64}
+    PackedDot:TPasLLMPackedDot;
+    Scales:TPasLLMPackedDotScales;
+    {$endif}
+    Sum:TPasLLMFloat;
+begin
+
+ Job:=aData;
+
+ // The activation blocks are shared read-only by every output row and worker.
+ if assigned(Job^.Q8KDot) then begin
+  for Row:=aFromIndex to aToIndex do begin
+   Sum:=Job^.Q8KDot(@Job^.PackedData^[Row*Job^.Stride],Job^.Q8K);
+   if Job^.SoftCap>0.0 then begin
+    Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
+   end;
+   Job^.Output^[Row]:=Sum;
+  end;
+  exit;
+ end;
+
+ {$ifdef cpuamd64}
+ // A single query consumes each quantized weight only once.
+ if (Job^.Positions=1) and ((PasLLMCPUFeatures and PackedFeatures)=PackedFeatures) then begin
+  case Job^.Encoding of
+   TPasLLMGGMLType.Q4_K:begin
+    PackedDot:=DotRowQ4K;
+   end;
+   TPasLLMGGMLType.Q6_K:begin
+    PackedDot:=DotRowQ6K;
+   end;
+   else begin
+    PackedDot:=nil;
+   end;
+  end;
+  if assigned(PackedDot) then begin
+   for Row:=aFromIndex to aToIndex do begin
+    Sum:=PackedDot(@Job^.PackedData^[Row*Job^.Stride],Job^.Input,Job^.Width,Scales);
+    if Job^.SoftCap>0.0 then begin
+     Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
+    end;
+    Job^.Output^[Row]:=Sum;
+   end;
+   exit;
+  end;
+ end;
+ {$endif}
+
+ // Decode into worker-local storage and reuse each weight row across all prompt positions.
+ Dot:=DotRow;
+ {$ifdef cpuamd64}
+ if ((Job^.Width and 15)=0) and ((PasLLMCPUFeatures and PasLLMCPUFeatures_X86_FMA3_Mask)<>0) then begin
+  Dot:=DotRowAVX;
+ end;
+ {$endif}
+ SetLength(Values,Job^.Width);
+ for Row:=aFromIndex to aToIndex do begin
+  TPasLLMGGUF.Dequantize(Job^.Encoding,@Job^.PackedData^[Row*Job^.Stride],pointer(Values),Job^.Width);
+  for Position:=0 to Job^.Positions-1 do begin
+   Input:=@Job^.Input^[Position*Job^.Width];
+   Sum:=Dot(pointer(Values),Input,Job^.Width);
+   if Job^.SoftCap>0.0 then begin
+    Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
+   end;
+   Job^.Output^[(Position*Job^.Outputs)+Row]:=Sum;
+  end;
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.TryHostRows(const aTensor:TPasLLMGGUFTensor;const aLock:TCriticalSection;const aInput:TPasLLMFloatDynamicArray;
+                                           const aWidth,aOutputs:TPasLLMInt32;const aBase:TPasLLMInt64;
+                                           const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean;
+var Job:TPasLLMHostRows;
+    Bytes:TPasLLMUInt8DynamicArray;
+    Mapped:PPasLLMUInt8Array;
+    BlockSize,First,Count,TileRows,Grain:TPasLLMInt32;
+    Stride:TPasLLMInt64;
+    Pool:TPasMP;
+begin
+
+ // Only directly named, row-aligned checkpoint matrices use this path.
+ result:=false;
+ if (not assigned(aTensor)) or (aTensor.CountDimensions<2) or (aTensor.Dimensions[0]<>aWidth) or
+    (not TPasLLMGGUF.CanDequantize(aTensor.GGMLType)) then begin
+  exit;
+ end;
+ BlockSize:=TPasLLMGGUF.GGMLTypeBlockSize(aTensor.GGMLType);
+ if ((aWidth mod BlockSize)<>0) or (aBase<0) or ((aBase mod aWidth)<>0) or
+    ((TPasLLMInt64(aOutputs)*aWidth)>(aTensor.CountElements-aBase)) then begin
+  exit;
+ end;
+ Stride:=TPasLLMInt64(aWidth div BlockSize)*TPasLLMGGUF.GGMLTypeSize(aTensor.GGMLType);
+ if Stride>(8 shl 20) then begin
+  exit;
+ end;
+ {$if sizeof(pointer)<8}
+ if aWidth>(high(TPasLLMSizeInt) div sizeof(TPasLLMFloat)) then begin
+  exit;
+ end;
+ {$ifend}
+
+ // Read bounded packed tiles under the shared file lock, then let independent workers consume the rows.
+ Job.Encoding:=aTensor.GGMLType;
+ Job.Input:=pointer(aInput);
+ Job.Width:=aWidth;
+ Job.Stride:=Stride;
+ Job.Outputs:=aOutputs;
+ Job.Positions:=length(aInput) div aWidth;
+ Job.SoftCap:=aSoftCap;
+
+ // Quantize once per projection, before dividing the output rows into tiles.
+ Job.Q8KDot:=nil;
+ if fCPUQ8KActivations and (Job.Positions=1) and
+    (Job.Encoding in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q6_K]) and PasLLMQuantizeQ8K(aInput,Job.Q8K) then begin
+  if Job.Encoding=TPasLLMGGMLType.Q4_K then begin
+   Job.Q8KDot:=PasLLMDotQ4KQ8K;
+  end else begin
+   Job.Q8KDot:=PasLLMDotQ6KQ8K;
+  end;
+ end;
+
+ SetLength(aOutput,TPasLLMSizeInt(Job.Positions)*aOutputs);
+ TileRows:=min(TPasLLMInt64(aOutputs),(8 shl 20) div Stride);
+ Mapped:=aTensor.GetDataPointer;
+ if assigned(Mapped) and assigned(Job.Q8KDot) then begin
+  // All mapped rows can share one parallel invocation and the same quantized activation buffer.
+  TileRows:=aOutputs;
+ end else if not assigned(Mapped) then begin
+  SetLength(Bytes,TileRows*Job.Stride);
+ end;
+ Pool:=fHost.Pool;
+ First:=0;
+ while First<aOutputs do begin
+  Count:=min(TileRows,aOutputs-First);
+  if assigned(Mapped) then begin
+   Job.PackedData:=@Mapped^[((aBase div aWidth)+First)*Stride];
+  end else begin
+   Job.PackedData:=pointer(Bytes);
+   aLock.Acquire;
+   try
+    aTensor.ReadDataRange(((aBase div aWidth)+First)*Stride,Count*Job.Stride,Job.PackedData);
+   finally
+    aLock.Release;
+   end;
+  end;
+  Job.Output:=@aOutput[First];
+  if assigned(Pool) and (Count>=64) then begin
+   Grain:=max(8,Count div max(1,Pool.CountJobWorkerThreads*2));
+   Pool.Invoke(Pool.ParallelFor(@Job,0,Count-1,PackedRows,Grain,PasMPDefaultDepth,nil,0,0,0,false));
+  end else begin
+   PackedRows(nil,0,@Job,0,Count-1);
+  end;
+  inc(First,Count);
+ end;
+ inc(fStats.CPUProjections);
+ result:=true;
+
+end;
+
+function TPasLLMLanguageWeights.TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;
+                                             const aWidth,aOutputs:TPasLLMInt32;out aOutput:TPasLLMFloatDynamicArray):boolean;
+var GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Matrix:TPasLLMPackedMatrix;
+    Input:TPasLLMGPUBuffer;
+    Positions:TPasLLMInt32;
+begin
+
+ result:=false;
+ GPU:=DeviceForLayer(aName);
+ if not assigned(GPU) then begin
+  exit;
+ end;
+ Context:=GPU.GPUContext;
+ Context.Lock.Acquire;
+ try
+  Matrix:=CachedMatrix(aName);
+  Positions:=length(aInput) div aWidth;
+  if (not assigned(Matrix)) or Matrix.PermutedHeads or (Matrix.Width<>aWidth) or (Matrix.Rows<>aOutputs) or
+     (Positions>65535) or {$if sizeof(pointer)>4}(length(aInput)>high(TPasLLMInt32)) or {$ifend}
+     ((TPasLLMInt64(Positions)*aOutputs)>high(TPasLLMInt32)) or
+     ((TPasLLMUInt64(max(length(aInput),TPasLLMSizeInt(Positions)*aOutputs))*sizeof(TPasLLMFloat))>Context.MaximumStorageBufferRange) then begin
+   exit;
+  end;
+  Input:=UploadVector(Context,0,aInput,true);
+  if (not assigned(Input)) or (not TryPrepareReadback(Context,Positions*aOutputs)) then begin
+   exit;
+  end;
+
+  // Every workgroup row reads the same weights and selects one complete prompt vector.
+  GPU.BeginKernelBatch;
+  try
+   Matrix.RecordRows(GPU,Input,fVectorOutput,Positions,0,aOutputs);
+  except
+   GPU.EndKernelBatch(false);
+   raise;
+  end;
+  GPU.EndKernelBatch(true);
+  SetLength(aOutput,TPasLLMSizeInt(Positions)*aOutputs);
+  Context.ReadBuffer(fVectorOutput,0,pointer(aOutput),length(aOutput)*sizeof(TPasLLMFloat));
+  CountResident(length(Matrix.fTiles));
+  result:=true;
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.ProjectRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aExpert:TPasLLMInt32;
+                                            const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
+const TileValues=1024*1024;
+var Dims:TPasLLMSafeTensorsShape;
+    Part:TPasLLMFloatDynamicArray;
+    Inputs,Outputs,First,Count,Rows,Row,Rank,Axis,OutputAxis:TPasLLMInt32;
+    Base,Width:TPasLLMInt64;
+    Tensor:TPasLLMGGUFTensor;
+    Lock:TCriticalSection;
+begin
+
+ Dims:=Shape(aName);
+ Rank:=length(Dims);
+ OutputAxis:=ord(aExpert>=0);
+ if (Rank<(OutputAxis+2)) or ((aExpert>=0) and (Rank<>3)) then begin
+  raise EConvertError.Create('Invalid matrix rank: '+aName);
+ end;
+
+ // Spatial and temporal patch filters flatten the axes following the output channel.
+ Width:=1;
+ for Axis:=OutputAxis+1 to Rank-1 do begin
+  if (Dims[Axis]<1) or (Width>(High(TPasLLMInt32) div Dims[Axis])) then begin
+   raise ERangeError.Create('Invalid projection width: '+aName);
+  end;
+  Width:=Width*Dims[Axis];
+ end;
+ if ((aWidth<=0) or (Width<>aWidth)) or ((length(aInput)=0) or ((length(aInput) mod aWidth)<>0)) then begin
+  raise EConvertError.Create('Invalid projection input: '+aName);
+ end;
+
+ Rows:=length(aInput) div aWidth;
+ if (Dims[OutputAxis]<1) or (Dims[OutputAxis]>High(TPasLLMInt32)) or
+    (Dims[OutputAxis]>((High(TPasLLMSizeInt) div SizeOf(TPasLLMFloat)) div Rows)) then begin
+  raise ERangeError.Create('Invalid projection output width: '+aName);
+ end;
+
+ Outputs:=Dims[OutputAxis];
+ Base:=0;
+ if aExpert>=0 then begin
+  if aExpert>=Dims[0] then begin
+   raise ERangeError.Create('Expert outside tensor: '+aName);
+  end;
+  Base:=(TPasLLMInt64(aExpert)*Outputs)*aWidth;
+ end;
+
+ // Tiered expert placement keeps its own admission and eviction policy.
+ if fGGUF and ((aExpert<0) or (fPlacement=TPasLLMLanguagePlacement.Layers)) then begin
+  if (Rows=1) and ((aWidth mod 32)=0) then begin
+   if TryPackedVector(aName,aInput,Outputs,aExpert,aSoftCap,result) then begin
+    exit;
+   end;
+  end;
+  if not assigned(DeviceForLayer(aName)) then begin
+   Tensor:=PackedSource(aName,Lock);
+   if TryHostRows(Tensor,Lock,aInput,aWidth,Outputs,Base,aSoftCap,result) then begin
+    exit;
+   end;
+  end else if (Rows>1) and (aExpert<0) and (aSoftCap=0.0) then begin
+   if TryDeviceRows(aName,aInput,aWidth,Outputs,result) then begin
+    exit;
+   end;
+  end;
+ end;
+
+ // Read only the selected expert and bounded output tiles, including for the vocabulary head.
+ SetLength(result,TPasLLMSizeInt(Rows)*Outputs);
+ First:=0;
+ Inputs:=max(1,TileValues div aWidth);
+ while First<Outputs do begin
+
+  Count:=min(Outputs-First,Inputs);
+  Part:=ProjectTile(aName,aExpert,aWidth,aInput,Base+(TPasLLMInt64(First)*aWidth),TPasLLMInt64(Count)*aWidth,Slice,aSoftCap);
+
+  for Row:=0 to Rows-1 do begin
+   Move(Part[Row*Count],result[(TPasLLMSizeInt(Row)*Outputs)+First],Count*SizeOf(TPasLLMFloat));
+  end;
+  inc(First,Count);
+
+ end;
+
+end;
+
+{ TPasLLMLanguageDecoder }
+
+constructor TPasLLMLanguageDecoder.Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject);
+begin
+
+ inherited Create;
+
+ fWeights:=aWeights;
+ fRootConfig:=aConfig;
+ fConfig:=aConfig.Properties['text_config'] as TPasJSONItemObject;
+ if not assigned(fConfig) then begin
+  fConfig:=fRootConfig;
+ end;
+
+end;
+
+destructor TPasLLMLanguageDecoder.Destroy;
+begin
+ inherited Destroy;
+end;
+
+function TPasLLMLanguageDecoder.EncodeAudio(const aAudio:TPasLLMLanguageAudio):TPasLLMFloatDynamicArray;
+begin
+ result:=nil;
+ raise EArgumentException.Create('The selected decoder does not support audio input');
+end;
+
+function TPasLLMLanguageDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+begin
+ if fWeights.Has('lm_head.weight') then begin
+  result:=fWeights.Linear('lm_head.weight',aHidden);
+ end else begin
+  result:=fWeights.Linear('model.language_model.embed_tokens.weight',aHidden);
+ end;
+end;
+
+end.
