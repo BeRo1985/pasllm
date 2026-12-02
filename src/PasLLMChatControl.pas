@@ -3695,12 +3695,14 @@ end;
 
 procedure TPasLLMChatControl.TChatThread.SynchronizedSetMemoInputFocus;
 begin
- // Set focus to memo input from main thread
- if assigned(self) and assigned(fChatControl) and assigned(fChatControl.fMemoInput) then begin
 {$ifndef FMX}
-  fChatControl.fMemoInput.SetFocus;
-{$endif}
+ // A prompt submitted since the last GUI update may already have disabled the editor.
+ if assigned(fChatControl) and assigned(fChatControl.fMemoInput) then begin
+  if fChatControl.fMemoInput.{$ifdef LCL}CanSetFocus{$else}CanFocus{$endif} then begin
+   fChatControl.fMemoInput.SetFocus;
+  end;
  end;
+{$endif}
 end;
 
 procedure TPasLLMChatControl.TChatThread.SetSessionFromThread;
@@ -5589,8 +5591,25 @@ begin
 end;
 
 procedure TPasLLMChatControl.UpdateInputState;
-var s:String;
+var s,WorkingStatus:string;
 begin
+
+ // Show decoder progress while the visible conversation is waiting for its next answer.
+ WorkingStatus:='Working...';
+ if fIsWorking and assigned(fSession) then begin
+  case fSession.State of
+   TPasLLMModelInferenceInstance.TChatSession.TState.ProcessingPlaybackTokens:begin
+    WorkingStatus:=Format('History %d/%d',[fSession.CurrentPosition,fSession.CountPlaybackPromptTokens]);
+   end;
+   TPasLLMModelInferenceInstance.TChatSession.TState.ProcessingUserPromptToken,
+   TPasLLMModelInferenceInstance.TChatSession.TState.ProcessingToolPromptToken:begin
+    WorkingStatus:=Format('Prompt %d/%d',[min(fSession.CurrentPosition,fSession.PromptIndex),fSession.CountPromptTokens]);
+   end;
+   else begin
+   end;
+  end;
+ end;
+
  fButtonSend.Enabled:=not fIsWorking;
  fButtonStop.Enabled:=fIsWorking;
  fComboBoxModel.Enabled:=not fIsWorking;
@@ -5611,7 +5630,7 @@ begin
    fStatusBar.Panels[3].Text:=s+' total tokens/second';}
   end;
   if assigned(fStatusBarLabel1) then begin
-   fStatusBarLabel1.Text:='Working...';
+   fStatusBarLabel1.Text:=WorkingStatus;
   end;
   if assigned(fStatusBarLabel2) then begin
    str(fSession.GetPromptTokensPerSecond:7:5,s);
@@ -5658,7 +5677,7 @@ begin
  if fIsWorking then begin
   fButtonSend.Caption:='&Stop';
   if assigned(fStatusBar) then begin
-   fStatusBar.Panels[0].Text:='Working...';
+   fStatusBar.Panels[0].Text:=WorkingStatus;
    str(fSession.GetPromptTokensPerSecond:7:5,s);
    fStatusBar.Panels[1].Text:=s+' prompt tokens/second';
    str(fSession.GetOutputTokensPerSecond:7:5,s);

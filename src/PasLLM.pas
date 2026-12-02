@@ -1496,6 +1496,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               property ChatTemplate:TPinjaChatTemplate read fChatTemplate write fChatTemplate;
               property PromptTokens:TPasLLMInt32DynamicArray read fPromptTokens write fPromptTokens;
               property CountPromptTokens:TPasLLMSizeInt read fCountPromptTokens write fCountPromptTokens;
+              property CountPlaybackPromptTokens:TPasLLMSizeInt read fCountPlaybackPromptTokens;
               property PromptIndex:TPasLLMInt32 read fPromptIndex write fPromptIndex;
               
               // Tool calling properties
@@ -9489,6 +9490,18 @@ var Batch,Index:TPasLLMInt32;
     StartTime:TPasLLMUInt64;
 begin
 
+ // A changed prompt may require rebuilding recurrent state for tokens already in the history.
+ // Yield after each block so the caller can stop or close the chat before the next submission.
+ if assigned(fOwner.fLanguage) and (fNextToken<0) and (fCurrentPosition<fPromptIndex) then begin
+  Batch:=fOwner.PromptBatchCount(fPromptIndex-fCurrentPosition,fCurrentPosition);
+  StartTime:=GetCurrentTime;
+  fOwner.ForwardTokens(copy(fPromptTokens,fCurrentPosition,Batch),fCurrentPosition,[]);
+  inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
+  inc(fPromptAccumulatedTokens,Batch);
+  inc(fCurrentPosition,Batch);
+  exit;
+ end;
+
  // The next token is pending. Leave the last prompt token for the next state to evaluate.
  Batch:=1;
  if fNextToken>=0 then begin
@@ -9764,14 +9777,16 @@ begin
 
    fPromptIndex:=0;
    if assigned(fOwner.fLanguage) then begin
-    // Reuse the evaluated conversation up to the first token changed by the checkpoint template.
-    fCurrentPosition:=fOwner.fLanguage.CommonPrefix(fPromptTokens,fCountPromptTokens-1);
-    fOwner.fLanguage.Seek(fCurrentPosition);
-    fTokenList.Clear;
-    while fPromptIndex<fCurrentPosition do begin
-     fTokenList.Add(fPromptTokens[fPromptIndex]);
-     inc(fPromptIndex);
+    // Keep an append-only cache. A changed past turn needs a fresh recurrent state.
+    fPromptIndex:=fOwner.fLanguage.CommonPrefix(fPromptTokens,fCountPromptTokens-1);
+    if fPromptIndex<fOwner.fLanguage.Count then begin
+     fOwner.fLanguage.Reset;
     end;
+    fCurrentPosition:=fOwner.fLanguage.Count;
+
+    // The matching tokens remain in the transcript even while the decoder rebuilds them.
+    fTokenList.Clear;
+    fTokenList.Append(fPromptTokens,fPromptIndex);
    end;
    fLastSamplerOutput:=false;
    fAssistantMessage:=nil;
