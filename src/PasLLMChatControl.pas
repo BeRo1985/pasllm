@@ -587,6 +587,8 @@ type { TPasLLMChatControl }
        fCheckBoxTools:TCheckBox;
        fCheckBoxGPU:TCheckBox;
        fContextSizeEdit:{$ifdef FMX}TSpinBox{$else}TSpinEdit{$endif};
+       fAutoCompactCheck:TCheckBox;
+       fCompactPercentEdit:{$ifdef FMX}TSpinBox{$else}TSpinEdit{$endif};
        fTimerOutput:TTimer;
 
        // Rendering
@@ -643,6 +645,7 @@ type { TPasLLMChatControl }
        fDeviceOptions:TPasLLMApplicationOptions;
        fGPURequested:TPasMPInt32;
        fRequestedContextSize:TPasMPInt32;
+       fRequestedCompactPercent:TPasMPInt32;
 
        fLastTypingAnimationPhase:TPasLLMInt32;
 
@@ -686,6 +689,7 @@ type { TPasLLMChatControl }
        procedure OnPhysicalCoresClick(aSender:TObject);
 {$ifend}
        procedure OnContextSizeChange(aSender:TObject);
+       procedure OnAutoCompactChange(aSender:TObject);
        procedure OnTimerOutput(aSender:TObject);
        procedure UpdateInputState;
 
@@ -3333,6 +3337,7 @@ begin
 
  // Switch on the inference thread, between the previous answer and the next prompt.
  ApplyRequestedBackend(aSender.Owner);
+ aSender.AutoCompactPercent:=max(0,TPasMPInterlocked.Read(fChatControl.fRequestedCompactPercent));
  fProcessing:=true;
 
  Synchronize(fChatControl.Process);
@@ -3863,6 +3868,7 @@ begin
       repeat
 
        fChatSession:=PasLLMModelInferenceInstance.CreateChatSession;
+       fChatSession.AutoCompactPercent:=max(0,TPasMPInterlocked.Read(fChatControl.fRequestedCompactPercent));
        Synchronize(SetSessionFromThread);
 
        try
@@ -4256,6 +4262,10 @@ begin
   fDeviceOptions.CPUCores:=Settings.ReadString('Chat','CPUCores',fDeviceOptions.CPUCores);
 {$ifend}
   fRequestedContextSize:=EnsureRange(Settings.ReadInteger('Chat','ContextWindowSize',DefaultContextSize),MinContextSize,MaxContextSize);
+  fRequestedCompactPercent:=EnsureRange(Settings.ReadInteger('Chat','AutoCompactPercent',80),1,100);
+  if not Settings.ReadBool('Chat','AutoCompact',false) then begin
+   fRequestedCompactPercent:=-fRequestedCompactPercent;
+  end;
  finally
   FreeAndNil(Settings);
  end;
@@ -4480,7 +4490,7 @@ begin
  fPanelInput:=TPanel.Create(Self);
  fPanelInput.Parent:=Self;
  fPanelInput.Align:=TAlignLayout.Bottom;
- fPanelInput.Height:=9*ButtonHeight;
+ fPanelInput.Height:=11*ButtonHeight;
 {$else}
  fPanelInput:=TPanel.Create(Self);
  fPanelInput.Parent:=Self;
@@ -4544,9 +4554,9 @@ begin
   fGridPanelLayout.RowCollection.Clear;
   fGridPanelLayout.ColumnCollection.Add;
   fGridPanelLayout.ColumnCollection[0].Value:=100.0;
-  while fGridPanelLayout.RowCollection.Count<8 do begin
+  while fGridPanelLayout.RowCollection.Count<10 do begin
    fGridPanelLayout.RowCollection.Add;
-   fGridPanelLayout.RowCollection[fGridPanelLayout.RowCollection.Count-1].Value:=100.0/8;
+   fGridPanelLayout.RowCollection[fGridPanelLayout.RowCollection.Count-1].Value:=100.0/10;
   end;
  finally
   fGridPanelLayout.EndUpdate;
@@ -4817,6 +4827,61 @@ begin
  fContextSizeEdit.OnChange:=OnContextSizeChange;
  fContextSizeEdit.OnExit:=OnContextSizeChange;
 
+ // Keep the summary trigger next to the window size it measures.
+{$ifdef FMX}
+ fAutoCompactCheck:=TCheckBox.Create(fGridPanelLayout);
+ fAutoCompactCheck.Parent:=fGridPanelLayout;
+ fAutoCompactCheck.Align:=TAlignLayout.Client;
+ fAutoCompactCheck.Text:='Auto-compact at (%)';
+ fAutoCompactCheck.IsChecked:=fRequestedCompactPercent>0;
+ fCompactPercentEdit:=TSpinBox.Create(fGridPanelLayout);
+ fCompactPercentEdit.Parent:=fGridPanelLayout;
+ fCompactPercentEdit.Align:=TAlignLayout.Client;
+ fCompactPercentEdit.ValueType:=TNumValueType.Integer;
+ fCompactPercentEdit.Max:=100;
+ fCompactPercentEdit.Min:=1;
+{$else}
+ fAutoCompactCheck:=TCheckBox.Create(fPanelButtons);
+ fAutoCompactCheck.Parent:=fPanelButtons;
+ fAutoCompactCheck.Caption:='&Auto-compact at (%)';
+ fAutoCompactCheck.Checked:=fRequestedCompactPercent>0;
+ fCompactPercentEdit:=TSpinEdit.Create(fPanelButtons);
+ fCompactPercentEdit.Parent:=fPanelButtons;
+ fCompactPercentEdit.MaxValue:=100;
+ fCompactPercentEdit.MinValue:=1;
+{$ifdef fpc}
+ fAutoCompactCheck.AutoSize:=true;
+ fAutoCompactCheck.AnchorSide[akTop].Control:=fContextSizeEdit;
+ fAutoCompactCheck.AnchorSide[akTop].Side:=asrBottom;
+ fAutoCompactCheck.AnchorSide[akLeft].Control:=fPanelButtons;
+ fAutoCompactCheck.BorderSpacing.Around:=DIP(4);
+ fCompactPercentEdit.AnchorSide[akTop].Control:=fAutoCompactCheck;
+ fCompactPercentEdit.AnchorSide[akTop].Side:=asrBottom;
+ fCompactPercentEdit.AnchorSide[akLeft].Control:=fContextSizeEdit;
+ fCompactPercentEdit.AnchorSide[akRight].Control:=fContextSizeEdit;
+ fCompactPercentEdit.AnchorSide[akRight].Side:=asrRight;
+ fCompactPercentEdit.Anchors:=[akTop,akLeft,akRight];
+{$else}
+ fAutoCompactCheck.Top:=fContextSizeEdit.Top+fContextSizeEdit.Height;
+ fAutoCompactCheck.Align:=alTop;
+ fCompactPercentEdit.Top:=fAutoCompactCheck.Top+fAutoCompactCheck.Height;
+ fCompactPercentEdit.Align:=alTop;
+{$endif}
+{$endif}
+ fAutoCompactCheck.Name:='AutoCompact';
+ fCompactPercentEdit.Name:='AutoCompactPercent';
+ fCompactPercentEdit.Value:=abs(fRequestedCompactPercent);
+ fCompactPercentEdit.Enabled:=fRequestedCompactPercent>0;
+ fAutoCompactCheck.Hint:='Summarize earlier turns locally when the context reaches this percentage.';
+ fAutoCompactCheck.ShowHint:=true;
+ fCompactPercentEdit.OnChange:=OnAutoCompactChange;
+ fCompactPercentEdit.OnExit:=OnAutoCompactChange;
+{$ifdef FMX}
+ fAutoCompactCheck.OnChange:=OnAutoCompactChange;
+{$else}
+ fAutoCompactCheck.OnClick:=OnAutoCompactChange;
+{$endif}
+
 {$if defined(LCL) and defined(linux)}
  // Store the choice for the next worker pool when the desktop application starts again.
  PhysicalCores:=TCheckBox.Create(fPanelButtons);
@@ -4824,7 +4889,7 @@ begin
  PhysicalCores.Caption:='&Physical CPU cores (next start)';
  PhysicalCores.AutoSize:=true;
  PhysicalCores.AnchorSide[akLeft].Control:=fPanelButtons;
- PhysicalCores.AnchorSide[akTop].Control:=fContextSizeEdit;
+ PhysicalCores.AnchorSide[akTop].Control:=fCompactPercentEdit;
  PhysicalCores.AnchorSide[akTop].Side:=asrBottom;
  PhysicalCores.Anchors:=[akTop,akLeft];
  PhysicalCores.BorderSpacing.Around:=DIP(4);
@@ -5528,6 +5593,31 @@ begin
 
 end;
 
+procedure TPasLLMChatControl.OnAutoCompactChange(aSender:TObject);
+var Percent:TPasLLMInt32;
+    Settings:TIniFile;
+begin
+
+ // One signed value transfers the enabled flag and threshold together to the inference thread.
+ Percent:=EnsureRange({$ifdef FMX}round(fCompactPercentEdit.Value){$else}fCompactPercentEdit.Value{$endif},1,100);
+ if not fAutoCompactCheck.{$ifdef FMX}IsChecked{$else}Checked{$endif} then begin
+  Percent:=-Percent;
+ end;
+ fCompactPercentEdit.Enabled:=(Percent>0) and (not fIsWorking);
+ if TPasMPInterlocked.Exchange(fRequestedCompactPercent,Percent)=Percent then begin
+  exit;
+ end;
+
+ Settings:=TIniFile.Create(fStorageDirectory+'settings.ini');
+ try
+  Settings.WriteBool('Chat','AutoCompact',Percent>0);
+  Settings.WriteInteger('Chat','AutoCompactPercent',abs(Percent));
+ finally
+  FreeAndNil(Settings);
+ end;
+
+end;
+
 {$if defined(LCL) and defined(linux)}
 procedure TPasLLMChatControl.OnPhysicalCoresClick(aSender:TObject);
 var Settings:TIniFile;
@@ -5591,13 +5681,20 @@ begin
 end;
 
 procedure TPasLLMChatControl.UpdateInputState;
-var s,WorkingStatus:string;
+var s,WorkingStatus,ReadyStatus:string;
 begin
 
  // Show decoder progress while the visible conversation is waiting for its next answer.
  WorkingStatus:='Working...';
+ ReadyStatus:='Ready';
+ if assigned(fSession) and (TPasMPInterlocked.Read(fRequestedCompactPercent)>0) then begin
+  ReadyStatus:=Format('Ready (context %d%%)',[fSession.ContextFillPercent]);
+ end;
  if fIsWorking and assigned(fSession) then begin
   case fSession.State of
+   TPasLLMModelInferenceInstance.TChatSession.TState.CompactingHistory:begin
+    WorkingStatus:='Summarizing history...';
+   end;
    TPasLLMModelInferenceInstance.TChatSession.TState.ProcessingPlaybackTokens:begin
     WorkingStatus:=Format('History %d/%d',[fSession.CurrentPosition,fSession.CountPlaybackPromptTokens]);
    end;
@@ -5615,6 +5712,8 @@ begin
  fComboBoxModel.Enabled:=not fIsWorking;
  fCheckBoxGPU.Enabled:=not fIsWorking;
  fContextSizeEdit.Enabled:=not fIsWorking;
+ fAutoCompactCheck.Enabled:=not fIsWorking;
+ fCompactPercentEdit.Enabled:=(not fIsWorking) and (TPasMPInterlocked.Read(fRequestedCompactPercent)>0);
  fMemoInput.Enabled:=not fIsWorking;
 
 {$ifdef FMX}
@@ -5657,7 +5756,7 @@ begin
    fStatusBar.Panels[3].Text:=s+' total tokens/second';}
   end;
   if assigned(fStatusBarLabel1) then begin
-   fStatusBarLabel1.Text:='Ready';
+   fStatusBarLabel1.Text:=ReadyStatus;
   end;
   if assigned(fStatusBarLabel2) then begin
    str(fSession.GetPromptTokensPerSecond:7:5,s);
@@ -5689,7 +5788,7 @@ begin
  end else begin
   fButtonSend.Caption:='&Send';
   if assigned(fStatusBar) then begin
-   fStatusBar.Panels[0].Text:='Ready';
+   fStatusBar.Panels[0].Text:=ReadyStatus;
    str(fSession.GetPromptTokensPerSecond:7:5,s);
    fStatusBar.Panels[1].Text:=s+' prompt tokens/second';
    str(fSession.GetOutputTokensPerSecond:7:5,s);
@@ -5815,6 +5914,13 @@ end;
 
 procedure TPasLLMChatControl.SessionOnStateChange(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aOldState,aNewState:TPasLLMModelInferenceInstance.TChatSession.TState);
 begin
+ // Persist a completed summary before evaluation of the next answer can be interrupted.
+ if (aOldState=TPasLLMModelInferenceInstance.TChatSession.TState.CompactingHistory) and
+    (aNewState=TPasLLMModelInferenceInstance.TChatSession.TState.SetupUserPromptProcessing) and
+    (aSender.CompactedMessageCount>0) then begin
+  AutoSaveCurrentSession;
+ end;
+
  case aNewState of
   TPasLLMModelInferenceInstance.TChatSession.TState.GeneratingAssistantAnswer:begin
    fIsWorking:=true;
