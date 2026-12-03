@@ -1348,6 +1348,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               fSessionContinuation:Boolean; // Whether we're continuing a loaded session
               fOnlyLastMessage:Boolean; // Whether we're continuing a loaded session
               fBackupStateForPlayback:TState; // Backup of original state before playback processing
+              fPlaybackOnNextPrompt:boolean;
               fTokenList:TPasLLMTokenList; // List of tokens for the current session
               fPlaybackTokenList:TPasLLMTokenList; // List of tokens for playback
               fSavedTokenList:TPasLLMTokenList; // Token list saved with the session, for to avoid lost on too early re-saving  
@@ -1398,7 +1399,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               procedure SetInklingThinking(const aThinking:boolean);
               function FitWebSearchResult(const aContent:TPasLLMUTF8String;const aBudget:TPasLLMSizeInt):TPasLLMUTF8String;
               procedure AddToolResultMessage(const aToolResult:TToolResult); // Add tool result as message
-              procedure PrepareSessionContinuation; // Prepare session for continuation after loading
+              procedure PrepareSessionContinuation(const aDeferPlayback:boolean=false);
               procedure ProcessPromptTokens(const aTool:boolean);
               function EncodeRenderedPrompt(const aText:TPasLLMUTF8String;var aTokens:TPasLLMInt32DynamicArray):TPasLLMSizeInt;
               function StartCompaction(const aProjectedTokens:TPasLLMInt64):boolean;
@@ -1477,7 +1478,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               procedure LoadFromJSONFile(const aFileName:TPasLLMUTF8String);
               function SaveToJSON:TPasLLMUTF8String;
               procedure SaveToJSONFile(const aFileName:TPasLLMUTF8String);
-              procedure LoadSessionContentFromJSONObject(const aJSONObject:TPasJSONItemObject); // Load content without model info from JSON object
+              procedure LoadSessionContentFromJSONObject(const aJSONObject:TPasJSONItemObject;const aDeferPlayback:boolean=false);
               function SaveToJSONObject:TPasJSONItemObject; // Save to JSON object
               
               // Split loading methods
@@ -9298,6 +9299,19 @@ begin
 
  if fState<>aNewState then begin
 
+  // An interrupted deferred replay has accepted a question beyond its partially evaluated prefix.
+  // Rebuild from the complete messages on the next prompt, including that question.
+  if (fState=TState.ProcessingPlaybackTokens) and (aNewState=TState.Aborted) and
+     (fBackupStateForPlayback=TState.SetupUserPromptProcessing) then begin
+   fOwner.Reset;
+   fCurrentPosition:=0;
+   fCountPlaybackPromptTokens:=0;
+   fOnlyLastMessage:=false;
+   fTokenList.Clear;
+   fSavedTokenList.Clear;
+   fPlaybackTokenList.Clear;
+  end;
+
   // Finish the visible thought if generation stops between its native delimiters.
   if (fState=TState.GeneratingAssistantAnswer) and (aNewState in [TState.Aborted,TState.Terminated]) and
      fThinking and assigned(fOwner) and (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop') then begin
@@ -10025,6 +10039,16 @@ begin
   
   TState.SetupUserPromptProcessing:begin
 
+   // A desktop history can be read without evaluating it. Replay its prefix before this new prompt.
+   if fPlaybackOnNextPrompt then begin
+    fPlaybackOnNextPrompt:=false;
+    fUserTurnStart:=fCountPlaybackPromptTokens;
+    fBackupStateForPlayback:=TState.SetupUserPromptProcessing;
+    SetState(TState.ProcessingPlaybackTokens);
+    result:=true;
+    exit;
+   end;
+
    // Setup prompt processing
    if assigned(fOwner.fLanguage) then begin
     fOnlyLastMessage:=false;
@@ -10749,6 +10773,7 @@ end;
 
 procedure TPasLLMModelInferenceInstance.TChatSession.ClearMessages;
 begin
+ fPlaybackOnNextPrompt:=false;
  DiscardCompaction;
  fCompactFrom:=0;
  fCompactSummary:='';
@@ -10903,7 +10928,7 @@ begin
  end;
 end;
 
-procedure TPasLLMModelInferenceInstance.TChatSession.LoadSessionContentFromJSONObject(const aJSONObject:TPasJSONItemObject);
+procedure TPasLLMModelInferenceInstance.TChatSession.LoadSessionContentFromJSONObject(const aJSONObject:TPasJSONItemObject;const aDeferPlayback:boolean);
 var MessagesArray:TPasJSONItemArray;
     Cache:TPasJSONItem;
     ValidCache:boolean;
@@ -10990,7 +11015,8 @@ begin
  fPlaybackTokenList.Clear;
  fSavedTokenList.Clear;
 
- if ValidCache and assigned(fOwner) and (fSavedHash=fOwner.fModel.fHash) and
+ if ValidCache and ((not aDeferPlayback) or (fState=TState.UserInput)) and
+    assigned(fOwner) and (fSavedHash=fOwner.fModel.fHash) and
     (aJSONObject.Properties['token_list'] is TPasJSONItemArray) then begin
   TokenListArray:=TPasJSONItemArray(aJSONObject.Properties['token_list']);
   for Index:=0 to TokenListArray.Count-1 do begin
@@ -11005,8 +11031,19 @@ begin
   end;
  end;
 
- // Prepare session for continuation if needed
- if (fState=TState.SetupUserPromptProcessing) and (fPlaybackTokenList.Count=0) then begin
+ // A partial autosave or a different tokenizer needs the full transcript when the next prompt arrives.
+ if aDeferPlayback then begin
+  fOwner.Reset;
+  fState:=TState.UserInput;
+  if fPlaybackTokenList.Count>0 then begin
+   PrepareSessionContinuation(true);
+  end else begin
+   fCurrentPosition:=0;
+   fCountPlaybackPromptTokens:=0;
+   fOnlyLastMessage:=false;
+   fTokenList.Clear;
+  end;
+ end else if (fState=TState.SetupUserPromptProcessing) and (fPlaybackTokenList.Count=0) then begin
   fOwner.Reset;
   fCurrentPosition:=0;
   fOnlyLastMessage:=false;
@@ -11628,7 +11665,7 @@ begin
  inc(fCountPlaybackPromptTokens,AdditionalTokenCount);
 end;
 
-procedure TPasLLMModelInferenceInstance.TChatSession.PrepareSessionContinuation;
+procedure TPasLLMModelInferenceInstance.TChatSession.PrepareSessionContinuation(const aDeferPlayback:boolean);
 var TokenIndex,MessageIndex,Token:TPasLLMInt32;
     CurrentMessage:TMessage;
     RenderedPrompt:TPasLLMUTF8String;
@@ -11732,7 +11769,11 @@ begin
  
  // Set state to start playback processing if we have playback tokens
  if fCountPlaybackPromptTokens>0 then begin
-  SetState(TState.ProcessingPlaybackTokens);
+  if aDeferPlayback then begin
+   fPlaybackOnNextPrompt:=true;
+  end else begin
+   SetState(TState.ProcessingPlaybackTokens);
+  end;
  end;
 
 end;
