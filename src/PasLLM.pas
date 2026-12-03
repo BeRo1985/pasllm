@@ -1327,6 +1327,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               fLoopPeriod:TPasLLMInt32;
               fToolCallContent:TPasLLMUTF8String;
               fToolCallStart:TPasLLMSizeInt;
+              fInklingHeaderStart:TPasLLMSizeInt;
               fSeparateReasoning:Boolean;
               fUseMarkdownThinkTags:boolean;
               fGemmaThoughtHeaderLength:TPasLLMInt32;
@@ -1397,6 +1398,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               function RepeatedContinuation(out aPenalty:TPasLLMInt32):TPasLLMInt32;
               function GemmaThoughtDelta(const aToken:TPasLLMInt32;const aText:TPasLLMUTF8String):TPasLLMUTF8String;
               procedure SetInklingThinking(const aThinking:boolean);
+              procedure ProcessInklingChannel(var aOutput:TPasLLMUTF8String);
               function FitWebSearchResult(const aContent:TPasLLMUTF8String;const aBudget:TPasLLMSizeInt):TPasLLMUTF8String;
               procedure AddToolResultMessage(const aToolResult:TToolResult); // Add tool result as message
               procedure PrepareSessionContinuation(const aDeferPlayback:boolean=false);
@@ -5937,6 +5939,8 @@ begin
   InitializeModel;
   if fModel.fLanguageFile.Architecture='inkling2_loop' then begin
    fEOSToken:=StringLookup('<|content_model_end_sampling|>');
+   fToolCallBeginToken:=StringLookup('<|content_invoke_tool_json|>');
+   fToolCallEndToken:=StringLookup('<|end_message|>');
   end else if fModel.fLanguageFile.Architecture='lfm3' then begin
    fModel.fConfiguration.fBOSToken:='<|startoftext|>';
    fModel.fConfiguration.fEOSToken:='<|im_end|>';
@@ -8354,6 +8358,7 @@ begin
  fOutputThinking:=false;
  fInToolCall:=false;
  fToolCallContent:='';
+ fInklingHeaderStart:=-1;
  fLastSamplerOutput:=false;
  fMaxSteps:=0;
  fCurrentStep:=0;
@@ -9273,6 +9278,7 @@ begin
  fOutputThinking:=false;
  fInToolCall:=false;
  fToolCallContent:='';
+ fInklingHeaderStart:=-1;
  fPromptIndex:=0;
  fNextToken:=0; // Reset next token
  fPreviousToken:=-1;
@@ -9439,6 +9445,51 @@ begin
   end else begin
    fOnOutput(self,MarkdownThinkEnd);
   end;
+ end;
+
+end;
+
+// Read the optional recipient between the model role and the content kind of each message.
+procedure TPasLLMModelInferenceInstance.TChatSession.ProcessInklingChannel(var aOutput:TPasLLMUTF8String);
+begin
+
+ if aOutput='<|message_model|>' then begin
+  fInToolCall:=false;
+  fInklingHeaderStart:=-1;
+  if fToolsEnabled and (not fThinking) and assigned(fAssistantMessage) then begin
+   fInklingHeaderStart:=length(fAssistantMessage.fContent);
+  end;
+  aOutput:='';
+
+ end else if (aOutput='<|content_text|>') or (aOutput='<|content_thinking|>') then begin
+  fInToolCall:=false;
+  fInklingHeaderStart:=-1;
+  SetInklingThinking(aOutput='<|content_thinking|>');
+  aOutput:='';
+
+ end else if fNextToken=fOwner.fModel.fTokenizer.fToolCallEndToken then begin
+  if fToolsEnabled and fInToolCall then begin
+   FinishToolCall;
+  end;
+  fInToolCall:=false;
+  fInklingHeaderStart:=-1;
+  SetInklingThinking(false);
+  aOutput:='';
+
+ end else if fNextToken=fOwner.fModel.fTokenizer.fToolCallBeginToken then begin
+
+  // Keep the frame in ordinary text until its closing token validates the envelope.
+  if fToolsEnabled and (fInklingHeaderStart>=0) and (not fInToolCall) then begin
+   fToolCallStart:=length(fAssistantMessage.fContent);
+   fToolCallContent:='';
+   fInToolCall:=true;
+  end else begin
+   fInklingHeaderStart:=-1;
+   fInToolCall:=false;
+  end;
+
+ end else if fInToolCall then begin
+  fToolCallContent:=fToolCallContent+aOutput;
  end;
 
 end;
@@ -10101,6 +10152,7 @@ begin
    fLoopPeriod:=0;
    fInToolCall:=false;
    fToolCallContent:='';
+   fInklingHeaderStart:=-1;
    fGemmaThoughtHeaderLength:=-1;
 
    fAssistantMessage:=TMessage.Create('assistant','');
@@ -10223,12 +10275,17 @@ begin
        end;
 
        if fInToolCall then begin
-        FinishToolCall;
+        if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
+         // Inkling closes each call before ending the sampling turn.
+         fInToolCall:=false;
+        end else begin
+         FinishToolCall;
+        end;
        end;
 
-       // Liquid renders the sampled body verbatim before a tool call or the end of the turn.
-       // Inserting the display separator there would invalidate the evaluated prefix.
-       if assigned(fAssistantMessage) and (fOwner.fModel.fConfiguration.fArchitectureName<>'lfm3') then begin
+       // Liquid preserves the sampled body. Inkling would frame the separator as another text message before its calls.
+       if assigned(fAssistantMessage) and (fOwner.fModel.fConfiguration.fArchitectureName<>'lfm3') and
+          ((fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') or (not fAssistantMessage.HasToolCalls)) then begin
         fAssistantMessage.fContent:=fAssistantMessage.fContent+#10;
        end;
 
@@ -10256,19 +10313,6 @@ begin
       Output:=fOwner.fModel.fTokenizer.SafeString(fOwner.fModel.fTokenizer.Decode(fPreviousOutput,Token,fNextToken));
       fPreviousOutput:=Copy(fPreviousOutput+Output,1,64);
 
-      // Inkling emits a role and a content kind before each answer or reasoning segment.
-      if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
-       if Output='<|content_thinking|>' then begin
-        SetInklingThinking(true);
-        Output:='';
-       end else if (Output='<|content_text|>') or (Output='<|end_message|>') then begin
-        SetInklingThinking(false);
-        Output:='';
-       end else if Output='<|message_model|>' then begin
-        Output:='';
-       end;
-      end;
-
       // Toggle the thinking state based on the current token
       if ((fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0)) and
          ((fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken) or (fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken)) then begin
@@ -10293,7 +10337,9 @@ begin
 
       // Tool call processing
       StoreOutput:=true;
-      if fToolsEnabled and (not fThinking) then begin
+      if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
+       ProcessInklingChannel(Output);
+      end else if fToolsEnabled and (not fThinking) then begin
        if (fOwner.fModel.fTokenizer.fToolCallBeginToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallBeginToken) then begin
         if fInToolCall and (fOwner.fModel.fConfiguration.fArchitectureName='mistral3') then begin
          FinishToolCall;
@@ -11576,7 +11622,10 @@ begin
   exit;
  end;
 
- if Content[1]='<' then begin
+ if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
+  JSONItem:=PasLLMParseInklingToolCall(copy(fAssistantMessage.fContent,fInklingHeaderStart+1,fToolCallStart-fInklingHeaderStart),Content);
+  fToolCallStart:=fInklingHeaderStart;
+ end else if Content[1]='<' then begin
   JSONItem:=PasLLMParseQwenToolCall(Content);
  end else if fOwner.fModel.fConfiguration.fArchitectureName='mistral3' then begin
   JSONItem:=PasLLMParseTaggedToolCall(Content,false);
