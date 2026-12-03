@@ -486,7 +486,8 @@ type { TPasLLMChatControl }
               fGPUBackend:TPasLLMBackendType;
               fBackendError:TPasLLMUTF8String;
               fModel:TPasMPInt32;
-              fSessionToLoad:TPasLLMUTF8String; // Session filename for ActionLoadSession
+              fLoadingConversation:TPasJSONItemObject;
+              fSessionLoadError:TPasLLMUTF8String;
               fChatSession:TPasLLMModelInferenceInstance.TChatSession;
               // State change synchronization
               fCachedSender:TPasLLMModelInferenceInstance.TChatSession;
@@ -497,7 +498,6 @@ type { TPasLLMChatControl }
               // Token synchronization
               fCachedToken:TPasLLMUTF8String;
               // Model index synchronization
-              fCachedModelIndex:TPasLLMInt32;
               function OnInputHook(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String;
               procedure OnOutputHook(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aOutput:TPasLLMUTF8String);
               function OnCheckTerminatedHook(const aSender:TPasLLMModelInferenceInstance.TChatSession):boolean;
@@ -512,11 +512,12 @@ type { TPasLLMChatControl }
               procedure SynchronizedSessionOnMessage;
               procedure SessionOnTokenGenerated(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aToken:TPasLLMUTF8String);
               procedure SynchronizedSessionOnTokenGenerated;
-              procedure SynchronizedSetToolsEnabled;
               procedure ApplyRequestedBackend(const aInstance:TPasLLMModelInferenceInstance);
               procedure SynchronizedBackendError;
               procedure SynchronizedWorkerPoolError;
-              procedure SynchronizedSetModelIndex;
+              procedure TakeSelectedConversation;
+              procedure ShowSessionLoadError;
+              procedure DetachSession;
               procedure SynchronizedSetMemoInputFocus;
               procedure SetSessionFromThread;
               procedure AddDefaultTools;
@@ -640,6 +641,8 @@ type { TPasLLMChatControl }
        fSessionListPopupMenu:TPopupMenu; // Context menu for session list
 
        fInLoadSession:Boolean;
+       fSelectedConversation:TPasJSONItemObject;
+       fSelectionSerial:TPasLLMUInt32;
 
        fToolsEnabled:Boolean;
        fDeviceOptions:TPasLLMApplicationOptions;
@@ -3275,13 +3278,13 @@ begin
  fActionDoneEvent:=TPasMPEvent.Create(nil,false,false,'');
  fActiveModel:=-1;
  fModel:=0;
- fSessionToLoad:='';
  fAction:=ActionNone;
  inherited Create(false);
 end;
 
 destructor TPasLLMChatControl.TChatThread.Destroy;
 begin
+ FreeAndNil(fLoadingConversation);
  FreeAndNil(fInputQueue);
  FreeAndNil(fOutputQueue);
  FreeAndNil(fOutputQueueLock);
@@ -3446,7 +3449,7 @@ procedure TPasLLMChatControl.TChatThread.SynchronizedSessionOnUserSide;
 var ChatMessage:TChatMessage;
 begin
 
- if assigned(fChatControl) then begin
+ if assigned(fChatControl) and (fChatControl.fSession=fChatSession) then begin
 
   if (fChatControl.fCurrentStreamingIndex>=0) and (fChatControl.fCurrentStreamingIndex<fChatControl.fMessages.Count) then begin
    ChatMessage:=fChatControl.fMessages[fChatControl.fCurrentStreamingIndex];
@@ -3480,7 +3483,7 @@ procedure TPasLLMChatControl.TChatThread.SynchronizedSessionOnAssistantSide;
 var ChatMessage:TChatMessage;
     MustAdd:Boolean;
 begin
- if assigned(fChatControl) then begin
+ if assigned(fChatControl) and (fChatControl.fSession=fChatSession) then begin
 
   if (fChatControl.fCurrentStreamingIndex>=0) and (fChatControl.fCurrentStreamingIndex<fChatControl.fMessages.Count) then begin
    ChatMessage:=fChatControl.fMessages[fChatControl.fCurrentStreamingIndex];
@@ -3540,7 +3543,7 @@ procedure TPasLLMChatControl.TChatThread.SynchronizedSessionOnToolSide;
 var ChatMessage:TChatMessage;
     MustAdd:Boolean;
 begin
- if assigned(fChatControl) then begin
+ if assigned(fChatControl) and (fChatControl.fSession=fChatSession) then begin
 
   if (fChatControl.fCurrentStreamingIndex>=0) and (fChatControl.fCurrentStreamingIndex<fChatControl.fMessages.Count) then begin
    ChatMessage:=fChatControl.fMessages[fChatControl.fCurrentStreamingIndex];
@@ -3630,15 +3633,6 @@ begin
  end;
 end;
 
-procedure TPasLLMChatControl.TChatThread.SynchronizedSetToolsEnabled;
-begin
- if assigned(fChatControl) then begin
-  if fChatControl.ToolsEnabled<>fChatSession.ToolsEnabled then begin
-   fChatControl.ToolsEnabled:=fChatSession.ToolsEnabled;
-  end;
- end;
-end;
-
 procedure TPasLLMChatControl.TChatThread.ApplyRequestedBackend(const aInstance:TPasLLMModelInferenceInstance);
 var Target:TPasLLMBackendType;
     Control:TPasLLMChatControl;
@@ -3686,15 +3680,26 @@ begin
  end;
 end;
 
-procedure TPasLLMChatControl.TChatThread.SynchronizedSetModelIndex;
+// Transfer the latest selection on the GUI thread after the worker has chosen its model.
+procedure TPasLLMChatControl.TChatThread.TakeSelectedConversation;
 begin
- // Set the model combobox item index from main thread
- if assigned(fChatControl) and assigned(fChatControl.fComboBoxModel) then begin
-  if (fCachedModelIndex>=0) and (fCachedModelIndex<fChatControl.fComboBoxModel.Items.Count) then begin
-   if fChatControl.fComboBoxModel.ItemIndex<>fCachedModelIndex then begin
-    fChatControl.fComboBoxModel.ItemIndex:=fCachedModelIndex;
-   end;
+ if assigned(fChatControl) and fChatControl.fInLoadSession and (fActiveModel=TPasMPInterlocked.Read(fModel)) then begin
+  fLoadingConversation:=fChatControl.fSelectedConversation;
+  fChatControl.fSelectedConversation:=nil;
+  if assigned(fLoadingConversation) then begin
+   TPasMPInterlocked.CompareExchange(fAction,ActionNone,ActionLoadSession);
   end;
+ end;
+end;
+
+// Keep the transcript readable when its decoder cannot be prepared.
+procedure TPasLLMChatControl.TChatThread.ShowSessionLoadError;
+begin
+ if assigned(fChatControl) and (not Terminated) and fChatControl.fInLoadSession and
+    assigned(fLoadingConversation) and (not assigned(fChatControl.fSelectedConversation)) then begin
+  fChatControl.fInLoadSession:=false;
+  fChatControl.Process;
+  ShowMessage('Could not resume '+fChatControl.fCurrentSessionFileName+'. '+fSessionLoadError);
  end;
 end;
 
@@ -3712,12 +3717,29 @@ end;
 
 procedure TPasLLMChatControl.TChatThread.SetSessionFromThread;
 begin
- if assigned(self) and assigned(fChatControl) then begin
-  fChatControl.fSession:=fChatSession;
-  if assigned(fChatControl.fSession) then begin
-   fChatControl.fSession.OnStateChange:=SessionOnStateChange;
-   fChatControl.fSession.OnGetModelInfo:=fChatControl.SessionOnGetModelInfo;
+ if assigned(fChatControl) and (not Terminated) then begin
+
+  // A later click replaces the pending document while this one is being prepared.
+  if fChatControl.fInLoadSession then begin
+   if (not assigned(fLoadingConversation)) or assigned(fChatControl.fSelectedConversation) then begin
+    exit;
+   end;
+   fChatControl.fInLoadSession:=false;
+  end else if assigned(fLoadingConversation) then begin
+   exit;
   end;
+
+  fChatControl.fSession:=fChatSession;
+  fChatSession.OnStateChange:=SessionOnStateChange;
+  fChatSession.OnGetModelInfo:=fChatControl.SessionOnGetModelInfo;
+  fChatControl.Process;
+ end;
+end;
+
+procedure TPasLLMChatControl.TChatThread.DetachSession;
+begin
+ if assigned(fChatControl) and (fChatControl.fSession=fChatSession) then begin
+  fChatControl.fSession:=nil;
  end;
 end;
 
@@ -3726,13 +3748,12 @@ begin
 end;
 
 procedure TPasLLMChatControl.TChatThread.Execute;
-var Index,ModelIndex,Action:TPasLLMInt32;
+var Action:TPasLLMInt32;
     PasMPInstance,OwnedWorkerPool:TPasMP;
     PasLLMInstance:TPasLLM;
     PasLLMModel:TPasLLMModel;
     PasLLMModelInferenceInstance:TPasLLMModelInferenceInstance;
-    Path,ModelFileName,ModelInfo:TPasLLMUTF8String;
-    First:Boolean;
+    Path,ModelFileName,DiscardedInput:TPasLLMUTF8String;
     Options:TPasLLMApplicationOptions;
     SavedConversation:TPasJSONItemObject;
 begin
@@ -3741,8 +3762,6 @@ begin
 
  fProcessing:=false;
  fActiveModel:=-1;
- fModel:=0;
- TPasMPInterlocked.Write(fAction,ActionNone);
  OwnedWorkerPool:=nil;
  PasLLMInstance:=nil;
  try
@@ -3783,63 +3802,14 @@ begin
 
   repeat
 
-   First:=true;
-
    fProcessing:=true;
 
    Action:=TPasMPInterlocked.Exchange(fAction,ActionNone);
 
-   // Handle model selection for ActionLoadSession before loading model
-   case Action of
-    ActionLoadSession:begin
-     // For session loading, we need to read the session file first to get model info
-     if length(fSessionToLoad)>0 then begin
-      try
-       // Create temporary session to read model info
-       fChatSession:=TPasLLMModelInferenceInstance.TChatSession.Create(nil);
-       try
-        fChatSession.ToolsEnabled:=true;
-        if assigned(fChatControl.fOnLoadToolConfigurationEvent) then begin
-         fChatControl.fOnLoadToolConfigurationEvent(fChatControl,fChatSession);
-        end;
-        fChatSession.TavilyKey:=fChatControl.fTavilyKey;
-        fChatSession.AddDefaultTools;
-        AddDefaultTools;
-        // Load model info directly without callbacks
-        if fChatSession.LoadSessionModelInfoFromJSONFile(fSessionToLoad,ModelInfo) then begin
-         // Find model index for this model info and set fModel directly
-         ModelIndex:=-1;
-         for Index:=0 to length(fChatControl.fModels)-1 do begin
-          if fChatControl.fModels[Index].FileName=ModelInfo then begin
-           ModelIndex:=Index;
-           break;
-          end;
-         end;
-         if ModelIndex>=0 then begin
-          fModel:=ModelIndex;
-          // Cache model index and synchronize to update UI
-          fCachedModelIndex:=ModelIndex;
-          Synchronize(SynchronizedSetModelIndex);
-         end;
-         Synchronize(SynchronizedSetToolsEnabled);
-        end;
-       finally
-        FreeAndNil(fChatSession);
-       end;
-      except
-       // Handle load error silently or log
-      end;
-     end;
-    end;
-    ActionTerminated:begin
-     break; // Exit the main loop and terminate thread
-    end;
-    else begin
-     // For other actions, use fModel as is
-    end;
+   if Action=ActionTerminated then begin
+    break;
    end;
-
-   fActiveModel:=fModel;
+   fActiveModel:=TPasMPInterlocked.Read(fModel);
 
    // Use model from fModels array
    if (fActiveModel>=0) and (fActiveModel<length(fChatControl.fModels)) then begin
@@ -3853,7 +3823,25 @@ begin
    if (fActiveModel>=0) and (fActiveModel<length(fChatControl.fModels)) and PasLLMModelSourceExists(ModelFileName) then begin
 
     fLoadedContextSize:=TPasMPInterlocked.Read(fChatControl.fRequestedContextSize);
-    PasLLMModel:=TPasLLMModel.Create(PasLLMInstance,ModelFileName,fLoadedContextSize);
+    try
+     PasLLMModel:=TPasLLMModel.Create(PasLLMInstance,ModelFileName,fLoadedContextSize);
+    except
+     on E:Exception do begin
+      if Action<>ActionLoadSession then begin
+       raise;
+      end;
+      fSessionLoadError:=E.Message;
+      Synchronize(TakeSelectedConversation);
+      Synchronize(ShowSessionLoadError);
+      FreeAndNil(fLoadingConversation);
+
+      // Wait for another selection before retrying an unavailable model.
+      while (not Terminated) and (TPasMPInterlocked.Read(fAction)=ActionNone) do begin
+       fEvent.WaitFor;
+      end;
+      continue;
+     end;
+    end;
     try
 
      // Optional configuration
@@ -3869,7 +3857,6 @@ begin
 
        fChatSession:=PasLLMModelInferenceInstance.CreateChatSession;
        fChatSession.AutoCompactPercent:=max(0,TPasMPInterlocked.Read(fChatControl.fRequestedCompactPercent));
-       Synchronize(SetSessionFromThread);
 
        try
 
@@ -3900,29 +3887,35 @@ begin
          ActionNewSession:begin
           // Start fresh session
           fChatSession.Reset;
-          TPasMPInterlocked.Write(fAction,ActionNone);
          end;
          ActionLoadSession:begin
-          // Load the actual session content (model was already loaded above)
-          if length(fSessionToLoad)>0 then begin
+          // A queued prompt and a wakeup belong to the session that accepted them.
+          while fInputQueue.Dequeue(DiscardedInput) do begin
+           DiscardedInput:='';
+          end;
+          fEvent.ResetEvent;
+          Synchronize(TakeSelectedConversation);
+          if assigned(fLoadingConversation) then begin
            try
-            // Load content without triggering model info callback
-            fChatSession.LoadSessionContentFromJSONFile(fSessionToLoad);
+            fChatSession.LoadSessionContentFromJSONObject(fLoadingConversation,true);
            except
-            // Handle load error silently or log
+            on E:Exception do begin
+             fSessionLoadError:=E.Message;
+             Synchronize(ShowSessionLoadError);
+            end;
            end;
           end;
-          TPasMPInterlocked.Write(fAction,ActionNone);
          end;
          else begin
          end;
         end;
 
         fProcessing:=false;
+        Synchronize(SetSessionFromThread);
+        FreeAndNil(fLoadingConversation);
 
-        if First then begin
-         First:=false;
-         fActionDoneEvent.SetEvent; // Signal that action is complete
+        if (Action in [ActionNewModel,ActionNewSession]) and (TPasMPInterlocked.Read(fAction)=ActionNone) then begin
+         fActionDoneEvent.SetEvent;
         end;
 
         repeat
@@ -3931,11 +3924,13 @@ begin
          case Action of
           ActionAborted:begin
            // Reset action and abort current session processing
-           TPasMPInterlocked.Write(fAction,ActionNone);
+           TPasMPInterlocked.CompareExchange(fAction,ActionNone,ActionAborted);
            ChatSession.State:=TPasLLMModelInferenceInstance.TChatSession.TState.UserInput;
            fChatSession.ToolsEnabled:=fChatControl.ToolsEnabled;
           end;
           ActionToolsChanged:begin
+           TPasMPInterlocked.CompareExchange(fAction,ActionNone,ActionToolsChanged);
+           ChatSession.State:=TPasLLMModelInferenceInstance.TChatSession.TState.UserInput;
            fChatSession.ToolsEnabled:=fChatControl.ToolsEnabled;
           end;
           else begin
@@ -3951,19 +3946,20 @@ begin
         end;
 
        finally
+        Synchronize(DetachSession);
         FreeAndNil(fChatSession);
-        Synchronize(SetSessionFromThread);
        end;
 
        Action:=TPasMPInterlocked.Read(fAction);
        case Action of
-        ActionNewSession:begin
-         if fLoadedContextSize<>TPasMPInterlocked.Read(fChatControl.fRequestedContextSize) then begin
+        ActionNewSession,ActionLoadSession:begin
+         if (fLoadedContextSize<>TPasMPInterlocked.Read(fChatControl.fRequestedContextSize)) or
+            (fActiveModel<>TPasMPInterlocked.Read(fModel)) or
+            (TPasMPInterlocked.CompareExchange(fAction,ActionNone,Action)<>Action) then begin
           break;
          end;
-         First:=true;
         end;
-        ActionNewModel,ActionLoadSession,ActionResizeContext:begin
+        ActionNewModel,ActionResizeContext:begin
          break;
         end;
         else begin
@@ -3983,7 +3979,14 @@ begin
    end else begin
     // No model file found, wait a bit and retry
     Sleep(100);
-    fActionDoneEvent.SetEvent; // Signal that action is complete
+    if Action=ActionLoadSession then begin
+     fSessionLoadError:='Model file unavailable.';
+     Synchronize(TakeSelectedConversation);
+     Synchronize(ShowSessionLoadError);
+     FreeAndNil(fLoadingConversation);
+    end else if Action in [ActionNewModel,ActionNewSession] then begin
+     fActionDoneEvent.SetEvent;
+    end;
    end;
 
   until Terminated;
@@ -4288,6 +4291,7 @@ end;
 destructor TPasLLMChatControl.Destroy;
 begin
  StopChatThread;
+ FreeAndNil(fSelectedConversation);
  fMessages.Free;
  fPromptHistory:=nil;
  fModels:=nil;
@@ -4349,7 +4353,7 @@ begin
    fCheckBoxTools.Checked:=fToolsEnabled;
 {$endif}
   end;
-  if assigned(fChatThread) and fIsWorking then begin
+  if assigned(fChatThread) and fIsWorking and (not fInLoadSession) then begin
    TPasMPInterlocked.CompareExchange(fChatThread.fAction,TChatThread.ActionToolsChanged,TChatThread.ActionNone);
   end;
  end;
@@ -5250,6 +5254,7 @@ end;
 function TPasLLMChatControl.WaitForActionDoneEvent(const aTimeOut:TPasLLMUInt32):TWaitResult;
 var StartTime:TPasLLMUInt64;
     ElapsedTime:TPasLLMUInt64;
+    SelectionSerial:TPasLLMUInt32;
 begin
 
  result:=wrTimeout;
@@ -5257,8 +5262,14 @@ begin
  if assigned(fChatThread) and assigned(fChatThread.fActionDoneEvent) then begin
 
   StartTime:=GetTickCount64;
+  SelectionSerial:=fSelectionSerial;
 
   repeat
+
+   // A history selection supersedes the synchronous new-chat or model action.
+   if fSelectionSerial<>SelectionSerial then begin
+    exit;
+   end;
 
    // Check if event is signaled
    if fChatThread.fActionDoneEvent.WaitFor(10)=wrSignaled then begin
@@ -5295,6 +5306,7 @@ end;
 procedure TPasLLMChatControl.OnComboModelChangeClear;
 begin
 
+ fCurrentSessionFileName:='';
  Clear;
 
  fSelectedModel:=fComboBoxModel.Items[fComboBoxModel.ItemIndex];
@@ -5319,7 +5331,7 @@ end;
 procedure TPasLLMChatControl.OnComboModelChange(aSender:TObject);
 begin
 
- if assigned(fChatThread) then begin
+ if assigned(fChatThread) and (not fInLoadSession) then begin
 
   if fComboBoxModel.ItemIndex>=0 then begin
 
@@ -5496,7 +5508,7 @@ procedure TPasLLMChatControl.OnButtonSendClick(aSender:TObject);
 var Prompt:TPasLLMUTF8String;
 begin
 
- if fIsWorking then begin
+ if fIsWorking or ((fCurrentSessionFileName<>'') and (not assigned(fSession))) then begin
   exit;
  end;
 
@@ -5651,8 +5663,8 @@ begin
 {$ifdef FMX}
  if fToolsEnabled<>fCheckBoxTools.IsChecked then begin
   fToolsEnabled:=fCheckBoxTools.IsChecked;
-  if assigned(fChatThread) and assigned(fChatThread.fChatSession) then begin
-   fChatThread.fChatSession.ToolsEnabled:=fToolsEnabled;
+  if assigned(fChatThread) and assigned(fSession) then begin
+   fSession.ToolsEnabled:=fToolsEnabled;
    if assigned(fChatThread) and fIsWorking then begin
     TPasMPInterlocked.CompareExchange(fChatThread.fAction,TChatThread.ActionAborted,TChatThread.ActionToolsChanged);
    end;
@@ -5661,8 +5673,8 @@ begin
 {$else}
  if fToolsEnabled<>fCheckBoxTools.Checked then begin
   fToolsEnabled:=fCheckBoxTools.Checked;
-  if assigned(fChatThread) and assigned(fChatThread.fChatSession) then begin
-   fChatThread.fChatSession.ToolsEnabled:=fToolsEnabled;
+  if assigned(fChatThread) and assigned(fSession) then begin
+   fSession.ToolsEnabled:=fToolsEnabled;
    if assigned(fChatThread) and fIsWorking then begin
     TPasMPInterlocked.CompareExchange(fChatThread.fAction,TChatThread.ActionAborted,TChatThread.ActionToolsChanged);
    end;
@@ -5686,6 +5698,9 @@ begin
 
  // Show decoder progress while the visible conversation is waiting for its next answer.
  WorkingStatus:='Working...';
+ if fInLoadSession then begin
+  WorkingStatus:='Opening session...';
+ end;
  ReadyStatus:='Ready';
  if assigned(fSession) and (TPasMPInterlocked.Read(fRequestedCompactPercent)>0) then begin
   ReadyStatus:=Format('Ready (context %d%%)',[fSession.ContextFillPercent]);
@@ -5707,7 +5722,7 @@ begin
   end;
  end;
 
- fButtonSend.Enabled:=not fIsWorking;
+ fButtonSend.Enabled:=(not fIsWorking) and (assigned(fSession) or (fCurrentSessionFileName=''));
  fButtonStop.Enabled:=fIsWorking;
  fComboBoxModel.Enabled:=not fIsWorking;
  fCheckBoxGPU.Enabled:=not fIsWorking;
@@ -5843,13 +5858,13 @@ procedure TPasLLMChatControl.StopChatThread;
 begin
  if assigned(fChatThread) then begin
   try
-   fChatThread.fChatControl:=nil;
    fChatThread.fActionDoneEvent.ResetEvent;
    TPasMPInterlocked.Write(fChatThread.fAction,TChatThread.ActionTerminated);
    fChatThread.Terminate;
    fChatThread.fInputQueue.Enqueue(#0);
    fChatThread.fEvent.SetEvent;
    fChatThread.WaitFor;
+   fChatThread.fChatControl:=nil;
   finally
    FreeAndNil(fChatThread);
   end;
@@ -5882,9 +5897,10 @@ begin
    QueueRepaint;
   end;
 
-  fIsWorking:=fProcessing or (assigned(fChatThread.fChatSession) and ((fChatThread.fChatSession.State<>TPasLLMModelInferenceInstance.TChatSession.TState.Initial) and
-                                                                      (fChatThread.fChatSession.State<>TPasLLMModelInferenceInstance.TChatSession.TState.SystemPromptInput) and
-                                                                      (fChatThread.fChatSession.State<>TPasLLMModelInferenceInstance.TChatSession.TState.UserInput)));
+  fIsWorking:=fProcessing or fInLoadSession or
+              (assigned(fSession) and (not (fSession.State in [TPasLLMModelInferenceInstance.TChatSession.TState.Initial,
+                                                               TPasLLMModelInferenceInstance.TChatSession.TState.SystemPromptInput,
+                                                               TPasLLMModelInferenceInstance.TChatSession.TState.UserInput])));
 
   UpdateInputState;
 
@@ -5914,10 +5930,15 @@ end;
 
 procedure TPasLLMChatControl.SessionOnStateChange(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aOldState,aNewState:TPasLLMModelInferenceInstance.TChatSession.TState);
 begin
- // Persist a completed summary before evaluation of the next answer can be interrupted.
- if (aOldState=TPasLLMModelInferenceInstance.TChatSession.TState.CompactingHistory) and
-    (aNewState=TPasLLMModelInferenceInstance.TChatSession.TState.SetupUserPromptProcessing) and
-    (aSender.CompactedMessageCount>0) then begin
+ if aSender<>fSession then begin
+  exit;
+ end;
+
+ // Persist an accepted question or a completed summary before the user can switch during evaluation.
+ if (aNewState=TPasLLMModelInferenceInstance.TChatSession.TState.SetupUserPromptProcessing) and
+    ((aOldState=TPasLLMModelInferenceInstance.TChatSession.TState.UserInput) or
+     ((aOldState=TPasLLMModelInferenceInstance.TChatSession.TState.CompactingHistory) and
+      (aSender.CompactedMessageCount>0))) then begin
   AutoSaveCurrentSession;
  end;
 
@@ -6050,12 +6071,17 @@ end;
 procedure TPasLLMChatControl.NewSession;
 begin
  if assigned(fChatThread) then begin
+  fInLoadSession:=false;
+  FreeAndNil(fSelectedConversation);
   fChatThread.fActionDoneEvent.ResetEvent;
   TPasMPInterlocked.Write(fChatThread.fAction,TChatThread.ActionNewSession);
   fChatThread.fInputQueue.Enqueue(#0);
   fChatThread.fEvent.SetEvent;
-  WaitForActionDoneEvent(300000);
+  if WaitForActionDoneEvent(300000)<>wrSignaled then begin
+   exit;
+  end;
  end;
+ fCurrentSessionFileName:='';
  Clear;
 end;
 
@@ -6312,13 +6338,16 @@ begin
  end;
 
  if assigned(fChatThread) then begin
+  fInLoadSession:=false;
+  FreeAndNil(fSelectedConversation);
   fChatThread.fActionDoneEvent.ResetEvent;
   TPasMPInterlocked.Write(fChatThread.fAction,TChatThread.ActionNewSession);
   fChatThread.fInputQueue.Enqueue(#0);
   fChatThread.fEvent.SetEvent;
 
   // Wait for action to complete
-  if WaitForActionDoneEvent(300000)=wrSignaled then begin
+  if WaitForActionDoneEvent(300000)<>wrSignaled then begin
+   exit;
   end;
  end;
 
@@ -6504,123 +6533,109 @@ begin
 end;
 
 procedure TPasLLMChatControl.LoadSession(const aFileName:TPasLLMUTF8String;const aIndex:TPasLLMInt32);
-var FileName:TPasLLMUTF8String;
-    DisplayName:TPasLLMUTF8String;
+var FileName,ModelInfo:TPasLLMUTF8String;
     Entry:TSessionDatabaseEntry;
-    Loaded:Boolean;
-    FullPath:TPasLLMUTF8String;
+    Stream:TFileStream;
+    Document:TPasJSONItem;
+    Conversation:TPasJSONItemObject;
+    Items:TPasJSONItemArray;
+    Message:TPasLLMModelInferenceInstance.TChatSession.TMessage;
+    History:TChatMessages;
     Index:TPasLLMInt32;
-    ChatRole:TChatRole;
 begin
 
- if not fInLoadSession then begin
+ // Resolve the list row now. An autosave can change the order of the history.
+ FileName:=aFileName;
+ if (FileName='') and assigned(fSessionDatabase) then begin
+  Entry:=fSessionDatabase.GetEntry(aIndex);
+  if assigned(Entry) then begin
+   FileName:=Entry.FileName;
+  end;
+ end;
+ if (FileName='') or (not assigned(fChatThread)) or
+    ((FileName=fCurrentSessionFileName) and (fInLoadSession or assigned(fSession))) then begin
+  exit;
+ end;
 
-  fInLoadSession:=true;
+ // Build the view before replacing the current chat. Opening a history must never autosave it.
+ Document:=nil;
+ History:=TChatMessages.Create(true);
+ try
   try
-
-   if assigned(fSessionDatabase) and ((length(aFileName)>0) or ((aIndex>=0) and (aIndex<fSessionDatabase.GetCount))) then begin
-
-    if length(aFileName)>0 then begin
-
-     Entry:=nil;
-     FileName:=aFileName;
-
-     DisplayName:='';
-
-    end else begin
-
-     Entry:=fSessionDatabase.GetEntry(aIndex);
-     if assigned(Entry) then begin
-      FileName:=Entry.FileName;
-     end else begin
-      FileName:='';
-     end;
-
-     DisplayName:='';
-     if assigned(fUIListBox) and (aIndex<fUIListBox.Items.Count) then begin
-      DisplayName:=fUIListBox.Items[aIndex];
-     end;
-
-    end;
-
-    Loaded:=false;
-
-    try
-     FullPath:=IncludeTrailingPathDelimiter(fSessionsDirectory)+FileName;
-     if FileExists(FullPath) then begin
-      try
-
-       // Clear current session and load using new action-based system
-       Clear;
-
-       // Set session file to load and trigger ActionLoadSession
-       if assigned(fChatThread) then begin
-        fChatThread.fSessionToLoad:=FullPath;
-        fChatThread.fActionDoneEvent.ResetEvent;
-        TPasMPInterlocked.Write(fChatThread.fAction,TChatThread.ActionLoadSession);
-        fChatThread.fInputQueue.Enqueue(#0);
-        fChatThread.fEvent.SetEvent;
-
-        // Wait for action to complete
-        if WaitForActionDoneEvent(300000)=wrSignaled then begin
-         // Session loaded successfully
-         fCurrentSessionFileName:=FileName;
-        end;
-       end;
-
-       // Rebuild UI messages from session messages
-       for Index:=0 to fSession.Messages.Count-1 do begin
-        ChatRole:=StringToRole(fSession.Messages[Index].Role);
-        AddMessage(ChatRole,fSession.Messages[Index].MarkdownContent);
-       end;
-
-       // Recalculate layout and scroll to bottom
-       CalculateLayout;
-       ScrollToBottom;
-{$ifdef FMX}
-       InvalidateRect(GetLocalRect);
-{$else}
-       if assigned(fMessageArea) then begin
-        fMessageArea.Invalidate;
-       end;
-{$endif}
-
-       Loaded:=true;
-
-      except
-       on E:Exception do begin
-        // Handle load error
-        Loaded:=false;
-       end;
-      end;
-     end;
-    finally
-    end;
-
-    if Loaded then begin
-     MarkCurrentSessionInList; // Keep the loaded session marked
-     if assigned(fStatusBar) then begin
-{$ifndef FMX}
-      fStatusBar.Panels[0].Text:='Loaded session: '+DisplayName;
-{$endif}
-     end;
-    end else begin
-     if assigned(fStatusBar) then begin
-{$ifndef FMX}
-      fStatusBar.Panels[0].Text:='Failed to load session';
-{$endif}
-     end;
-    end;
-
-    UpdateEditBoxWithCurrentSession;
-
+   Stream:=TFileStream.Create(IncludeTrailingPathDelimiter(fSessionsDirectory)+FileName,fmOpenRead or fmShareDenyWrite);
+   try
+    Document:=TPasJSON.Parse(Stream);
+   finally
+    FreeAndNil(Stream);
+   end;
+   Conversation:=Document as TPasJSONItemObject;
+   if TPasJSON.GetInt64(Conversation.Properties['version'],1)>1 then begin
+    raise EPasLLM.Create('Unsupported chat session version');
    end;
 
-  finally
-   fInLoadSession:=false;
+   Items:=Conversation.Properties['messages'] as TPasJSONItemArray;
+   if assigned(Items) then begin
+    for Index:=0 to Items.Count-1 do begin
+     if Items.Items[Index] is TPasJSONItemObject then begin
+      Message:=TPasLLMModelInferenceInstance.TChatSession.TMessage.Create('','');
+      try
+       Message.FromJSON(TPasJSONItemObject(Items.Items[Index]));
+       History.Add(TChatMessage.Create(self,StringToRole(Message.Role),Message.MarkdownContent));
+      finally
+       FreeAndNil(Message);
+      end;
+     end;
+    end;
+   end;
+  except
+   on E:Exception do begin
+    ShowMessage('Could not open '+FileName+'. '+E.Message);
+    exit;
+   end;
   end;
 
+  // The worker takes this document on the GUI thread. Later selections replace pending ones.
+  fInLoadSession:=true;
+  inc(fSelectionSerial);
+  fSession:=nil;
+  fCurrentStreamingIndex:=-1;
+  fCurrentSessionFileName:=FileName;
+  FreeAndNil(fSelectedConversation);
+  fSelectedConversation:=Conversation;
+  Document:=nil;
+
+  ModelInfo:=TPasJSON.GetString(Conversation.Properties['model_info'],'');
+  for Index:=0 to length(fModels)-1 do begin
+   if fModels[Index].FileName=ModelInfo then begin
+    TPasMPInterlocked.Write(fChatThread.fModel,Index);
+    fComboBoxModel.ItemIndex:=Index;
+    fSelectedModel:=fComboBoxModel.Items[Index];
+    break;
+   end;
+  end;
+
+  ToolsEnabled:=TPasJSON.GetBoolean(Conversation.Properties['tools_enabled'],false);
+  TPasMPInterlocked.Write(fChatThread.fAction,TChatThread.ActionLoadSession);
+  fChatThread.fEvent.SetEvent;
+
+  // Install all messages with one layout pass, independently of model loading or replay.
+  FreeAndNil(fMessages);
+  fMessages:=History;
+  History:=nil;
+  fMessageArea.Clear;
+  CalculateLayout;
+  ScrollToBottom;
+  MarkCurrentSessionInList;
+  if assigned(fEditSessionName) then begin
+   fEditSessionName.Text:=TPasJSON.GetString(Conversation.Properties['title'],'');
+  end;
+  Process;
+
+ finally
+  FreeAndNil(History);
+  FreeAndNil(Document);
  end;
+
 end;
 
 procedure TPasLLMChatControl.DeleteSelectedSession(const aIndex:TPasLLMInt32);
@@ -6672,6 +6687,8 @@ begin
 
      // Clear if we deleted the current session
      if IsCurrentSession then begin
+      fInLoadSession:=false;
+      FreeAndNil(fSelectedConversation);
       Clear; // Clear the current chat
       fCurrentSessionFileName:=''; // Reset current session filename
       fSession:=nil; // Unbind session
@@ -6778,7 +6795,7 @@ end;
 
 procedure TPasLLMChatControl.AutoSaveCurrentSession;
 begin
- if assigned(fSession) and (fSession.GetMessageCount>0) then begin
+ if (not fInLoadSession) and assigned(fSession) and (fSession.GetMessageCount>0) then begin
   if length(fSession.Title)=0 then begin
    fSession.Title:='Chat '+FormatDateTime('yyyy-mm-dd hh:nn:ss',Now);
   end;

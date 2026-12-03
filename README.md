@@ -103,6 +103,8 @@ Liquid LFM3-1.7B=../checkpoints/LFM3-1.7B-Q4_K_M.gguf
 
 In the desktop chat, select **GPU** below **Tools** to use Vulkan on Linux and Windows or Metal on macOS. Clear the checkbox to use the CPU. The selection takes effect on the next message and preserves the chat history. The backend and device layer settings below determine the initial selection.
 
+Selecting a saved chat displays its transcript. PasLLM restores the model context when you send the next message. You can select another chat while that restoration is in progress.
+
 **Auto-compact at (%)**, below **Context Window Size**, is off by default. When enabled, the chat checks the rendered prompt after a new message or tool result. At the selected threshold (80% by default), the local model summarizes earlier turns. The current request and its tool calls stay together. The visible history keeps every message. The session file caches the summary so reopening the chat can reuse it. Turning the option off stops future summaries.
 
 | Setting | CLI option | Environment variable used by all four applications |
