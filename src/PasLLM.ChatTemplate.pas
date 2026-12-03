@@ -71,6 +71,7 @@ uses PinjaChatTemplate,PasJSON,PasLLM.Types;
 function PasLLMOpenChatTemplate(const aSource:TPasLLMUTF8String):TPinjaChatTemplate;
 function PasLLMRenderChatTemplate(const aTemplate:TPinjaChatTemplate;const aInputs:TPinjaChatTemplateInputs):TPasLLMUTF8String;
 function PasLLMParseQwenToolCall(const aText:TPasLLMUTF8String):TPasJSONItemObject;
+function PasLLMParseInklingToolCall(const aHeader,aText:TPasLLMUTF8String):TPasJSONItemObject;
 function PasLLMParseTaggedToolCall(const aText:TPasLLMUTF8String;const aGemma:boolean):TPasJSONItemObject;
 
 implementation
@@ -172,6 +173,45 @@ begin
   end;
  finally
   FreeAndNil(Arguments);
+ end;
+
+end;
+
+// Inkling repeats the recipient in the JSON envelope and calls the argument object "args".
+function PasLLMParseInklingToolCall(const aHeader,aText:TPasLLMUTF8String):TPasJSONItemObject;
+var Item,Name,Arguments:TPasJSONItem;
+    Envelope:TPasJSONItemObject;
+begin
+
+ result:=nil;
+ if aHeader='' then begin
+  exit;
+ end;
+
+ try
+  Item:=TPasJSON.Parse(aText,[],TPasJSONEncoding.UTF8);
+ except
+  on EPasJSONSyntaxError do begin
+   exit;
+  end;
+ end;
+
+ try
+  if not (Item is TPasJSONItemObject) then begin
+   exit;
+  end;
+
+  // Only dispatch a complete envelope addressed to the same tool in both places.
+  Envelope:=TPasJSONItemObject(Item);
+  Name:=Envelope.Properties['name'];
+  Arguments:=Envelope.Properties['args'];
+  if (Name is TPasJSONItemString) and (TPasJSON.GetString(Name)=aHeader) and (Arguments is TPasJSONItemObject) then begin
+   result:=TPasJSONItemObject.Create;
+   result.Add('name',Name.Clone);
+   result.Add('arguments',Arguments.Clone);
+  end;
+ finally
+  FreeAndNil(Item);
  end;
 
 end;
@@ -279,6 +319,18 @@ var Source:TPasLLMUTF8String;
 begin
 
  Source:=aSource;
+ if pos('<|content_invoke_tool_json|>',Source)>0 then begin
+
+  // Pinja already emits compact JSON. Tuple arguments would replace the input to the filter.
+  Source:=StringReplace(Source,'tojson(sort_keys=true, separators=(",", ":"))','tojson',[rfReplaceAll]);
+  Source:=StringReplace(Source,'tojson(separators=(",", ":"))','tojson',[rfReplaceAll]);
+
+  // Read each sorted key/value pair explicitly and keep JSON braces outside the template delimiter.
+  Source:=StringReplace(Source,'for key, value in args | dictsort(case_sensitive=true)','for pair in args | dictsort',[]);
+  Source:=StringReplace(Source,'(key | tojson) ~ ":" ~ (value | tojson)','(pair[0] | tojson) ~ ":" ~ (pair[1] | tojson)',[]);
+  Source:=StringReplace(Source,'"}}<|end_message|>"','"}" ~ "}<|end_message|>"',[]);
+
+ end;
  if IsMinistralChat(Source) then begin
   Source:=PrepareMinistralChat(Source);
  end;
@@ -320,6 +372,7 @@ function PasLLMRenderChatTemplate(const aTemplate:TPinjaChatTemplate;const aInpu
 var Context:TPasJSONItemObject;
     Saved,Effort:TPasJSONItem;
     Messages:TPasJSONItemArray;
+    Options:TPinjaChatTemplateOptions;
     Name:TPasLLMUTF8String;
     Value:TPasLLMDouble;
     Index,Position:TPasLLMSizeInt;
@@ -339,13 +392,14 @@ begin
  end;
 
  // These templates render calls and responses themselves and require the original message roles and fields.
- if (pos('<function=',aTemplate.Template)>0) and (pos('<tool_response>',aTemplate.Template)>0) then begin
-  result:=aTemplate.Apply(aInputs,aTemplate.CreateDefaultOptions-[TPinjaChatTemplateOption.ApplyPolyfills]);
-  exit;
+ Options:=aTemplate.CreateDefaultOptions;
+ if ((pos('<function=',aTemplate.Template)>0) and (pos('<tool_response>',aTemplate.Template)>0)) or
+    (pos('<|content_invoke_tool_json|>',aTemplate.Template)>0) then begin
+  Exclude(Options,TPinjaChatTemplateOption.ApplyPolyfills);
  end;
 
  if pos(EffortPosition,aTemplate.Template)=0 then begin
-  result:=aTemplate.Apply(aInputs);
+  result:=aTemplate.Apply(aInputs,Options);
   exit;
  end;
 
@@ -390,7 +444,7 @@ begin
   Context.Add(EffortPosition,TPasJSONItemNumber.Create(Position));
   Context.Add(EffortText,TPasJSONItemString.Create(ConvertDoubleToString(Value,omStandard)));
   aInputs.ExtraContext:=Context;
-  result:=aTemplate.Apply(aInputs);
+  result:=aTemplate.Apply(aInputs,Options);
 
  finally
   aInputs.ExtraContext:=Saved;
