@@ -347,7 +347,7 @@ end;
 // Select the K-quant unpacking used by both uploaded and resident tiles.
 function PackedProjectionKernel(const aContext:TPasLLMGPUContext;const aBlockBytes:TPasLLMInt32):TPasLLMGPUKernel;
 begin
- if aBlockBytes in [144,176,210] then begin
+ if aBlockBytes in [136,144,176,210] then begin
   result:=aContext.GetKernel('ggufvector',['fixedBlockBytes'],[aBlockBytes]);
  end else begin
   result:=aContext.GetKernel('ggufvector',[],[]);

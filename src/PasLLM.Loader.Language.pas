@@ -584,7 +584,8 @@ begin
  if (not assigned(Matrix.Tensor)) or (length(Matrix.Dims)<>(2+ord(aExpert>=0))) or
     (Matrix.Transform<>TPasLLMGGUFTransform.Identity) or
     (not (Matrix.Tensor.GGMLType in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q5_K,TPasLLMGGMLType.Q6_K,
-                                     TPasLLMGGMLType.Q8_0,TPasLLMGGMLType.NVFP4,TPasLLMGGMLType.BF16])) then begin
+                                     TPasLLMGGMLType.Q8_0,TPasLLMGGMLType.NVFP4,TPasLLMGGMLType.BF16,
+                                     TPasLLMGGMLType.IQ4_XS])) then begin
   exit;
  end;
 

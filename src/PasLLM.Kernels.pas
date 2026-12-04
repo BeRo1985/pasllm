@@ -71,7 +71,7 @@ uses PasLLM.Types;
 // The GUSL sources of the GPU kernels and of their library modules. This unit is generated from src/kernels by
 // tools/kernels/embed.sh; edit the .gusl files and run the script again.
 
-const PasLLMCountKernelSources=56;
+const PasLLMCountKernelSources=57;
 
 // The name of a source by its index: a kernel by its file name, a library module with the prefix lib/
 function PasLLMKernelSourceName(const aIndex:TPasLLMInt32):TPasLLMUTF8String;
@@ -2168,7 +2168,7 @@ const PasLLMKernelInklingselectLines:array[0..109] of TPasLLMUTF8String=
        );
 
 // src/kernels/lib/ggufrows.gusl
-const PasLLMKernelLibraryGgufrowsLines:array[0..175] of TPasLLMUTF8String=
+const PasLLMKernelLibraryGgufrowsLines:array[0..201] of TPasLLMUTF8String=
        (
         '// Decode and reduce one packed GGUF row using the input and weight accessors of the projection.',
         'import lanes;',
@@ -2209,6 +2209,21 @@ const PasLLMKernelLibraryGgufrowsLines:array[0..175] of TPasLLMUTF8String=
         '              float((word >> 16u) & 255u), float(word >> 24u));',
         '}',
         '',
+        '// Four biased bytes per word encode the sixteen signed IQ4 codebook levels.',
+        'float iq4Value(uint code) {',
+        '  uint levels;',
+        '  if ((code & 8u) == 0u) {',
+        '    levels = ((code & 4u) == 0u) ? 0x3f2d1801u : 0x766a5d4fu;',
+        '  } else {',
+        '    levels = ((code & 4u) == 0u) ? 0xa6998d81u : 0xf1d9c5b5u;',
+        '  }',
+        '  return float(int((levels >> ((code & 3u) * 8u)) & 255u) - 128);',
+        '}',
+        '',
+        'vec4 iq4Values(uint word) {',
+        '  return vec4(iq4Value(word), iq4Value(word >> 8u), iq4Value(word >> 16u), iq4Value(word >> 24u));',
+        '}',
+        '',
         'float kQuantSum(uint row, uint bytes) {',
         '  uint lane = localIndex % 32u;',
         '  uint part = localIndex / 32u;',
@@ -2220,7 +2235,18 @@ const PasLLMKernelLibraryGgufrowsLines:array[0..175] of TPasLLMUTF8String=
         '  for (uint block = part; block < blocks; block += 4u) {',
         '    uint base = ((row * blocks) + block) * bytes;',
         '    uint x = inputBase() + (block * 64u) + slot;',
-        '    if ((bytes == 144u) || (bytes == 176u)) {',
+        '    if (bytes == 136u) {',
+        '      // Four lanes decode the lower and upper halves of each 32-weight group.',
+        '      uint g = lane / 4u;',
+        '      uint header = weightWord(base / 4u);',
+        '      uint scales = weightWord((base / 4u) + 1u);',
+        '      uint low = (scales >> (4u * g)) & 15u;',
+        '      uint high = (header >> (16u + (2u * g))) & 3u;',
+        '      float scale = unpackHalf2x16(header).x * float(int(low | (high << 4u)) - 32);',
+        '      uint q = weightWord((base / 4u) + 2u + lane);',
+        '      uint first = inputBase() + (block * 64u) + (g * 8u) + (lane % 4u);',
+        '      sum += dot(inputs[first], iq4Values(q) * scale) + dot(inputs[first + 4u], iq4Values(q >> 4u) * scale);',
+        '    } else if ((bytes == 144u) || (bytes == 176u)) {',
         '      uint g = group * 2u;',
         '      // Q4_K and Q5_K store the low nibbles in the final 128 bytes.',
         '      uint q = weightWord(((base + bytes - 128u) / 4u) + lane);',
@@ -3615,6 +3641,43 @@ const PasLLMKernelQwendeltagateLines:array[0..43] of TPasLLMUTF8String=
         '}'
        );
 
+// src/kernels/qwenmix.gusl
+const PasLLMKernelQwenmixLines:array[0..31] of TPasLLMUTF8String=
+       (
+        '// Mix parallel residual streams using the two learned low-rank projections.',
+        'buffer readonly float normal[];',
+        'buffer readonly float down[];',
+        'buffer readonly float up[];',
+        'buffer writeonly float target[];',
+        'push uint width;',
+        'push uint streams;',
+        'push uint rank;',
+        'push uint gates;',
+        'spec bool prepareRank = false;',
+        '',
+        'kernel(128) void main() {',
+        '  uint index = globalID.x;',
+        '',
+        '  // The down projection appends the branch injection gates after the low-rank vector.',
+        '  if (prepareRank) {',
+        '    if (index < rank) {',
+        '      float value = down[index] / float(streams);',
+        '      target[index] = value / (1.0 + exp(-value));',
+        '    }',
+        '  } else if (index < width) {',
+        '    float sum = 0.0;',
+        '    for (uint stream = 0u; stream < streams; stream++) {',
+        '      uint channel = (stream * width) + index;',
+        '      sum += normal[channel] / (1.0 + exp(-up[channel]));',
+        '    }',
+        '    target[index] = sum / float(streams);',
+        '  } else if ((index - width) < gates) {',
+        '    float value = down[rank + (index - width)] / float(streams);',
+        '    target[index] = 2.0 / (1.0 + exp(-value));',
+        '  }',
+        '}'
+       );
+
 // src/kernels/rmsnorm.gusl
 const PasLLMKernelRmsnormLines:array[0..72] of TPasLLMUTF8String=
        (
@@ -4174,24 +4237,27 @@ begin
    result:='qwendeltagate';
   end;
   49:begin
-   result:='rmsnorm';
+   result:='qwenmix';
   end;
   50:begin
-   result:='rope';
+   result:='rmsnorm';
   end;
   51:begin
-   result:='rotatesinks';
+   result:='rope';
   end;
   52:begin
-   result:='unary';
+   result:='rotatesinks';
   end;
   53:begin
-   result:='vaeconv';
+   result:='unary';
   end;
   54:begin
-   result:='vaepack';
+   result:='vaeconv';
   end;
   55:begin
+   result:='vaepack';
+  end;
+  56:begin
    result:='vaepoint';
   end;
   else begin
@@ -4301,6 +4367,8 @@ begin
   aSource:=JoinLines(PasLLMKernelQwendeltaLines);
  end else if aName='qwendeltagate' then begin
   aSource:=JoinLines(PasLLMKernelQwendeltagateLines);
+ end else if aName='qwenmix' then begin
+  aSource:=JoinLines(PasLLMKernelQwenmixLines);
  end else if aName='rmsnorm' then begin
   aSource:=JoinLines(PasLLMKernelRmsnormLines);
  end else if aName='rope' then begin

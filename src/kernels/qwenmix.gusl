@@ -1,0 +1,32 @@
+// Mix parallel residual streams using the two learned low-rank projections.
+buffer readonly float normal[];
+buffer readonly float down[];
+buffer readonly float up[];
+buffer writeonly float target[];
+push uint width;
+push uint streams;
+push uint rank;
+push uint gates;
+spec bool prepareRank = false;
+
+kernel(128) void main() {
+  uint index = globalID.x;
+
+  // The down projection appends the branch injection gates after the low-rank vector.
+  if (prepareRank) {
+    if (index < rank) {
+      float value = down[index] / float(streams);
+      target[index] = value / (1.0 + exp(-value));
+    }
+  } else if (index < width) {
+    float sum = 0.0;
+    for (uint stream = 0u; stream < streams; stream++) {
+      uint channel = (stream * width) + index;
+      sum += normal[channel] / (1.0 + exp(-up[channel]));
+    }
+    target[index] = sum / float(streams);
+  } else if ((index - width) < gates) {
+    float value = down[rank + (index - width)] / float(streams);
+    target[index] = 2.0 / (1.0 + exp(-value));
+  }
+}
