@@ -85,16 +85,19 @@ type TPasLLMLMPhase=(Metadata,Codes);
        fLiteral:array of boolean;
        fMaxLiteral:array[0..255] of integer;
        procedure AddLiteral(const aID:integer);
+       procedure FillReservedTokens;
        function PairRank(const aLeft,aRight:TPasLLMInt32;out aRank:TPasLLMInt32):boolean;
        procedure MergeLongPiece(var aPieces:TPasLLMInt32DynamicArray;var aCount:TPasLLMInt32);
       public
-       constructor Create(const aFile:string;const aSize:TPasLLMInt32;const aRawBytes:boolean=false;const aUnicodePieces:boolean=false);
+       constructor Create(const aFile:string;const aSize:TPasLLMInt32;const aRawBytes:boolean=false;const aUnicodePieces:boolean=false;
+                          const aTokenRanks:boolean=false);
        constructor CreateGGUF(const aTokens,aMerges:TPasLLMUTF8StringDynamicArray;const aTypes:array of Int64;const aSize:integer;
-                              const aUnicodePieces:boolean=false);
-       constructor CreateTikToken(const aFile:string;const aSize:TPasLLMInt32);
+                              const aUnicodePieces:boolean=false;const aTokenRanks:boolean=false);
+       constructor CreateTikToken(const aFile:string;const aSize:TPasLLMInt32;const aControlFile:string='');
        destructor Destroy; override;
        function Token(const aText:TPasLLMUTF8String):TPasLLMInt32;
        function TryToken(const aText:TPasLLMUTF8String;out aToken:TPasLLMInt32):boolean;
+       function TryOrdinaryToken(const aText:TPasLLMUTF8String;out aToken:TPasLLMInt32):boolean;
        function Text(const aID:TPasLLMInt32):TPasLLMUTF8String;
        function EncodePiece(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
        function LiteralAt(const aText:TPasLLMUTF8String;const aPosition:integer;out aLength:integer):integer;
@@ -151,7 +154,7 @@ end;
 { TPasLLMBPEVocabulary }
 
 // Load token bytes and merge ranks from the tokenizer file.
-constructor TPasLLMBPEVocabulary.Create(const aFile:string;const aSize:TPasLLMInt32;const aRawBytes,aUnicodePieces:boolean);
+constructor TPasLLMBPEVocabulary.Create(const aFile:string;const aSize:TPasLLMInt32;const aRawBytes,aUnicodePieces,aTokenRanks:boolean);
 var Stream:TFileStream;
     Root:TPasJSONItem;
     Model,Vocab,Entry:TPasJSONItemObject;
@@ -173,7 +176,6 @@ begin
  inherited Create;
  fUnicodePieces:=aUnicodePieces;
  fIDs:=TPasLLMLMTokenMap.Create(-1);
- fRanks:=TPasLLMLMMergeMap.Create(-1);
  SetLength(fTokens,aSize);
  SetLength(fLiteral,aSize);
  Stream:=TFileStream.Create(aFile,fmOpenRead or fmShareDenyWrite);
@@ -206,7 +208,14 @@ begin
     end;
    end;
 
+   // A ranked byte vocabulary gives each possible join its token ID as its priority.
+   if aTokenRanks then begin
+    FillReservedTokens;
+    exit;
+   end;
+
    // Retain pair ranks for encoding the metadata value alternatives.
+   fRanks:=TPasLLMLMMergeMap.Create(-1);
    Merges:=Model.Properties['merges'] as TPasJSONItemArray;
 
    for Index:=0 to Merges.Count-1 do begin
@@ -247,7 +256,7 @@ end;
 
 // Load the tokenizer's byte tokens and merge ranks.
 constructor TPasLLMBPEVocabulary.CreateGGUF(const aTokens,aMerges:TPasLLMUTF8StringDynamicArray;
-                                            const aTypes:array of Int64;const aSize:integer;const aUnicodePieces:boolean);
+                                            const aTypes:array of Int64;const aSize:integer;const aUnicodePieces,aTokenRanks:boolean);
 var Index,Separator:integer;
     Left,Right:TPasLLMUTF8String;
 begin
@@ -258,7 +267,6 @@ begin
   raise EReadError.Create('Inconsistent GGUF tokenizer dimensions');
  end;
  fIDs:=TPasLLMLMTokenMap.Create(-1);
- fRanks:=TPasLLMLMMergeMap.Create(-1);
  SetLength(fTokens,aSize);
  SetLength(fLiteral,aSize);
 
@@ -276,6 +284,13 @@ begin
   end;
  end;
 
+ // The GGUF and SafeTensors forms of a ranked byte vocabulary encode the same joins.
+ if aTokenRanks then begin
+  FillReservedTokens;
+  exit;
+ end;
+
+ fRanks:=TPasLLMLMMergeMap.Create(-1);
  for Index:=0 to high(aMerges) do begin
   Separator:=pos(' ',aMerges[Index]);
   if (Separator<=1) or (Separator>=length(aMerges[Index])) then begin
@@ -288,6 +303,23 @@ begin
    Right:=TPasLLMNativeModelWriter.TokenBytes(Right,true,false);
   end;
   fRanks.Add(MergeKey(Token(Left),Token(Right)),Index);
+ end;
+
+end;
+
+// Name the unused control slots omitted by exports of the Qwen4 vocabulary.
+procedure TPasLLMBPEVocabulary.FillReservedTokens;
+var Index:TPasLLMInt32;
+    Name:TPasLLMUTF8String;
+begin
+
+ for Index:=0 to length(fTokens)-1 do begin
+  if fTokens[Index]='' then begin
+   Name:='<|reserved_token_'+IntToStr(Index)+'|>';
+   fTokens[Index]:=Name;
+   fIDs.Add(Name,Index);
+   AddLiteral(Index);
+  end;
  end;
 
 end;
@@ -328,8 +360,11 @@ begin
 
 end;
 
-constructor TPasLLMBPEVocabulary.CreateTikToken(const aFile:string;const aSize:TPasLLMInt32);
+constructor TPasLLMBPEVocabulary.CreateTikToken(const aFile:string;const aSize:TPasLLMInt32;const aControlFile:string);
 var Lines:TStringList;
+    Stream:TFileStream;
+    Root:TPasJSONItem;
+    Added,Entry:TPasJSONItemObject;
     Index,Rank,Separator,Previous:TPasLLMInt32;
     Line:string;
     Bytes:AnsiString;
@@ -346,7 +381,7 @@ begin
   // TikToken stores arbitrary byte strings as base64 followed by their merge rank.
   Lines.LoadFromFile(aFile);
 
-  if Lines.Count<>aSize then begin
+  if (Lines.Count>aSize) or ((aControlFile='') and (Lines.Count<>aSize)) then begin
    raise EReadError.Create('Unexpected TikToken vocabulary size');
   end;
 
@@ -356,7 +391,7 @@ begin
    Separator:=Pos(' ',Line);
 
    if ((((Separator<2) or (not TryStrToInt(copy(Line,Separator+1,MaxInt),Rank))) or
-      (Rank<0)) or (Rank>=aSize)) or (fTokens[Rank]<>'') then begin
+      (Rank<0)) or (Rank>=Lines.Count)) or (fTokens[Rank]<>'') then begin
     raise EReadError.Create('Invalid TikToken rank');
    end;
 
@@ -370,6 +405,38 @@ begin
    fTokens[Rank]:=Piece;
    fIDs.Add(Piece,Rank);
 
+  end;
+
+  // The text model describes its control IDs separately from the mergeable bytes.
+  if aControlFile<>'' then begin
+   SetLength(fLiteral,aSize);
+   Stream:=TFileStream.Create(aControlFile,fmOpenRead or fmShareDenyWrite);
+   try
+    Root:=TPasJSON.Parse(Stream,[],TPasJSONEncoding.UTF8);
+    try
+     Added:=(Root as TPasJSONItemObject).Properties['added_tokens_decoder'] as TPasJSONItemObject;
+     if not assigned(Added) then begin
+      raise EReadError.Create('Missing tokenizer control vocabulary');
+     end;
+
+     for Index:=0 to Added.Count-1 do begin
+      Entry:=Added.Values[Index] as TPasJSONItemObject;
+      Piece:=TPasJSON.GetString(Entry.Properties['content']);
+      if (not TryStrToInt(Added.Keys[Index],Rank)) or (Rank<Lines.Count) or (Rank>=aSize) or
+         (Piece='') or (fTokens[Rank]<>'') or fIDs.TryGet(Piece,Previous) then begin
+       raise EReadError.Create('Invalid tokenizer control vocabulary');
+      end;
+      fTokens[Rank]:=Piece;
+      fIDs.Add(Piece,Rank);
+      AddLiteral(Rank);
+     end;
+     FillReservedTokens;
+    finally
+     FreeAndNil(Root);
+    end;
+   finally
+    FreeAndNil(Stream);
+   end;
   end;
 
  finally
@@ -397,6 +464,11 @@ begin
  result:=fIDs.TryGet(aText,aToken);
 end;
 
+function TPasLLMBPEVocabulary.TryOrdinaryToken(const aText:TPasLLMUTF8String;out aToken:TPasLLMInt32):boolean;
+begin
+ result:=fIDs.TryGet(aText,aToken) and ((length(fLiteral)=0) or (not fLiteral[aToken]));
+end;
+
 function TPasLLMBPEVocabulary.Text(const aID:TPasLLMInt32):TPasLLMUTF8String;
 var ByteValue:TPasLLMInt32;
 begin
@@ -419,7 +491,7 @@ begin
  if assigned(fRanks) then begin
   result:=fRanks.TryGet(MergeKey(aLeft,aRight),aRank);
  end else begin
-  result:=fIDs.TryGet(fTokens[aLeft]+fTokens[aRight],aRank);
+  result:=TryOrdinaryToken(fTokens[aLeft]+fTokens[aRight],aRank);
  end;
 end;
 

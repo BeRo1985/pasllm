@@ -125,7 +125,7 @@ begin
 
  if (fFile.Architecture='qwen3_5') or (fFile.Architecture='qwen3_5_moe') then begin
   DecoderClass:=TPasLLMQwenHybridDecoder;
- end else if fFile.Architecture='qwen4_exp' then begin
+ end else if (fFile.Architecture='qwen4_exp') or PasLLMIsQwen4(fFile.Architecture) then begin
   DecoderClass:=TPasLLMQwenFlashDecoder;
  end else if fFile.Architecture='lfm3' then begin
   DecoderClass:=TPasLLMLFM3Decoder;
@@ -444,6 +444,9 @@ begin
   Name:='language_model.model.embed_tokens.weight';
  end else begin
   Name:='model.language_model.embed_tokens.weight';
+  if PasLLMIsQwen4(fFile.Architecture) and (not fWeights.Has(Name)) then begin
+   Name:='model.embed_tokens.weight';
+  end;
  end;
  result:=fWeights.Slice(Name,Int64(aToken)*fWidth,fWidth);
 

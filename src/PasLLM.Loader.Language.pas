@@ -77,6 +77,7 @@ type TPasLLMLanguageFile=class
        fProjector:TPasLLMGGUF;
        fLock:TCriticalSection;
        fDirectory,fArchitecture,fTemplate:string;
+       fTokenizerDirectory:string;
        function FindTensor(const aName:string):TPasLLMGGUFTensor;
        function GetHeader:TPasLLMGGUF;
        procedure LoadShards(const aPath:string);
@@ -89,9 +90,12 @@ type TPasLLMLanguageFile=class
        property Config:TPasJSONItemObject read fConfig;
        property Architecture:string read fArchitecture;
        property Directory:string read fDirectory;
+       property TokenizerDirectory:string read fTokenizerDirectory;
        property ChatTemplate:string read fTemplate;
        property Header:TPasLLMGGUF read GetHeader;
      end;
+
+function PasLLMIsQwen4(const aArchitecture:string):boolean;
 
 implementation
 
@@ -139,9 +143,14 @@ begin
 
 end;
 
+function PasLLMIsQwen4(const aArchitecture:string):boolean;
+begin
+ result:=(aArchitecture='qwen4') or (aArchitecture='qwen4_moe');
+end;
+
 function Supported(const aName:string):boolean;
 begin
- result:=(aName='qwen3_5') or (aName='qwen3_5_moe') or (aName='qwen4_exp') or (aName='inkling2_loop') or
+ result:=(aName='qwen3_5') or (aName='qwen3_5_moe') or (aName='qwen4_exp') or PasLLMIsQwen4(aName) or (aName='inkling2_loop') or
          (aName='lfm3') or (aName='gemma4') or (aName='mistral3');
 end;
 
@@ -346,9 +355,9 @@ begin
    SetLength(Source.fShards,1);
    Source.fShards[0]:=TPasLLMGGUF.Create;
    Source.Header.LoadFromFile(Path);
-   // Some shards only carry the split metadata. Read the first header for architecture detection.
+   // The primary header carries the tokenizer and expert count even if later shards repeat the architecture.
    Source.fArchitecture:=Source.Header.GetString('general.architecture');
-   if (Source.fArchitecture='') and (Source.Header.GetInteger('split.no',0)>0) then begin
+   if ((Source.fArchitecture='') or (Source.fArchitecture='qwen4exp')) and (Source.Header.GetInteger('split.no',0)>0) then begin
     Source.LoadShards(Path);
     Source.fArchitecture:=Source.Header.GetString('general.architecture');
    end;
@@ -357,7 +366,16 @@ begin
    end else if Source.fArchitecture='qwen35moe' then begin
     Source.fArchitecture:='qwen3_5_moe';
    end else if Source.fArchitecture='qwen4exp' then begin
-    Source.fArchitecture:='qwen4_exp';
+
+    // The released family shares the preview's tensor layout and identifies its tokenizer separately.
+    if Source.Header.GetInteger('qwen4exp.expert_count',0)=0 then begin
+     Source.fArchitecture:='qwen4';
+    end else if Source.Header.GetString('tokenizer.ggml.pre')='qwen4' then begin
+     Source.fArchitecture:='qwen4_moe';
+    end else begin
+     Source.fArchitecture:='qwen4_exp';
+    end;
+
    end;
    if not Supported(Source.fArchitecture) then begin
     exit;
@@ -380,6 +398,19 @@ begin
    end;
    Source.fConfig:=ReadObject(Source.fDirectory+'config.json');
    Source.fArchitecture:=TPasJSON.GetString(Source.fConfig.Properties['model_type'],'');
+   if (Source.fArchitecture='qwen4_text') or (Source.fArchitecture='qwen4_moe_text') then begin
+
+    // Standalone language exports carry the decoder configuration at the top level.
+    SetLength(Source.fArchitecture,length(Source.fArchitecture)-length('_text'));
+    Temp:=Source.fConfig;
+    Source.fConfig:=TPasJSONItemObject.Create;
+    Source.fConfig.Add('text_config',Temp);
+    Source.fConfig.Add('model_type',TPasJSONItemString.Create(Source.fArchitecture));
+    if assigned(Temp.Properties['quantization_config']) then begin
+     Source.fConfig.Add('quantization_config',Temp.Properties['quantization_config'].Clone);
+    end;
+
+   end;
    if not Supported(Source.fArchitecture) then begin
     exit;
    end;
@@ -406,8 +437,15 @@ begin
     Source.fConfig.Add('generation_config',ReadObject(Source.fDirectory+'generation_config.json'));
    end;
 
-   if FileExists(Source.fDirectory+'chat_template.jinja') then begin
-    Stream:=TFileStream.Create(Source.fDirectory+'chat_template.jinja',fmOpenRead or fmShareDenyWrite);
+   // The Qwen4 release ships the portable BPE and Jinja files in a separate directory.
+   Source.fTokenizerDirectory:=Source.fDirectory;
+   if PasLLMIsQwen4(Source.fArchitecture) and (not FileExists(Source.fDirectory+'tokenizer.json')) and
+      FileExists(Source.fDirectory+'tokenizer-compat'+PathDelim+'tokenizer.json') then begin
+    Source.fTokenizerDirectory:=Source.fDirectory+'tokenizer-compat'+PathDelim;
+   end;
+
+   if FileExists(Source.fTokenizerDirectory+'chat_template.jinja') then begin
+    Stream:=TFileStream.Create(Source.fTokenizerDirectory+'chat_template.jinja',fmOpenRead or fmShareDenyWrite);
     try
      SetLength(Source.fTemplate,Stream.Size);
      if Stream.Size>0 then begin
@@ -416,8 +454,8 @@ begin
     finally
      Stream.Free;
     end;
-   end else if FileExists(Source.fDirectory+'tokenizer_config.json') then begin
-    Temp:=ReadObject(Source.fDirectory+'tokenizer_config.json');
+   end else if FileExists(Source.fTokenizerDirectory+'tokenizer_config.json') then begin
+    Temp:=ReadObject(Source.fTokenizerDirectory+'tokenizer_config.json');
     try
      Source.fTemplate:=TPasJSON.GetString(Temp.Properties['chat_template'],'');
     finally
@@ -515,7 +553,7 @@ begin
  end else if fFile.Architecture='mistral3' then begin
   result:=MinistralLayout(aName,fFile.Config,fFile.FindTensor);
  end else if (fFile.Architecture='qwen3_5') or (fFile.Architecture='qwen3_5_moe') or
-             (fFile.Architecture='qwen4_exp') then begin
+             (fFile.Architecture='qwen4_exp') or PasLLMIsQwen4(fFile.Architecture) then begin
   result:=QwenLayout(aName,fFile.Config,fFile.FindTensor);
  end;
 
@@ -690,7 +728,7 @@ begin
 
  result:=false;
  aShape:=nil;
- if (fFile.Architecture<>'qwen4_exp') and (fFile.Architecture<>'qwen3_5_moe') then begin
+ if (fFile.Architecture<>'qwen4_exp') and (fFile.Architecture<>'qwen4_moe') and (fFile.Architecture<>'qwen3_5_moe') then begin
   exit;
  end;
  Offset:=pos(ExpertGroup,aName);

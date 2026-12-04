@@ -856,6 +856,9 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        fModelTemplate:TPasLLMModelTemplate;
        fChatTemplate:TPasLLMUTF8String;
 
+       function EncodeChatInputs(const aTemplate:TPinjaChatTemplate;const aInputs:TPinjaChatTemplateInputs;
+                                 const aBOS:boolean;var aTokens:TPasLLMInt32DynamicArray):TPasLLMSizeInt;
+
        function SafeString(const aString:TPasLLMUTF8String):TPasLLMUTF8String; // Ensure the string is safe for processing, removing any invalid characters
 
        function StringLookup(const aString:TPasLLMUTF8String):TPasLLMInt32; // Lookup the string in the vocabulary and return its ID, or -1 if not found
@@ -1392,8 +1395,9 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               // Internal methods
               procedure SetState(const aNewState:TState); // Set state and fire change event
               procedure HandleSpecialCommands(var aUserPrompt:TPasLLMUTF8String); // Handle commands like /think, /quit etc.
-              function RenderPromptWithTools(const aOnlyLastMessage:Boolean=false;const aMessageIndex:TPasLLMInt32=-1;
-                                             const aHistoryStart:TPasLLMInt32=-1;const aHistorySummary:TPasLLMUTF8String=''):TPasLLMUTF8String;
+              function EncodePromptWithTools(var aTokens:TPasLLMInt32DynamicArray;const aOnlyLastMessage:Boolean=false;
+                                             const aMessageIndex:TPasLLMInt32=-1;const aHistoryStart:TPasLLMInt32=-1;
+                                             const aHistorySummary:TPasLLMUTF8String='';const aPlayback:boolean=false):TPasLLMSizeInt;
               function FinishToolCall:Boolean; // Queue complete model calls and record them in the assistant turn
               function RepeatedContinuation(out aPenalty:TPasLLMInt32):TPasLLMInt32;
               function GemmaThoughtDelta(const aToken:TPasLLMInt32;const aText:TPasLLMUTF8String):TPasLLMUTF8String;
@@ -1403,7 +1407,6 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               procedure AddToolResultMessage(const aToolResult:TToolResult); // Add tool result as message
               procedure PrepareSessionContinuation(const aDeferPlayback:boolean=false);
               procedure ProcessPromptTokens(const aTool:boolean);
-              function EncodeRenderedPrompt(const aText:TPasLLMUTF8String;var aTokens:TPasLLMInt32DynamicArray):TPasLLMSizeInt;
               function StartCompaction(const aProjectedTokens:TPasLLMInt64):boolean;
               function PrepareSummaryChunk:boolean;
               procedure StepCompaction;
@@ -1918,6 +1921,7 @@ implementation
 
 uses Generics.Defaults,
      PasLLM.ChatTemplate,
+     PasLLM.ChatTemplate.Qwen4,
      PasLLM.Loader.Native,
      PasLLM.Loader.SafeTensors,
      PasLLM.Loader.GGUFConverter,
@@ -6240,6 +6244,56 @@ begin
 
 end;
 
+// Append the used prefix of a token buffer, retaining spare capacity for later chat segments.
+procedure AppendPromptTokens(var aOutput:TPasLLMInt32DynamicArray;var aUsed:TPasLLMSizeInt;
+                             const aTokens:TPasLLMInt32DynamicArray;const aCount:TPasLLMSizeInt);
+const MaxTokens=High(TPasLLMSizeInt) div SizeOf(TPasLLMInt32);
+var Needed,Capacity:TPasLLMSizeInt;
+begin
+
+ if aCount=0 then begin
+  exit;
+ end;
+ if (aCount<0) or (aCount>length(aTokens)) or (aCount>(MaxTokens-aUsed)) then begin
+  raise ERangeError.Create('Chat tokens exceed addressable memory');
+ end;
+
+ Needed:=aUsed+aCount;
+ if length(aOutput)<Needed then begin
+  Capacity:=min(length(aOutput),MaxTokens div 2)*2;
+  SetLength(aOutput,max(Needed,Capacity));
+ end;
+
+ Move(aTokens[0],aOutput[aUsed],aCount*SizeOf(TPasLLMInt32));
+ aUsed:=Needed;
+
+end;
+
+function TPasLLMTokenizer.EncodeChatInputs(const aTemplate:TPinjaChatTemplate;const aInputs:TPinjaChatTemplateInputs;
+                                         const aBOS:boolean;var aTokens:TPasLLMInt32DynamicArray):TPasLLMSizeInt;
+var Segments:TPasLLMQwen4ChatSegments;
+    Segment:PPasLLMQwen4ChatSegment;
+    Piece:TPasLLMInt32DynamicArray;
+    Index:TPasLLMSizeInt;
+begin
+
+ result:=0;
+ if assigned(aTemplate) then begin
+  Encode(PasLLMRenderChatTemplate(aTemplate,aInputs),aBOS,false,aTokens,result);
+ end else begin
+
+  // Tokenize each Qwen4 field at its own boundary. Only protocol fields may emit control IDs.
+  Segments:=PasLLMQwen4ChatSegments(aInputs,true);
+  for Index:=0 to length(Segments)-1 do begin
+   Segment:=@Segments[Index];
+   Piece:=fLanguageTokenizer.Encode(Segment^.Text,Segment^.AllowSpecial);
+   AppendPromptTokens(aTokens,result,Piece,length(Piece));
+  end;
+
+ end;
+
+end;
+
 function TPasLLMTokenizer.EncodeChat(const aMessages:TPasJSONItemArray):TPasLLMInt32DynamicArray;
 var Template:TPinjaChatTemplate;
     Inputs:TPinjaChatTemplateInputs;
@@ -6249,7 +6303,10 @@ begin
  if not assigned(aMessages) then begin
   raise EArgumentException.Create('Missing chat messages');
  end;
- Template:=PasLLMOpenChatTemplate(fChatTemplate);
+ Template:=nil;
+ if not PasLLMIsQwen4(fModel.fConfiguration.fArchitectureName) then begin
+  Template:=PasLLMOpenChatTemplate(fChatTemplate);
+ end;
  try
   Inputs:=TPinjaChatTemplateInputs.Create;
   try
@@ -6258,7 +6315,7 @@ begin
    Inputs.EosToken:=fModel.fConfiguration.fEOSToken;
    Inputs.AddGenerationPrompt:=true;
    result:=nil;
-   Encode(PasLLMRenderChatTemplate(Template,Inputs),fModelTemplate<>TPasLLMModelTemplate.CHATML,false,result,Count);
+   Count:=EncodeChatInputs(Template,Inputs,fModelTemplate<>TPasLLMModelTemplate.CHATML,result);
    SetLength(result,Count);
   finally
    Inputs.Free;
@@ -8349,6 +8406,7 @@ begin
  fSummaryThoughtEnd:=-1;
  fSeparateReasoning:=assigned(fOwner) and assigned(fOwner.fLanguage) and
                      ((pos('reasoning_content',fOwner.fModel.fTokenizer.fChatTemplate)>0) or
+                      PasLLMIsQwen4(fOwner.fModel.fConfiguration.fArchitectureName) or
                       (fOwner.fModel.fConfiguration.fArchitectureName='gemma4'));
  fTimeStamp:=Now;
  fMessages:=TMessages.Create(true);
@@ -9659,13 +9717,6 @@ begin
 
 end;
 
-// Count budgets and evaluate prompts with the same model-specific beginning-of-sequence policy.
-function TPasLLMModelInferenceInstance.TChatSession.EncodeRenderedPrompt(const aText:TPasLLMUTF8String;var aTokens:TPasLLMInt32DynamicArray):TPasLLMSizeInt;
-begin
- result:=0;
- fOwner.fModel.fTokenizer.Encode(aText,fOwner.fModel.fTokenizer.fModelTemplate<>TPasLLMModelTemplate.CHATML,false,aTokens,result);
-end;
-
 // Report occupancy against the context actually allocated by the model.
 function TPasLLMModelInferenceInstance.TChatSession.GetContextFillPercent:TPasLLMInt32;
 begin
@@ -9681,7 +9732,6 @@ function TPasLLMModelInferenceInstance.TChatSession.StartCompaction(const aProje
 var Boundary,Previous,Index:TPasLLMInt32;
     Window,Count:TPasLLMSizeInt;
     Threshold:TPasLLMInt64;
-    Prompt:TPasLLMUTF8String;
     Tokens:TPasLLMInt32DynamicArray;
     Item:TPasJSONItemObject;
     Lines:TPasJSONItemArray;
@@ -9714,8 +9764,7 @@ begin
   dec(Previous);
  end;
  if Previous>fCompactAttempt then begin
-  Prompt:=RenderPromptWithTools(false,-1,Previous,'');
-  Count:=EncodeRenderedPrompt(Prompt,Tokens);
+  Count:=EncodePromptWithTools(Tokens,false,-1,Previous,'');
   if Count<=((Threshold*2) div 3) then begin
    Boundary:=Previous;
   end;
@@ -9763,7 +9812,7 @@ end;
 function TPasLLMModelInferenceInstance.TChatSession.PrepareSummaryChunk:boolean;
 const Instruction=#10#10'End of quoted excerpt. Return only the updated concise summary.';
 var Window,Size,Count:TPasLLMSizeInt;
-    Prefix,Prompt:TPasLLMUTF8String;
+    Prefix:TPasLLMUTF8String;
     Tokens:TPasLLMInt32DynamicArray;
 begin
 
@@ -9787,8 +9836,7 @@ begin
   end;
 
   fCompactChat.fMessages[0].fContent:=(Prefix+copy(fCompactSource,fCompactOffset,Size))+Instruction;
-  Prompt:=fCompactChat.RenderPromptWithTools(false);
-  Count:=EncodeRenderedPrompt(Prompt,Tokens);
+  Count:=fCompactChat.EncodePromptWithTools(Tokens);
   if Count<(Window-fCompactOutputLimit) then begin
    inc(fCompactOffset,Size);
    fOwner.Reset;
@@ -9831,7 +9879,7 @@ end;
 
 // Advance at most one model step so a large summary remains cancellable between prompt batches.
 procedure TPasLLMModelInferenceInstance.TChatSession.StepCompaction;
-var Content,Prompt:TPasLLMUTF8String;
+var Content:TPasLLMUTF8String;
     Count,ThinkEnd:TPasLLMSizeInt;
     Tokens:TPasLLMInt32DynamicArray;
 begin
@@ -9879,8 +9927,7 @@ begin
  end;
 
  // Publish only a smaller model-facing prompt. A visible turn and its tool chain stay together.
- Prompt:=RenderPromptWithTools(false,-1,fCompactAttempt,Content);
- Count:=EncodeRenderedPrompt(Prompt,Tokens);
+ Count:=EncodePromptWithTools(Tokens,false,-1,fCompactAttempt,Content);
  if Count<fCompactOriginalTokens then begin
   fCompactFrom:=fCompactAttempt;
   fCompactSummary:=Content;
@@ -9891,7 +9938,7 @@ begin
 end;
 
 function TPasLLMModelInferenceInstance.TChatSession.Step:Boolean;
-var UserPrompt,RenderedPrompt:TPasLLMUTF8String;
+var UserPrompt:TPasLLMUTF8String;
     StoreOutput:Boolean;
     Token,LoopToken,LoopPenalty,Batch:TPasLLMInt32;
     StartTime:TPasLLMUInt64;
@@ -10104,16 +10151,12 @@ begin
    if assigned(fOwner.fLanguage) then begin
     fOnlyLastMessage:=false;
    end;
-   RenderedPrompt:=RenderPromptWithTools(fOnlyLastMessage);
+   fCountPromptTokens:=EncodePromptWithTools(fPromptTokens,fOnlyLastMessage);
    Budget:=0;
    if fOnlyLastMessage then begin
     Budget:=fCurrentPosition;
    end;
    fOnlyLastMessage:=true;
-// writeln(RenderedPrompt);
-
-   // ChatML templates supply the opening role token themselves.
-   fCountPromptTokens:=EncodeRenderedPrompt(RenderedPrompt,fPromptTokens);
 
    if (fAutoCompactPercent>0) and StartCompaction(TPasLLMInt64(Budget)+fCountPromptTokens) then begin
     result:=true;
@@ -10554,11 +10597,7 @@ begin
       end;
 
       // Setup prompt processing
-      RenderedPrompt:=RenderPromptWithTools(true);
-//    writeln(RenderedPrompt);
-
-      // The rendered tool turn carries the same ChatML role framing as a user turn.
-      fCountPromptTokens:=EncodeRenderedPrompt(RenderedPrompt,fPromptTokens);
+      fCountPromptTokens:=EncodePromptWithTools(fPromptTokens,true);
 
       if (fAutoCompactPercent>0) and (fToolResults.Count=0) and
          StartCompaction(TPasLLMInt64(fCurrentPosition)+fCountPromptTokens) then begin
@@ -11284,8 +11323,9 @@ begin
  end;
 end;
 
-function TPasLLMModelInferenceInstance.TChatSession.RenderPromptWithTools(const aOnlyLastMessage:Boolean;const aMessageIndex:TPasLLMInt32;
-                                                                         const aHistoryStart:TPasLLMInt32;const aHistorySummary:TPasLLMUTF8String):TPasLLMUTF8String;
+function TPasLLMModelInferenceInstance.TChatSession.EncodePromptWithTools(var aTokens:TPasLLMInt32DynamicArray;const aOnlyLastMessage:Boolean;
+                                                                         const aMessageIndex,aHistoryStart:TPasLLMInt32;
+                                                                         const aHistorySummary:TPasLLMUTF8String;const aPlayback:boolean):TPasLLMSizeInt;
 var ChatTemplateInputs:TPinjaChatTemplateInputs;
     JSONTools:TPasJSONItemArray;
     JSONTool,JSONToolFunction:TPasJSONItemObject;
@@ -11301,9 +11341,8 @@ var ChatTemplateInputs:TPinjaChatTemplateInputs;
     Tool:TTool;
     ToolArgument:TTool.TArgument;
 begin
- result:='';
- 
- if not assigned(fChatTemplate) then begin
+
+ if (not assigned(fChatTemplate)) and (not PasLLMIsQwen4(fOwner.fModel.fConfiguration.fArchitectureName)) then begin
   fChatTemplate:=PasLLMOpenChatTemplate(fOwner.fModel.fTokenizer.fChatTemplate);
  end;
  
@@ -11330,22 +11369,26 @@ begin
         if length(Tool.fDescription)>0 then begin
          JSONToolFunction.Add('description',TPasJSONItemString.Create(Tool.fDescription));
         end;
-        JSONArguments:=TPasJSONItemArray.Create;
-        try
-         for ArgumentIndex:=0 to Tool.fArguments.Count-1 do begin
-          ToolArgument:=Tool.fArguments[ArgumentIndex];
-          if assigned(ToolArgument) and (length(ToolArgument.fName)>0) then begin
-           JSONArgument:=TPasJSONItemObject.Create;
-           try
-            JSONArgument.Add(ToolArgument.fName,TPasJSONItemString.Create(ToolArgument.fExample));
-           finally
-            JSONArguments.Add(JSONArgument);
+
+        // Legacy templates read a separate list of examples. Native Qwen4 consumes the schema above.
+        if assigned(fChatTemplate) then begin
+         JSONArguments:=TPasJSONItemArray.Create;
+         try
+          for ArgumentIndex:=0 to Tool.fArguments.Count-1 do begin
+           ToolArgument:=Tool.fArguments[ArgumentIndex];
+           if assigned(ToolArgument) and (length(ToolArgument.fName)>0) then begin
+            JSONArgument:=TPasJSONItemObject.Create;
+            try
+             JSONArgument.Add(ToolArgument.fName,TPasJSONItemString.Create(ToolArgument.fExample));
+            finally
+             JSONArguments.Add(JSONArgument);
+            end;
            end;
           end;
-         end; 
-        finally
-         JSONToolFunction.Add('arguments',JSONArguments);
-        end;        
+         finally
+          JSONToolFunction.Add('arguments',JSONArguments);
+         end;
+        end;
 {       if length(Tool.fID)>0 then begin
          JSONToolFunction.Add('id',TPasJSONItemString.Create(Tool.fID));
         end;}
@@ -11454,7 +11497,8 @@ begin
      ChatTemplateInputs.Tools:=fAvailableTools.Clone;
     end;
 
-    result:=PasLLMRenderChatTemplate(fChatTemplate,ChatTemplateInputs);
+    result:=fOwner.fModel.fTokenizer.EncodeChatInputs(fChatTemplate,ChatTemplateInputs,
+             (not aPlayback) and (fOwner.fModel.fTokenizer.fModelTemplate<>TPasLLMModelTemplate.CHATML),aTokens);
 
    finally
     FreeAndNil(JSONMessages);
@@ -11600,6 +11644,49 @@ var Content:TPasLLMUTF8String;
     JSONItem:TPasJSONItem;
     Index:TPasLLMSizeInt;
 
+ procedure TypeQwen4Arguments(const aCall:TPasJSONItemObject);
+ var Name:TPasLLMUTF8String;
+     Definition,Schema:TPasJSONItem;
+     Tool:TTool;
+     ToolIndex:TPasLLMSizeInt;
+ begin
+
+  // Match exactly the definitions sent in the prompt, including explicitly supplied function schemas.
+  Name:=TPasJSON.GetString(aCall.Properties['name']);
+  if assigned(fAvailableTools) and (fAvailableTools.Count>0) then begin
+   for ToolIndex:=0 to fAvailableTools.Count-1 do begin
+    Definition:=fAvailableTools.Items[ToolIndex];
+    if not (Definition is TPasJSONItemObject) then begin
+     continue;
+    end;
+    Schema:=TPasJSONItemObject(Definition).Properties['function'];
+    if Schema is TPasJSONItemObject then begin
+     Definition:=Schema;
+    end;
+    if TPasJSON.GetString(TPasJSONItemObject(Definition).Properties['name'])=Name then begin
+     Schema:=TPasJSONItemObject(Definition).Properties['parameters'];
+     if Schema is TPasJSONItemObject then begin
+      PasLLMQwen4TypeToolArguments(aCall,TPasJSONItemObject(Schema));
+     end;
+     break;
+    end;
+   end;
+   exit;
+  end;
+
+  // An imported MCP tool retains its original parameter schema on the local registration.
+  Tool:=FindTool(Name);
+  if assigned(Tool) then begin
+   Schema:=Tool.ParameterSchema;
+   try
+    PasLLMQwen4TypeToolArguments(aCall,TPasJSONItemObject(Schema));
+   finally
+    FreeAndNil(Schema);
+   end;
+  end;
+
+ end;
+
  procedure Queue(const aItem:TPasJSONItem);
  var Call:TToolCall;
  begin
@@ -11658,6 +11745,11 @@ begin
  end;
 
  try
+  if (JSONItem is TPasJSONItemObject) and (Content[1]='<') and
+     PasLLMIsQwen4(fOwner.fModel.fConfiguration.fArchitectureName) then begin
+   TypeQwen4Arguments(TPasJSONItemObject(JSONItem));
+  end;
+
   if JSONItem is TPasJSONItemArray then begin
    for Index:=0 to TPasJSONItemArray(JSONItem).Count-1 do begin
     Queue(TPasJSONItemArray(JSONItem).Items[Index]);
@@ -11696,28 +11788,19 @@ end;
 procedure TPasLLMModelInferenceInstance.TChatSession.AddPlaybackTokens(const aContent:TPasLLMUTF8String);
 var AdditionalTokens:TPasLLMInt32DynamicArray;
     AdditionalTokenCount:TPasLLMSizeInt;
-    TokenIndex:TPasLLMInt32;
 begin
- // Tokenize the content
+
  AdditionalTokenCount:=0;
  fOwner.fModel.fTokenizer.Encode(aContent,false,false,AdditionalTokens,AdditionalTokenCount);
- 
- // Optimize array resizing
- if length(fPlaybackPromptTokens)<(fCountPlaybackPromptTokens+AdditionalTokenCount) then begin
-  SetLength(fPlaybackPromptTokens,(fCountPlaybackPromptTokens+AdditionalTokenCount)*2);
- end;
- 
- // Add tokens to playback sequence
- for TokenIndex:=0 to AdditionalTokenCount-1 do begin
-  fPlaybackPromptTokens[fCountPlaybackPromptTokens+TokenIndex]:=AdditionalTokens[TokenIndex];
- end;
- inc(fCountPlaybackPromptTokens,AdditionalTokenCount);
+ AppendPromptTokens(fPlaybackPromptTokens,fCountPlaybackPromptTokens,AdditionalTokens,AdditionalTokenCount);
+
 end;
 
 procedure TPasLLMModelInferenceInstance.TChatSession.PrepareSessionContinuation(const aDeferPlayback:boolean);
 var TokenIndex,MessageIndex,Token:TPasLLMInt32;
     CurrentMessage:TMessage;
-    RenderedPrompt:TPasLLMUTF8String;
+    Tokens:TPasLLMInt32DynamicArray;
+    Count:TPasLLMSizeInt;
     TemplateHasMessagesLoop:Boolean;
 begin
 
@@ -11762,7 +11845,7 @@ begin
   // This may be less efficient but ensures compatibility with model changes
 
   // Check if the chat template contains a messages array processing loop
-  TemplateHasMessagesLoop:=false;
+  TemplateHasMessagesLoop:=PasLLMIsQwen4(fOwner.fModel.fConfiguration.fArchitectureName);
   if assigned(fChatTemplate) then begin
    // Scan the template AST for messages loop constructs
    // Look for patterns like "{% for message in messages %}" or similar
@@ -11772,8 +11855,7 @@ begin
   if TemplateHasMessagesLoop or (fCompactFrom>0) then begin
 
    // Template handles message iteration internally - single call
-   RenderedPrompt:=RenderPromptWithTools(false);
-   AddPlaybackTokens(RenderedPrompt);
+   fCountPlaybackPromptTokens:=EncodePromptWithTools(fPlaybackPromptTokens,false,-1,-1,'',true);
 
   end else begin
 
@@ -11783,8 +11865,8 @@ begin
    for MessageIndex:=0 to fMessages.Count-1 do begin
 
     // Re-render chat template with messages up to this point
-    RenderedPrompt:=RenderPromptWithTools(true,MessageIndex);
-    AddPlaybackTokens(RenderedPrompt);
+    Count:=EncodePromptWithTools(Tokens,true,MessageIndex,-1,'',true);
+    AppendPromptTokens(fPlaybackPromptTokens,fCountPlaybackPromptTokens,Tokens,Count);
 
     // Also handle tool calls if present
     CurrentMessage:=fMessages[MessageIndex];

@@ -232,8 +232,13 @@ begin
  fIndexWidth:=IntegerSetting('indexer_head_dim',128);
  fRatio:=IntegerSetting('indexer_compress_ratio',4);
  fBudget:=IntegerSetting('indexer_budget',2048);
- fTop:=IntegerSetting('num_experts_per_tok',10);
- fExperts:=IntegerSetting('num_experts',512);
+ if TPasJSON.GetString(fRootConfig.Properties['model_type'])='qwen4' then begin
+  fExperts:=0;
+  fTop:=0;
+ end else begin
+  fTop:=IntegerSetting('num_experts_per_tok',10);
+  fExperts:=IntegerSetting('num_experts',512);
+ end;
  fNormTop:=TPasJSON.GetBoolean(fConfig.Properties['norm_topk_prob'],true);
  fEpsilon:=TPasJSON.GetNumber(fConfig.Properties['rms_norm_eps'],1e-6);
 
@@ -921,7 +926,11 @@ begin
    Inject;
 
    Input:=Mix(Residual,Layer^.HF+'mlp_hyper_connection.',Layer^.GG+'hc_ffn_',false,Gates);
-   Branch:=PasLLMQwenExperts(fWeights,Layer^.HF+'mlp.',Layer^.GG+'ffn_',Input,fExperts,fTop,fNormTop);
+   if fExperts>0 then begin
+    Branch:=PasLLMQwenExperts(fWeights,Layer^.HF+'mlp.',Layer^.GG+'ffn_',Input,fExperts,fTop,fNormTop);
+   end else begin
+    Branch:=PasLLMQwenDenseMLP(fWeights,Layer^.HF+'mlp.',Input);
+   end;
    Inject;
   end;
   aHidden:=Mix(Residual,fPrefix+'hyper_connection_mixer.','output_hc_',true,Gates);

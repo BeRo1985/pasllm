@@ -75,7 +75,7 @@ type TPasLLMLanguageTokenizer=class
       public
        constructor Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
        destructor Destroy; override;
-       function Encode(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+       function Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean=true):TPasLLMInt32DynamicArray;
        property Vocabulary:TPasLLMBPEVocabulary read fVocabulary;
      end;
 
@@ -84,17 +84,26 @@ implementation
 uses Math,FLRE,PUCU;
 
 constructor TPasLLMLanguageTokenizer.Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
+var Merges:TPasLLMUTF8StringDynamicArray;
+    TokenRanks:boolean;
 begin
 
  inherited Create;
  fArchitecture:=aFile.Architecture;
+ TokenRanks:=PasLLMIsQwen4(fArchitecture);
 
  if assigned(aFile.Header) then begin
-  fVocabulary:=TPasLLMBPEVocabulary.CreateGGUF(aFile.Header.GetStringArray('tokenizer.ggml.tokens'),
-                                               aFile.Header.GetStringArray('tokenizer.ggml.merges'),
-                                               aFile.Header.GetIntegerArray('tokenizer.ggml.token_type'),aSize,fArchitecture='gemma4');
+  Merges:=nil;
+  if not TokenRanks then begin
+   Merges:=aFile.Header.GetStringArray('tokenizer.ggml.merges');
+  end;
+  fVocabulary:=TPasLLMBPEVocabulary.CreateGGUF(aFile.Header.GetStringArray('tokenizer.ggml.tokens'),Merges,
+                                               aFile.Header.GetIntegerArray('tokenizer.ggml.token_type'),aSize,
+                                               fArchitecture='gemma4',TokenRanks);
+ end else if TokenRanks and FileExists(aFile.Directory+'tiktoken.model') then begin
+  fVocabulary:=TPasLLMBPEVocabulary.CreateTikToken(aFile.Directory+'tiktoken.model',aSize,aFile.Directory+'tokenizer_config.json');
  end else begin
-  fVocabulary:=TPasLLMBPEVocabulary.Create(aFile.Directory+'tokenizer.json',aSize,true,fArchitecture='gemma4');
+  fVocabulary:=TPasLLMBPEVocabulary.Create(aFile.TokenizerDirectory+'tokenizer.json',aSize,true,fArchitecture='gemma4',TokenRanks);
  end;
 
 end;
@@ -105,7 +114,7 @@ begin
  inherited Destroy;
 end;
 
-function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean):TPasLLMInt32DynamicArray;
 const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
       Prefix='[^\r\n\p{L}\p{N}]?';
       Upper='[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]';
@@ -120,6 +129,7 @@ const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
 var Pattern:TFLRE;
     First,Next,ID,Size,Used:integer;
     Output:TPasLLMInt32DynamicArray;
+    TokenRanks:boolean;
 
  procedure Append(const aIDs:array of TPasLLMInt32);
  var Capacity,Limit:Int64;
@@ -154,7 +164,7 @@ var Pattern:TFLRE;
    exit;
   end;
 
-  if (fArchitecture='inkling2_loop') or (fArchitecture='lfm3') or (fArchitecture='mistral3') then begin
+  if TokenRanks or (fArchitecture='inkling2_loop') or (fArchitecture='lfm3') or (fArchitecture='mistral3') then begin
    Piece:=aPiece;
   end else begin
    Piece:=PUCUUTF8Normalize(aPiece,true);
@@ -177,7 +187,9 @@ var Pattern:TFLRE;
    end;
 
    Segment:=copy(Piece,Posn,Count);
-   if ((fArchitecture='lfm3') or (fArchitecture='mistral3')) and fVocabulary.TryToken(Segment,WholeID) then begin
+   if TokenRanks and fVocabulary.TryOrdinaryToken(Segment,WholeID) then begin
+    Append([WholeID]);
+   end else if ((fArchitecture='lfm3') or (fArchitecture='mistral3')) and fVocabulary.TryToken(Segment,WholeID) then begin
     Append([WholeID]);
    end else begin
     Append(fVocabulary.EncodePiece(Segment));
@@ -192,6 +204,7 @@ begin
  if not PUCUUTF8Validate(aText) then begin
   raise EConvertError.Create('Invalid UTF-8 language input');
  end;
+ TokenRanks:=PasLLMIsQwen4(fArchitecture);
  if fArchitecture='inkling2_loop' then begin
   Pattern:=TFLRE.Create(Inkling,[rfUTF8]);
  end else if fArchitecture='lfm3' then begin
@@ -208,7 +221,7 @@ begin
   First:=1;
   Next:=1;
   Used:=0;
-  while Next<=length(aText) do begin
+  while aAllowSpecial and (Next<=length(aText)) do begin
    ID:=fVocabulary.LiteralAt(aText,Next,Size);
    if ID<0 then begin
     inc(Next);
