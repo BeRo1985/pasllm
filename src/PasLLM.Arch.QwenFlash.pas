@@ -136,6 +136,8 @@ type TPasLLMQwenFlashPLE=record
        function IntegerSetting(const aKey:string;const aDefault:TPasLLMInt32):TPasLLMInt32;
        function Rotations(const aPosition:TPasLLMLanguagePosition):TPasLLMFloatDynamicArray;
        procedure Norm(var aData:TPasLLMFloatDynamicArray;const aName:string;const aGroup:TPasLLMInt32);
+       function TryDeviceMix(const aNormal:TPasLLMFloatDynamicArray;const aGG:string;const aOutput:boolean;
+                             out aMixed,aGates:TPasLLMFloatDynamicArray):boolean;
        function Mix(const aInput:TPasLLMFloatDynamicArray;const aHF,aGG:string;const aOutput:boolean;
                     out aGates:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
        function Attend(const aInput,aRotary:TPasLLMFloatDynamicArray;const aLayer:PPasLLMQwenFlashLayer):TPasLLMFloatDynamicArray;
@@ -152,7 +154,7 @@ type TPasLLMQwenFlashPLE=record
 
 implementation
 
-uses Math,PasLLM.Arch.QwenHybrid.Vision;
+uses Math,PasLLM.Backend.GPU,PasLLM.Arch.QwenHybrid.Vision;
 
 function CheckedSize(const aCount:TPasLLMInt64):TPasLLMSizeInt;
 begin
@@ -628,6 +630,91 @@ begin
 
 end;
 
+// Keep both projections and their nonlinearities in one device submission.
+function TPasLLMQwenFlashDecoder.TryDeviceMix(const aNormal:TPasLLMFloatDynamicArray;const aGG:string;const aOutput:boolean;
+                                              out aMixed,aGates:TPasLLMFloatDynamicArray):boolean;
+var GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Down,Up:TPasLLMPackedMatrix;
+    Raw,Low,Projected,Normal:TPasLLMGPUBuffer;
+    Prepare,Combine:TPasLLMGPUKernel;
+    GateCount,Count:TPasLLMInt32;
+begin
+
+ result:=false;
+ GPU:=fWeights.DeviceForLayer(aGG);
+ if not assigned(GPU) then begin
+  exit;
+ end;
+
+ if aOutput then begin
+  Down:=fWeights.CachedMatrix(aGG+'down.weight');
+  GateCount:=0;
+ end else begin
+  Down:=fWeights.CachedMatrix(aGG+'down_inject.weight');
+  GateCount:=fStreams;
+ end;
+ Up:=fWeights.CachedMatrix(aGG+'up.weight');
+ if (not assigned(Down)) or (not assigned(Up)) or Down.PermutedHeads or Up.PermutedHeads or
+    (Down.Rows<>(TPasLLMInt64(fRank)+GateCount)) or (Down.Width<>length(aNormal)) or
+    (Up.Rows<>length(aNormal)) or (Up.Width<>fRank) or ((TPasLLMInt64(fWidth)+GateCount)>high(TPasLLMInt32)) then begin
+  exit;
+ end;
+
+ Count:=fWidth+GateCount;
+ Context:=GPU.GPUContext;
+ if ((1+((max(fRank,Count)-1) div 128))>65535) or
+    ((TPasLLMUInt64(max(max(Down.Rows,Up.Rows),Count))*sizeof(TPasLLMFloat))>
+     min(TPasLLMUInt64(high(TPasLLMSizeInt)),Context.MaximumStorageBufferRange)) then begin
+  exit;
+ end;
+
+ Context.Lock.Acquire;
+ try
+
+  // A bounded or full cache can continue with the ordinary projections and host intermediates.
+  Raw:=fWeights.Scratch(Context,0,Down.Rows,true);
+  Low:=fWeights.Scratch(Context,1,fRank,true);
+  Projected:=fWeights.Scratch(Context,2,Up.Rows,true);
+  if (not assigned(Raw)) or (not assigned(Low)) or (not assigned(Projected)) or
+     (not fWeights.TryPrepareReadback(Context,Count)) then begin
+   exit;
+  end;
+  Normal:=fWeights.UploadVector(Context,0,aNormal,true);
+  if not assigned(Normal) then begin
+   exit;
+  end;
+
+  Prepare:=Context.GetKernel('qwenmix',['prepareRank'],[1]);
+  Combine:=Context.GetKernel('qwenmix',[],[]);
+  GPU.BeginKernelBatch;
+  try
+   Down.RecordProjection(GPU,Down.ProjectionKernel(Context),Normal,Raw);
+   GPU.RecordKernel(Prepare,[Normal,Raw,Raw,Low],['width','streams','rank','gates'],
+                    [fWidth,fStreams,fRank,GateCount],1+((fRank-1) div 128));
+   Up.RecordProjection(GPU,Up.ProjectionKernel(Context),Low,Projected);
+   GPU.RecordKernel(Combine,[Normal,Raw,Projected,fWeights.VectorOutput],['width','streams','rank','gates'],
+                    [fWidth,fStreams,fRank,GateCount],1+((Count-1) div 128));
+  except
+   GPU.EndKernelBatch(false);
+   raise;
+  end;
+  GPU.EndKernelBatch(true);
+
+  // Return the mixed features and the branch gates together.
+  SetLength(aMixed,Count);
+  Context.ReadBuffer(fWeights.VectorOutput,0,pointer(aMixed),TPasLLMSizeInt(Count)*sizeof(TPasLLMFloat));
+  aGates:=copy(aMixed,fWidth,GateCount);
+  SetLength(aMixed,fWidth);
+  fWeights.CountResident(length(Down.Tiles)+length(Up.Tiles));
+  result:=true;
+
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
 function TPasLLMQwenFlashDecoder.Mix(const aInput:TPasLLMFloatDynamicArray;const aHF,aGG:string;const aOutput:boolean;
                                     out aGates:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
 var Normal,Low,Up,PackedValues:TPasLLMFloatDynamicArray;
@@ -637,6 +724,9 @@ begin
 
  Normal:=copy(aInput);
  Norm(Normal,Name(aHF+'hc_norm.weight',aGG+'norm.weight'),fWidth);
+ if fWeights.GGUF and TryDeviceMix(Normal,aGG,aOutput,result,aGates) then begin
+  exit;
+ end;
 
  // Some GGUF exports pack the two projections that share this normalized input.
  if fWeights.GGUF and (not aOutput) and fWeights.Has(aGG+'down_inject.weight') then begin

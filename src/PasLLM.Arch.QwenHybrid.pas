@@ -552,6 +552,7 @@ var Router,Gate,Up,Down,GateUp,SharedGate:TPasLLMFloatDynamicArray;
     Index,Slot,Expert:TPasLLMInt32;
     Maximum,Sum,Factor:TPasLLMFloat;
     Target:PPasLLMFloat;
+    Separate:boolean;
 
  function Name(const aHFName,aGGName:string):string;
  begin
@@ -575,6 +576,29 @@ var Router,Gate,Up,Down,GateUp,SharedGate:TPasLLMFloatDynamicArray;
   end;
  end;
 
+ // Keep gate, up and SwiGLU on the device when all three matrices of this expert are resident.
+ function SeparateExpert(const aGate,aUp,aDown:string;const aExpert:TPasLLMInt32):TPasLLMFloatDynamicArray;
+ var Suffix:string;
+     GateValues,UpValues:TPasLLMFloatDynamicArray;
+ begin
+
+  if assigned(aWeights.DeviceForLayer(aGate)) then begin
+   if aExpert>=0 then begin
+    Suffix:='#'+IntToStr(aExpert);
+   end else begin
+    Suffix:='';
+   end;
+   if aWeights.TryGatedMLP(aGate+Suffix,aUp+Suffix,aDown+Suffix,aInput,result) then begin
+    exit;
+   end;
+  end;
+
+  GateValues:=aWeights.Linear(aGate,aInput,aExpert);
+  UpValues:=aWeights.Linear(aUp,aInput,aExpert);
+  result:=aWeights.Linear(aDown,Activate(GateValues,UpValues),aExpert);
+
+ end;
+
 begin
 
  // Normalize the routed expert weights over the selected set when the checkpoint requests it.
@@ -596,14 +620,14 @@ begin
  end;
 
  // Read and evaluate only the experts chosen for this token.
+ Separate:=aWeights.GGUF and (not aWeights.Has(aGG+'gate_up_exps.weight'));
  result:=nil;
  SetLength(result,length(aInput));
  FillChar(result[0],length(aInput)*SizeOf(TPasLLMFloat),0);
  for Slot:=0 to length(Chosen)-1 do begin
   Expert:=Chosen[Slot];
-  if aWeights.GGUF and (not aWeights.Has(aGG+'gate_up_exps.weight')) then begin
-   Gate:=aWeights.Linear(aGG+'gate_exps.weight',aInput,Expert);
-   Up:=aWeights.Linear(aGG+'up_exps.weight',aInput,Expert);
+  if Separate then begin
+   Down:=SeparateExpert(aGG+'gate_exps.weight',aGG+'up_exps.weight',aGG+'down_exps.weight',Expert);
   end else begin
    GateUp:=aWeights.Linear(Name(aHF+'experts.gate_up_proj',aGG+'gate_up_exps.weight'),aInput,Expert);
    if odd(length(GateUp)) then begin
@@ -612,8 +636,9 @@ begin
    Index:=length(GateUp) div 2;
    Gate:=copy(GateUp,0,Index);
    Up:=copy(GateUp,Index,Index);
+   Down:=aWeights.Linear(Name(aHF+'experts.down_proj',aGG+'down_exps.weight'),Activate(Gate,Up),Expert);
   end;
-  Down:=aWeights.Linear(Name(aHF+'experts.down_proj',aGG+'down_exps.weight'),Activate(Gate,Up),Expert);
+
   RequireSize(Down,length(aInput),'expert down');
   Factor:=Router[Expert]/Sum;
   for Index:=0 to length(aInput)-1 do begin
@@ -623,9 +648,9 @@ begin
  end;
 
  // The shared expert is gated independently of the routed top-k softmax.
- Gate:=aWeights.Linear(Name(aHF+'shared_expert.gate_proj.weight',aGG+'gate_shexp.weight'),aInput);
- Up:=aWeights.Linear(Name(aHF+'shared_expert.up_proj.weight',aGG+'up_shexp.weight'),aInput);
- Down:=aWeights.Linear(Name(aHF+'shared_expert.down_proj.weight',aGG+'down_shexp.weight'),Activate(Gate,Up));
+ Down:=SeparateExpert(Name(aHF+'shared_expert.gate_proj.weight',aGG+'gate_shexp.weight'),
+                      Name(aHF+'shared_expert.up_proj.weight',aGG+'up_shexp.weight'),
+                      Name(aHF+'shared_expert.down_proj.weight',aGG+'down_shexp.weight'),-1);
  RequireSize(Down,length(aInput),'shared expert down');
  SharedGate:=aWeights.Read(Name(aHF+'shared_expert_gate.weight',aGG+'gate_inp_shexp.weight'));
  RequireSize(SharedGate,length(aInput),'shared expert gate');
