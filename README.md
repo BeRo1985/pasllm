@@ -63,6 +63,7 @@ These models load directly from Hugging Face SafeTensors directories or GGUF fil
 
 - **Qwen3.5** - 4B, 9B (text and images) [Inputs and CLI examples](#compact-chat-models)
 - **Qwen3.5, Qwen3.6, Qwen3.8** - dense 27B; Qwen3.5 and Qwen3.6 35B-A3B; Qwen3.8-Flash-Next (text and images) [Placement and examples](#qwen-hybrid-and-inkling-text-and-image-models)
+- **Qwen4-35B-A3B** supports text, images, reasoning and tool calls. [Checkpoint formats and usage](#qwen-hybrid-and-inkling-text-and-image-models)
 - **Inkling** - 2 Mini (text and images)
 - **Ministral 3** - 3B Instruct 2512 (text and images)
 - **Liquid LFM3** - 1.7B (text)
@@ -156,6 +157,8 @@ In Pascal, encode the conversation with `Model.Tokenizer.EncodeChat(Messages)`. 
 The Qwen hybrid decoder also supports Qwen3.5, Qwen3.6 and Qwen3.8 dense 27B, Qwen3.5 and Qwen3.6 35B-A3B, Qwen3.8-Flash-Next, and a separate decoder supports Inkling 2 Mini. Qwen identifies 3.5-35B-A3B as the open-weight counterpart of its hosted Flash model. [Qwen3.5-35B-A3B model card](https://huggingface.co/Qwen/Qwen3.5-35B-A3B)
 
 Pass the Hugging Face directory containing the weights, configuration and tokenizer, or a GGUF shard with its siblings in the same directory. For images, the GGUF decoder uses a matching vision projector. Use `--mmproj` to select it explicitly. The HF releases include the vision weights. The Qwen loader also reads the published block-scaled FP8 layout. The Inkling loader supports its ModelOpt NVFP4 and MXFP8 experts.
+
+Qwen4-35B-A3B loads from the original BF16 or FP8 checkpoint, or from quantized GGUF shards. For Hugging Face, keep the tokenizer files alongside the weights or retain the supplied `tokenizer-compat/` directory. For a sharded GGUF, the matching `mmproj-F16.gguf` can go next to the shards or in their parent directory. The CLI, desktop chat and Pascal API encode the Qwen4 roles, tool results and reasoning boundaries directly. [Qwen4 model card](https://huggingface.co/Qwen/Qwen4-35B-A3B) · [FP8 checkpoint](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8)
 
 ```bash
 ./bin/pasllmcli chat --model="$FLASH_GGUF" --backend=vulkan \

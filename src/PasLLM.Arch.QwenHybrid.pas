@@ -131,6 +131,8 @@ function PasLLMQwenDelta(const aWeights:TPasLLMLanguageWeights;const aPrefix:str
 
 function PasLLMQwenTopIndices(const aScores:TPasLLMFloatDynamicArray;const aK:TPasLLMInt32):TPasLLMInt32DynamicArray;
 procedure PasLLMQwenResetDelta(const aWeights:TPasLLMLanguageWeights;var aState:TPasLLMQwenDeltaState);
+function PasLLMQwenDenseMLP(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;
+                            const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
 function PasLLMQwenExperts(const aWeights:TPasLLMLanguageWeights;const aHF,aGG:string;const aInput:TPasLLMFloatDynamicArray;
                            const aExperts,aTop:TPasLLMInt32;const aNormTop:boolean):TPasLLMFloatDynamicArray;
 
@@ -951,11 +953,33 @@ begin
 
 end;
 
+// Apply the same dense SwiGLU projection in hybrid and hyper-connected Qwen blocks.
+function PasLLMQwenDenseMLP(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;
+                            const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+var Gate,Up:TPasLLMFloatDynamicArray;
+    Channel:TPasLLMInt32;
+begin
+
+ if aWeights.TryGatedMLP(aPrefix,aInput,result) then begin
+  exit;
+ end;
+
+ Gate:=aWeights.Linear(aPrefix+'gate_proj.weight',aInput);
+ Up:=aWeights.Linear(aPrefix+'up_proj.weight',aInput);
+ RequireSize(Up,length(Gate),'MLP gate');
+ for Channel:=0 to length(Gate)-1 do begin
+  Gate[Channel]:=(Gate[Channel]*Sigmoid(Gate[Channel]))*Up[Channel];
+ end;
+
+ result:=aWeights.Linear(aPrefix+'down_proj.weight',Gate);
+
+end;
+
 procedure TPasLLMQwenHybridDecoder.Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                                        const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray);
-var Index,Channel:TPasLLMInt32;
+var Index:TPasLLMInt32;
     Layer:PPasLLMQwenLayerState;
-    Normalized,Branch,Up,Gate:TPasLLMFloatDynamicArray;
+    Normalized,Branch:TPasLLMFloatDynamicArray;
     Prefix:string;
 begin
 
@@ -993,14 +1017,8 @@ begin
    Normalized:=Norm(aHidden,Layer^.PostNorm,fEpsilon,true);
    if fExperts>0 then begin
     Branch:=PasLLMQwenExperts(fWeights,Prefix,('blk.'+IntToStr(Index))+'.ffn_',Normalized,fExperts,fTop,true);
-   end else if not fWeights.TryGatedMLP(Prefix,Normalized,Branch) then begin
-    Gate:=fWeights.Linear(Prefix+'gate_proj.weight',Normalized);
-    Up:=fWeights.Linear(Prefix+'up_proj.weight',Normalized);
-    RequireSize(Up,length(Gate),'MLP gate');
-    for Channel:=0 to length(Gate)-1 do begin
-     Gate[Channel]:=(Gate[Channel]*Sigmoid(Gate[Channel]))*Up[Channel];
-    end;
-    Branch:=fWeights.Linear(Prefix+'down_proj.weight',Gate);
+   end else begin
+    Branch:=PasLLMQwenDenseMLP(fWeights,Prefix,Normalized);
    end;
    Add(aHidden,Branch);
 

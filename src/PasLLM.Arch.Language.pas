@@ -2111,8 +2111,10 @@ function TPasLLMLanguageDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):T
 begin
  if fWeights.Has('lm_head.weight') then begin
   result:=fWeights.Linear('lm_head.weight',aHidden);
- end else begin
+ end else if fWeights.Has('model.language_model.embed_tokens.weight') then begin
   result:=fWeights.Linear('model.language_model.embed_tokens.weight',aHidden);
+ end else begin
+  result:=fWeights.Linear('model.embed_tokens.weight',aHidden);
  end;
 end;
 
