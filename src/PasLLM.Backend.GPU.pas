@@ -214,6 +214,7 @@ type EPasLLMBackendGPU=class(Exception);
       Buffer:TPasLLMGPUBuffer;
      end;
 
+     PPasLLMGPUMirror=^TPasLLMGPUMirror;
      TPasLLMGPUMirrors=array of TPasLLMGPUMirror;
 
      TPasLLMGPUMirrorIndices=TPasLLMHashMap<Pointer,TPasLLMInt32>;
@@ -289,6 +290,7 @@ type EPasLLMBackendGPU=class(Exception);
        procedure UpdateMirror(const aTensor:TPasLLMGraphTensor); override;
        procedure ReadBackHostData(const aData:Pointer;const aSize:TPasLLMSizeInt); override;
        procedure HostDataChanged(const aData:Pointer;const aSize:TPasLLMSizeInt); override;
+       procedure ReleaseHostMirror(const aData:Pointer;const aReadBack:boolean); override;
       public
        property GPUContext:TPasLLMGPUContext read fContext;
      end;
@@ -733,36 +735,47 @@ end;
 // The device copy of memory of the caller; aUpload copies the host data into a new one
 function TPasLLMBackendGPU.MirrorBuffer(const aData:Pointer;const aSize:TPasLLMSizeInt;const aUpload:Boolean):TPasLLMGPUBuffer;
 var Index:TPasLLMInt32;
+    Found:boolean;
+    Mirror:PPasLLMGPUMirror;
 begin
 
- if fMirrorIndices.TryGet(aData,Index) then begin
-  if fMirrors[Index].Size>=aSize then begin
-   result:=fMirrors[Index].Buffer;
+ Found:=fMirrorIndices.TryGet(aData,Index);
+ if Found then begin
+  Mirror:=@fMirrors[Index];
+  if Mirror^.Size>=aSize then begin
+   result:=Mirror^.Buffer;
    exit;
   end;
+ end;
 
-  FreeAndNil(fMirrors[Index].Buffer);
- end else begin
-
-  if fCountMirrors>=length(fMirrors) then begin
-   SetLength(fMirrors,(fCountMirrors*2)+16);
+ // Publish the mirror only after its allocation and initial upload succeed.
+ result:=fContext.AllocateBuffer(aSize,TPasLLMGPUBufferUsage.DeviceLocal);
+ try
+  if aUpload then begin
+   fContext.WriteBuffer(result,0,aData,aSize);
   end;
 
-  Index:=fCountMirrors;
-  inc(fCountMirrors);
-  fMirrorIndices.Add(aData,Index);
+  if Found then begin
+   FreeAndNil(Mirror^.Buffer);
+  end else begin
+   if fCountMirrors>=length(fMirrors) then begin
+    SetLength(fMirrors,(fCountMirrors*2)+16);
+   end;
 
+   Index:=fCountMirrors;
+   fMirrorIndices.Add(aData,Index);
+   inc(fCountMirrors);
+  end;
+
+ except
+  FreeAndNil(result);
+  raise;
  end;
 
- // Allocate the replacement mirror for this host address.
- result:=fContext.AllocateBuffer(aSize,TPasLLMGPUBufferUsage.DeviceLocal);
- fMirrors[Index].Data:=aData;
- fMirrors[Index].Size:=aSize;
- fMirrors[Index].Buffer:=result;
-
- if aUpload then begin
-  fContext.WriteBuffer(result,0,aData,aSize);
- end;
+ Mirror:=@fMirrors[Index];
+ Mirror^.Data:=aData;
+ Mirror^.Size:=aSize;
+ Mirror^.Buffer:=result;
 
 end;
 
@@ -1797,6 +1810,39 @@ begin
  RecordNode(aTensor);
  Submit;
  DownloadNode(aTensor);
+end;
+
+// Forget the external buffer while its host address still identifies this allocation.
+procedure TPasLLMBackendGPU.ReleaseHostMirror(const aData:Pointer;const aReadBack:boolean);
+var Index:TPasLLMInt32;
+    Mirror:PPasLLMGPUMirror;
+begin
+
+ fContext.Lock.Acquire;
+ try
+  if not fMirrorIndices.TryGet(aData,Index) then begin
+   exit;
+  end;
+
+  // Preserve the device-owned rows before the host resizes its storage.
+  Mirror:=@fMirrors[Index];
+  if aReadBack then begin
+   fContext.ReadBuffer(Mirror^.Buffer,0,aData,Mirror^.Size);
+  end;
+
+  // Keep the address index contiguous when removing a mirror from the middle.
+  FreeAndNil(Mirror^.Buffer);
+  fMirrorIndices.Delete(aData);
+  dec(fCountMirrors);
+  if Index<fCountMirrors then begin
+   Mirror^:=fMirrors[fCountMirrors];
+   fMirrorIndices[Mirror^.Data]:=Index;
+  end;
+  fMirrors[fCountMirrors]:=Default(TPasLLMGPUMirror);
+ finally
+  fContext.Lock.Release;
+ end;
+
 end;
 
 // Download the tensor range required by the host.

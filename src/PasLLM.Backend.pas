@@ -109,6 +109,8 @@ type EPasLLMBackend=class(Exception);
        procedure ReadBackHostData(const aData:Pointer;const aSize:TPasLLMSizeInt); virtual;
        // Tells the backend that host memory it may keep a copy of was changed by the host
        procedure HostDataChanged(const aData:Pointer;const aSize:TPasLLMSizeInt); virtual;
+       // Release a mirror before its host allocation moves or is freed.
+       procedure ReleaseHostMirror(const aData:Pointer;const aReadBack:boolean); virtual;
       public
        property Name:TPasLLMUTF8String read fName write fName;
      end;
@@ -252,6 +254,10 @@ begin
 end;
 
 procedure TPasLLMBackend.HostDataChanged(const aData:Pointer;const aSize:TPasLLMSizeInt);
+begin
+end;
+
+procedure TPasLLMBackend.ReleaseHostMirror(const aData:Pointer;const aReadBack:boolean);
 begin
 end;
 

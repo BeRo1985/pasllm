@@ -716,17 +716,22 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        fHQ:TPasLLMTensors; // Quantized fHB (hidden_dim,)
 
        // kv cache
-       fKeyCache:TPasLLMFloatDynamicArray;   // (layer, seq_len, dim)
-       fValueCache:TPasLLMFloatDynamicArray; // (layer, seq_len, dim)
+       fKeyCache:TPasLLMFloatDynamicArrayDynamicArray;   // (layer, row, dim)
+       fValueCache:TPasLLMFloatDynamicArrayDynamicArray; // (layer, row, dim)
+       fCacheRows:TPasLLMInt32;
+       fCacheBackend:TPasLLMBackend;
 
        // Mixture Of Experts
        fMixtureOfExpertWeights:TPasLLMFloatDynamicArray;
        fMixtureOfExpertWeightIndices:TPasLLMInt32DynamicArray;
 
+       procedure EnsureCacheRows(const aRows:TPasLLMInt32);
+
       public
        constructor Create(const aModel:TPasLLMModel); reintroduce;
        destructor Destroy; override;
        procedure Reset;
+       property KeyValueCacheCapacity:TPasLLMInt32 read fCacheRows;
      end;
 
      { TPasLLMModel }
@@ -4498,7 +4503,7 @@ end;
 { TPasLLMRunState }
 
 constructor TPasLLMRunState.Create(const aModel:TPasLLMModel);
-var Index,QDim,KVDim,Dim,XDim:TPasLLMSizeInt;
+var Index,QDim,Dim,XDim:TPasLLMSizeInt;
     TensorDataType:TPasLLMTensorDataType;
 begin
 
@@ -4531,7 +4536,6 @@ begin
  end;
 
  QDim:=fModel.Configuration.fHeadDim*fModel.fConfiguration.fCountQueryHeads;
- KVDim:=fModel.Configuration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
  Dim:=fModel.fConfiguration.fDim;
  XDim:=Max(QDim,Dim);
 
@@ -4580,14 +4584,13 @@ begin
  SetLength(fRoPECache,fModel.fConfiguration.fHeadDim);
  SetLength(fStreamingLLMRoPECache,fModel.fConfiguration.fHeadDim);
 
- SetLength(fAtt,fModel.fConfiguration.fCountQueryHeads*fModel.fConfiguration.fMaximumSequenceLength);
+ // The graph backend allocates attention scores for the active rows.
+ // SetLength(fAtt,fModel.fConfiguration.fCountQueryHeads*fModel.fConfiguration.fMaximumSequenceLength);
  SetLength(fLogits,fModel.fConfiguration.fVocabularySize);
 
- SetLength(fKeyCache,fModel.fConfiguration.fCountLayers*fModel.fConfiguration.fMaximumSequenceLength*KVDim);
- FillChar(fKeyCache[0],Length(fKeyCache)*SizeOf(TPasLLMFloat),#0);
-
- SetLength(fValueCache,fModel.fConfiguration.fCountLayers*fModel.fConfiguration.fMaximumSequenceLength*KVDim);
- FillChar(fValueCache[0],Length(fValueCache)*SizeOf(TPasLLMFloat),#0);
+ // Allocate the rows of each layer as the sequence reaches them.
+ SetLength(fKeyCache,fModel.fConfiguration.fCountLayers);
+ SetLength(fValueCache,fModel.fConfiguration.fCountLayers);
 
  SetLength(fMixtureOfExpertWeights,fModel.fConfiguration.fCountExperts);
  SetLength(fMixtureOfExpertWeightIndices,fModel.fConfiguration.fCountExperts);
@@ -4621,13 +4624,67 @@ begin
  inherited Destroy;
 end;
 
-procedure TPasLLMRunState.Reset;
+procedure TPasLLMRunState.EnsureCacheRows(const aRows:TPasLLMInt32);
+var LayerIndex,Capacity:TPasLLMInt32;
+    Elements,Width:TPasLLMInt64;
+
+ procedure Grow(var aCache:TPasLLMFloatDynamicArray);
+ begin
+
+  if assigned(aCache) and assigned(fCacheBackend) then begin
+   fCacheBackend.ReleaseHostMirror(pointer(aCache),true);
+  end;
+
+  if length(aCache)<Elements then begin
+   SetLength(aCache,TPasLLMSizeInt(Elements));
+  end;
+
+ end;
+
 begin
- if length(fKeyCache)=0 then begin
+
+ if aRows<=fCacheRows then begin
   exit;
  end;
- FillChar(fKeyCache[0],Length(fKeyCache)*SizeOf(TPasLLMFloat),#0);
- FillChar(fValueCache[0],Length(fValueCache)*SizeOf(TPasLLMFloat),#0);
+
+ // Grow geometrically, keeping the logical context limit for sliding and ring addressing.
+ Capacity:=min(TPasLLMInt64(fModel.fConfiguration.fMaximumSequenceLength),
+               max(TPasLLMInt64(aRows),max(TPasLLMInt64(64),TPasLLMInt64(fCacheRows)*2)));
+ Width:=TPasLLMInt64(fModel.fConfiguration.fHeadDim)*fModel.fConfiguration.fCountKeyValueHeads;
+ if (Width<1) or (Width>((high(TPasLLMSizeInt) div sizeof(TPasLLMFloat)) div Capacity)) then begin
+  raise ERangeError.Create('Key/value cache layer exceeds the addressable size');
+ end;
+ Elements:=Width*Capacity;
+
+ // Layer addresses are independent so a failed growth leaves the previous prefix usable.
+ for LayerIndex:=0 to length(fKeyCache)-1 do begin
+  Grow(fKeyCache[LayerIndex]);
+  Grow(fValueCache[LayerIndex]);
+ end;
+ fCacheRows:=Capacity;
+
+end;
+
+procedure TPasLLMRunState.Reset;
+var LayerIndex:TPasLLMInt32;
+
+ procedure Release(var aCache:TPasLLMFloatDynamicArray);
+ begin
+  if assigned(aCache) and assigned(fCacheBackend) then begin
+   fCacheBackend.ReleaseHostMirror(pointer(aCache),false);
+  end;
+  aCache:=nil;
+ end;
+
+begin
+
+ // Retire device copies before their host addresses can be reused by another tensor.
+ for LayerIndex:=0 to length(fKeyCache)-1 do begin
+  Release(fKeyCache[LayerIndex]);
+  Release(fValueCache[LayerIndex]);
+ end;
+ fCacheRows:=0;
+
 end;
 
 { TPasLLMModel }
@@ -13149,12 +13206,14 @@ begin
   KVSink:=0;
  end;
  KVPosition:=KVSink+((aPosition-KVSink) mod (MaximumSequenceLength-KVSink));
- if (CountTokens>1) and ((aPosition+CountTokens)>MaximumSequenceLength) then begin
+ if (aPosition<0) or ((CountTokens>1) and ((TPasLLMInt64(aPosition)+CountTokens)>MaximumSequenceLength)) then begin
   raise EPasLLM.Create('A forward pass over several tokens must stay within the context');
  end;
  if (Configuration.fNormalizationType=TPasLLMNormalizationType.LayerNormPar) and (Dim>QDim) then begin
   raise EPasLLM.Create('Parallel residual layers need the query dimension to cover the model dimension');
  end;
+
+ fRunState.EnsureCacheRows(min(TPasLLMInt64(aPosition)+CountTokens,MaximumSequenceLength));
 
  // Token embeddings
  Graph.CountLayers:=Configuration.fCountLayers;
@@ -13201,12 +13260,12 @@ begin
   end;
 
   // Keys and values into the cache of this layer
-  KeyCache:=Graph.External('key_cache',TPasLLMTensorDataType.F32,[KVDim,MaximumSequenceLength],@fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim]);
-  ValueCache:=Graph.External('value_cache',TPasLLMTensorDataType.F32,[KVDim,MaximumSequenceLength],@fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim]);
+  KeyCache:=Graph.External('key_cache',TPasLLMTensorDataType.F32,[KVDim,fRunState.fCacheRows],pointer(fRunState.fKeyCache[LayerIndex]));
+  ValueCache:=Graph.External('value_cache',TPasLLMTensorDataType.F32,[KVDim,fRunState.fCacheRows],pointer(fRunState.fValueCache[LayerIndex]));
   Graph.Copy(Graph.View(K,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],0),
-             Graph.View(KeyCache,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],(KVPosition*KVDim)*SizeOf(TPasLLMFloat)));
+             Graph.View(KeyCache,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],(TPasLLMSizeInt(KVPosition)*KVDim)*SizeOf(TPasLLMFloat)));
   Graph.Copy(V,
-             Graph.View(ValueCache,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],(KVPosition*KVDim)*SizeOf(TPasLLMFloat)));
+             Graph.View(ValueCache,[KVDim,CountTokens],[KVDim*SizeOf(TPasLLMFloat)],(TPasLLMSizeInt(KVPosition)*KVDim)*SizeOf(TPasLLMFloat)));
 
   // Past the context the sink rows are rotated forward to keep pace with the other rows
   if (KVSink>0) and (PositionalEncoding=TPasLLMPositionalEncoding.RoPE) then begin
@@ -13224,7 +13283,7 @@ begin
                                     Configuration.fCountQueryHeads,
                                     Configuration.fCountKeyValueHeads,
                                     aPosition,
-                                    MaximumSequenceLength,
+                                    fRunState.fCacheRows,
                                     AttentionType,
                                     Configuration.fSWAType,
                                     SlidingWindow,
@@ -13506,13 +13565,15 @@ begin
   fGraphTokens[Index]:=aTokens[Index];
  end;
  if TPasLLMForwardOutput.AllLogits in aOutputs then begin
-  if length(fAllLogits)<(CountTokens*fModel.fConfiguration.fVocabularySize) then begin
-   SetLength(fAllLogits,CountTokens*fModel.fConfiguration.fVocabularySize);
+  if length(fAllLogits)<(TPasLLMInt64(CountTokens)*fModel.fConfiguration.fVocabularySize) then begin
+   fGraphBackend.ReleaseHostMirror(pointer(fAllLogits),false);
+   SetLength(fAllLogits,TPasLLMInt64(CountTokens)*fModel.fConfiguration.fVocabularySize);
   end;
  end;
  if TPasLLMForwardOutput.HiddenStates in aOutputs then begin
-  if length(fHiddenStates)<(CountTokens*fModel.fConfiguration.fDim) then begin
-   SetLength(fHiddenStates,CountTokens*fModel.fConfiguration.fDim);
+  if length(fHiddenStates)<(TPasLLMInt64(CountTokens)*fModel.fConfiguration.fDim) then begin
+   fGraphBackend.ReleaseHostMirror(pointer(fHiddenStates),false);
+   SetLength(fHiddenStates,TPasLLMInt64(CountTokens)*fModel.fConfiguration.fDim);
   end;
   fCountHiddenStates:=CountTokens;
  end;
@@ -13623,7 +13684,9 @@ begin
 end;
 
 function TPasLLMModelInferenceInstance.SaveKeyValueState(const aCountPositions:TPasLLMInt32):TPasLLMKeyValueState;
-var LayerIndex,KVDim,MaximumSequenceLength,Count:TPasLLMSizeInt;
+var LayerIndex,KVDim,Count,CachedCount:TPasLLMSizeInt;
+    Rows:TPasLLMInt64;
+    Keys,Values:PPasLLMFloatArray;
     Inputs:TPasLLMLanguageInputs;
 begin
  if assigned(fLanguage) then begin
@@ -13635,25 +13698,40 @@ begin
   exit;
  end;
  KVDim:=fModel.fConfiguration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
- MaximumSequenceLength:=fModel.fConfiguration.fMaximumSequenceLength;
- Count:=Min(Max(aCountPositions,0),MaximumSequenceLength);
+ Count:=min(max(aCountPositions,0),fModel.fConfiguration.fMaximumSequenceLength);
+ CachedCount:=min(Count,fRunState.fCacheRows);
+ Rows:=TPasLLMInt64(fModel.fConfiguration.fCountLayers)*Count;
+ if (KVDim<=0) or (Rows>((high(TPasLLMSizeInt) div sizeof(TPasLLMFloat)) div KVDim)) then begin
+  raise ERangeError.Create('Key/value snapshot exceeds the addressable size');
+ end;
+
  result:=TPasLLMKeyValueState.Create;
- result.fCountPositions:=Count;
- SetLength(result.fKeys,(fModel.fConfiguration.fCountLayers*Count)*KVDim);
- SetLength(result.fValues,(fModel.fConfiguration.fCountLayers*Count)*KVDim);
- if Count>0 then begin
-  for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
-   // A backend with its own memory holds the current positions
-   fGraphBackend.ReadBackHostData(@fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
-   fGraphBackend.ReadBackHostData(@fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
-   Move(fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],result.fKeys[(LayerIndex*Count)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
-   Move(fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],result.fValues[(LayerIndex*Count)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+ try
+  result.fCountPositions:=Count;
+  SetLength(result.fKeys,TPasLLMSizeInt(Rows)*KVDim);
+  SetLength(result.fValues,length(result.fKeys));
+
+  // Read the allocated prefix and leave any unallocated snapshot rows zero.
+  if CachedCount>0 then begin
+   for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
+    Keys:=pointer(fRunState.fKeyCache[LayerIndex]);
+    Values:=pointer(fRunState.fValueCache[LayerIndex]);
+    fGraphBackend.ReadBackHostData(Keys,(CachedCount*KVDim)*sizeof(TPasLLMFloat));
+    fGraphBackend.ReadBackHostData(Values,(CachedCount*KVDim)*sizeof(TPasLLMFloat));
+
+    Move(Keys^[0],result.fKeys[(LayerIndex*Count)*KVDim],(CachedCount*KVDim)*sizeof(TPasLLMFloat));
+    Move(Values^[0],result.fValues[(LayerIndex*Count)*KVDim],(CachedCount*KVDim)*sizeof(TPasLLMFloat));
+   end;
   end;
+ except
+  FreeAndNil(result);
+  raise;
  end;
 end;
 
 procedure TPasLLMModelInferenceInstance.RestoreKeyValueState(const aState:TPasLLMKeyValueState);
-var LayerIndex,KVDim,MaximumSequenceLength,Count:TPasLLMSizeInt;
+var LayerIndex,KVDim,Count:TPasLLMSizeInt;
+    Keys,Values:PPasLLMFloatArray;
 begin
  if assigned(fLanguage) or assigned(aState.fLanguageModel) then begin
   if aState.fLanguageModel<>fModel then begin
@@ -13663,40 +13741,51 @@ begin
   exit;
  end;
  KVDim:=fModel.fConfiguration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
- MaximumSequenceLength:=fModel.fConfiguration.fMaximumSequenceLength;
  Count:=aState.fCountPositions;
- if length(aState.fKeys)<>((fModel.fConfiguration.fCountLayers*Count)*KVDim) then begin
+ if (Count<0) or (Count>fModel.fConfiguration.fMaximumSequenceLength) or
+    (length(aState.fKeys)<>((TPasLLMInt64(fModel.fConfiguration.fCountLayers)*Count)*KVDim)) or
+    (length(aState.fKeys)<>length(aState.fValues)) then begin
   raise EPasLLM.Create('Key/value state of another model');
  end;
  if Count>0 then begin
+  fRunState.EnsureCacheRows(Count);
   for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
-   Move(aState.fKeys[(LayerIndex*Count)*KVDim],fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
-   Move(aState.fValues[(LayerIndex*Count)*KVDim],fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   Keys:=pointer(fRunState.fKeyCache[LayerIndex]);
+   Values:=pointer(fRunState.fValueCache[LayerIndex]);
+   Move(aState.fKeys[(LayerIndex*Count)*KVDim],Keys^[0],(Count*KVDim)*sizeof(TPasLLMFloat));
+   Move(aState.fValues[(LayerIndex*Count)*KVDim],Values^[0],(Count*KVDim)*sizeof(TPasLLMFloat));
 
    // A backend with its own memory takes the restored positions over
-   fGraphBackend.HostDataChanged(@fRunState.fKeyCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
-   fGraphBackend.HostDataChanged(@fRunState.fValueCache[(LayerIndex*MaximumSequenceLength)*KVDim],(Count*KVDim)*SizeOf(TPasLLMFloat));
+   fGraphBackend.HostDataChanged(Keys,(Count*KVDim)*sizeof(TPasLLMFloat));
+   fGraphBackend.HostDataChanged(Values,(Count*KVDim)*sizeof(TPasLLMFloat));
   end;
  end;
  TruncateKeyValueState(Count);
 end;
 
-// The positions from aCountPositions on are zeroed in host memory; a backend with its own memory needs no news of it,
-// since every position is written by a forward pass before any pass reads it
+// Clear the allocated suffix on both backends so snapshots and nonsequential queries agree.
 procedure TPasLLMModelInferenceInstance.TruncateKeyValueState(const aCountPositions:TPasLLMInt32);
-var LayerIndex,KVDim,MaximumSequenceLength,Count:TPasLLMSizeInt;
+var LayerIndex,KVDim,Count,Bytes:TPasLLMSizeInt;
+    Keys,Values:PPasLLMFloat;
 begin
  if assigned(fLanguage) then begin
   fLanguage.Seek(min(max(aCountPositions,0),fLanguage.Count));
   exit;
  end;
  KVDim:=fModel.fConfiguration.fHeadDim*fModel.fConfiguration.fCountKeyValueHeads;
- MaximumSequenceLength:=fModel.fConfiguration.fMaximumSequenceLength;
- Count:=Min(Max(aCountPositions,0),MaximumSequenceLength);
- if Count<MaximumSequenceLength then begin
+ Count:=max(aCountPositions,0);
+ if Count=0 then begin
+  fRunState.Reset;
+ end else if Count<fRunState.fCacheRows then begin
+  Bytes:=((fRunState.fCacheRows-Count)*KVDim)*sizeof(TPasLLMFloat);
   for LayerIndex:=0 to fModel.fConfiguration.fCountLayers-1 do begin
-   FillChar(fRunState.fKeyCache[((LayerIndex*MaximumSequenceLength)+Count)*KVDim],((MaximumSequenceLength-Count)*KVDim)*SizeOf(TPasLLMFloat),#0);
-   FillChar(fRunState.fValueCache[((LayerIndex*MaximumSequenceLength)+Count)*KVDim],((MaximumSequenceLength-Count)*KVDim)*SizeOf(TPasLLMFloat),#0);
+   Keys:=@fRunState.fKeyCache[LayerIndex][Count*KVDim];
+   Values:=@fRunState.fValueCache[LayerIndex][Count*KVDim];
+   FillChar(Keys^,Bytes,0);
+   FillChar(Values^,Bytes,0);
+
+   fGraphBackend.HostDataChanged(Keys,Bytes);
+   fGraphBackend.HostDataChanged(Values,Bytes);
   end;
  end;
 end;
@@ -13713,6 +13802,7 @@ end;
 
 procedure TPasLLMModelInferenceInstance.SelectBackend(const aBackendType:TPasLLMBackendType);
 var Target:TPasLLMBackendType;
+    LayerIndex:TPasLLMInt32;
     Backend:TPasLLMBackend;
     HostBackend:TPasLLMBackendCPU;
     Executor:TPasLLMGraphExecutor;
@@ -13763,8 +13853,10 @@ begin
 
   // Read device-owned cache rows back before their buffers are destroyed.
   if assigned(fGraphBackend) and (fBackendType<>TPasLLMBackendType.CPU) then begin
-   fGraphBackend.ReadBackHostData(Pointer(fRunState.fKeyCache),length(fRunState.fKeyCache)*SizeOf(TPasLLMFloat));
-   fGraphBackend.ReadBackHostData(Pointer(fRunState.fValueCache),length(fRunState.fValueCache)*SizeOf(TPasLLMFloat));
+   for LayerIndex:=0 to length(fRunState.fKeyCache)-1 do begin
+    fGraphBackend.ReleaseHostMirror(pointer(fRunState.fKeyCache[LayerIndex]),true);
+    fGraphBackend.ReleaseHostMirror(pointer(fRunState.fValueCache[LayerIndex]),true);
+   end;
   end;
   if assigned(fLanguage) then begin
    if fPasLLM.fDenseCacheMiB<(-1) then begin
@@ -13794,6 +13886,7 @@ begin
  fGraphExecutor:=Executor;
  fGraphHostBackend:=HostBackend;
  fGraphBackend:=Backend;
+ fRunState.fCacheBackend:=Backend;
  fBackendType:=Target;
 end;
 
