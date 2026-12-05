@@ -104,7 +104,8 @@ procedure Help;
 begin
  writeln('pasllmmusic --prompt="music description" --output=song.wav [options]');
  writeln('  --checkpoints=DIR   ACE-Step checkpoints or parent of YuE2-3B and YuE2-Vae (default: local HF cache for YuE2)');
- writeln('  --model=NAME        turbo (default), xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');
+{writeln('  --model=NAME        turbo (default), xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');}
+ writeln('  --model=NAME        turbo (default), xl-turbo, xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');
  writeln('  HeartMuLa models use --checkpoints=DIR or HEARTMULA_CHECKPOINTS (default ckpt)');
  writeln('  MiniMax Music 3 uses --checkpoints=DIR or MINIMAX_MUSIC3_CHECKPOINTS (default MiniMax-Music3)');
  writeln('  Stable Audio 3 uses --checkpoints=DIR or STABLE_AUDIO3_CHECKPOINTS (default Stable-Audio-3/small-music-base)');
@@ -114,7 +115,8 @@ begin
  writeln('  --latents=FILE.npy  Decode saved YuE2 latents using local YuE2-Vae weights');
  writeln('  --plan=MODE         YuE2 score: off (default), melody, or full with chords');
  writeln('  --abc-file=FILE     Provide a UTF-8 ABC score for YuE2 (implies full unless melody is selected)');
- writeln('  --steps=N           Diffusion steps: turbo 1..20 (8), xl-base/yue2 1..200 (32), xl-sft 1..200 (50)');
+{writeln('  --steps=N           Diffusion steps: turbo 1..20 (8), xl-base/yue2 1..200 (32), xl-sft 1..200 (50)');}
+ writeln('  --steps=N           Diffusion steps: turbo and xl-turbo 1..20 (8), xl-base/yue2 1..200 (32), xl-sft 1..200 (50)');
  writeln('                      MiniMax Music 3 uses 30 diffusion steps per window by default');
  writeln('                      Stable Audio 3 Small Music Base uses 1..200 Euler steps (default 50)');
  writeln('  --duration=N        ACE-Step length in seconds, 1..600 (default: 5-Hz LM prediction, 120 s without LM)');
@@ -369,8 +371,11 @@ begin
    result.Request.Model:=TPasLLMMusicModel.ACEStepXLBase;
   end else if Model='xl-sft' then begin
    result.Request.Model:=TPasLLMMusicModel.ACEStepXLSFT;
+  end else if Model='xl-turbo' then begin
+   result.Request.Model:=TPasLLMMusicModel.ACEStepXLTurbo;
   end else if Model<>'turbo' then begin
-   raise EArgumentException.Create('Expected turbo, xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');
+{  raise EArgumentException.Create('Expected turbo, xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');}
+   raise EArgumentException.Create('Expected turbo, xl-turbo, xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');
   end;
 
   if ((result.LatentFile<>'') or (Plan<>'')) or (ABCFile<>'') then begin

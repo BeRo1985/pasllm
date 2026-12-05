@@ -66,7 +66,7 @@ unit PasLLM.Arch.ACEStep.Condition;
 
 interface
 
-uses SysUtils,Classes,PasMP,PasLLM.Types,PasLLM.SafeTensors,PasLLM.Backend,PasLLM.Arch.ACEStep.Condition.Layers;
+uses SysUtils,Classes,PasMP,PasLLM.Types,PasLLM.Tensor,PasLLM.SafeTensors,PasLLM.Backend,PasLLM.Arch.ACEStep.Condition.Layers;
 
 type TPasLLMCondTrace=procedure(const aName:string;const aRows,aWidth:TPasLLMInt32;
                                 const aValues:TPasLLMFloatDynamicArray) of object;
@@ -95,7 +95,15 @@ type TPasLLMCondTrace=procedure(const aName:string;const aRows,aWidth:TPasLLMInt
        fHostLayers:TPasLLMCondLayers;
        fDeviceLayers:TPasLLMInt32;
        fLock:TPasMPCriticalSection;
+       // The packed BF16 projection weights read once, by name; nil while the model reads them for each pass.
+       fResident:TStringList;
       protected
+       // Keeps each BF16 projection weight packed after its first read, for models which run many passes.
+       procedure KeepResidentWeights;
+       // The packed weight of the named projection, read on first use; nil where weights are not kept or are
+       // not stored as BF16.
+       function ResidentWeight(const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;
+                               const aOutputs,aInputs:TPasLLMInt32):TPasLLMTensor;
        property EncoderFile:TPasLLMSafeTensorsCheckpoint read fEncoder;
        property Execution:TPasLLMCondLayers read fLayers;
        property Comparison:TPasLLMCondLayers read fComparison;
@@ -217,6 +225,21 @@ end;
 
 destructor TPasLLMACEStepTransformer.Destroy;
 begin
+
+ // Device copies of the kept weights go before the weights themselves.
+ if assigned(fResident) then begin
+  if assigned(fLayers) then begin
+   fLayers.ReleasePacked(self);
+  end;
+  if assigned(fComparison) then begin
+   fComparison.ReleasePacked(self);
+  end;
+  if assigned(fHostLayers) then begin
+   fHostLayers.ReleasePacked(self);
+  end;
+  FreeAndNil(fResident);
+ end;
+
  FreeAndNil(fEncoder);
  FreeAndNil(fHostLayers);
  FreeAndNil(fComparison);
@@ -299,6 +322,43 @@ begin
 
 end;
 
+procedure TPasLLMACEStepTransformer.KeepResidentWeights;
+begin
+ if not assigned(fResident) then begin
+  fResident:=TStringList.Create;
+  fResident.Sorted:=true;
+  fResident.OwnsObjects:=true;
+ end;
+end;
+
+function TPasLLMACEStepTransformer.ResidentWeight(const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;
+                                                  const aOutputs,aInputs:TPasLLMInt32):TPasLLMTensor;
+var Source:TPasLLMSafeTensorsTensor;
+    Index:TPasLLMInt32;
+begin
+
+ result:=nil;
+ if not assigned(fResident) then begin
+  exit;
+ end;
+
+ if fResident.Find(aName,Index) then begin
+  result:=TPasLLMTensor(fResident.Objects[Index]);
+  exit;
+ end;
+
+ // Only BF16 weights stay packed; others keep the converting read of each pass.
+ Source:=Parameter(aFile,aName,[aOutputs,aInputs]);
+ if Source.DataType<>TPasLLMSafeTensorsDataType.BF16 then begin
+  exit;
+ end;
+
+ result:=TPasLLMTensor.Create(CondCount(aOutputs,aInputs),TPasLLMTensorDataType.BF16);
+ Source.ReadData(result.Values);
+ fResident.AddObject(aName,result);
+
+end;
+
 // Select the execution layers before loading any of the block's parameters.
 function TPasLLMACEStepTransformer.ExecutionFor(const aIndex,aCount:TPasLLMInt32):TPasLLMCondLayers;
 begin
@@ -332,8 +392,18 @@ var Reference:TPasLLMFloatDynamicArray;
   end;
 
   function Linear(const aValue:TPasLLMCondTensor;const aSuffix:string;const aColumns:TPasLLMInt32):TPasLLMCondTensor;
+  var Resident:TPasLLMTensor;
   begin
+
+   // A model which keeps its weights projects with the packed copy it read once.
+   Resident:=ResidentWeight(aFile,(aName+aSuffix)+'.weight',aColumns,aValue.Width);
+   if assigned(Resident) then begin
+    result:=aOps.ProjectPacked(aValue,Resident,self);
+    exit;
+   end;
+
    result:=aOps.Project(aValue,Weight(aSuffix+'.weight',[aColumns,aValue.Width]));
+
   end;
 
   // Append the new key or value rows to the cached sequence.

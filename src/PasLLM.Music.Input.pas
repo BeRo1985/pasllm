@@ -77,7 +77,10 @@ function HeartTextTokens(const aVocabulary:TPasLLMBPEVocabulary;const aText:TPas
                         const aLimit:TPasLLMInt32):TPasLLMInt32DynamicArray;
 function MuLaCoverStyleTokens(const aVocabulary:TPasLLMBPEVocabulary;const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
 function ACEStepMetadataPrompt(const aVocabulary:TPasLLMBPEVocabulary;const aCaption,aLyrics:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+function ACEStepCodesPrompt(const aVocabulary:TPasLLMBPEVocabulary;const aCaption,aLyrics,aThought:TPasLLMUTF8String;
+                            const aNegative:boolean):TPasLLMInt32DynamicArray;
 function LoadSilence(const aFile:string;const aFrames:TPasLLMInt32):TPasLLMFloatDynamicArray;
+function MusicModelDirectory(const aRoots,aComponent,aOrganization:string):string;
 function YuE2Directory(const aRoot,aModel:string):string;
 function YuE2TextPrefix(const aVocabulary:TPasLLMBPEVocabulary;const aPlan:string;
                         const aCaption,aLyrics:TPasLLMUTF8String;const aNegative:boolean):TPasLLMInt32DynamicArray;
@@ -230,6 +233,41 @@ begin
 
 end;
 
+// Format the caption, lyrics and the reasoning for the audio-code phase of the language model. The assistant turn
+// stays open behind the reasoning so that the model continues with the codes; the unconditional branch replaces the
+// user turn and leaves the reasoning empty.
+function ACEStepCodesPrompt(const aVocabulary:TPasLLMBPEVocabulary;const aCaption,aLyrics,aThought:TPasLLMUTF8String;
+                            const aNegative:boolean):TPasLLMInt32DynamicArray;
+// Tokenizer context limit for the input prompt.
+const Context=40960;
+var StartID,EndID,LF,ThinkID,ThinkEndID:TPasLLMInt32;
+    Header,UserText,Assistant,Thought,Separator:TPasLLMInt32DynamicArray;
+begin
+
+ // Insert chat and reasoning control IDs between independently tokenized message bodies.
+ StartID:=aVocabulary.Token('<|im_start|>');
+ EndID:=aVocabulary.Token('<|im_end|>');
+ ThinkID:=aVocabulary.Token('<think>');
+ ThinkEndID:=aVocabulary.Token('</think>');
+ LF:=aVocabulary.Token(#10);
+ Header:=MusicTokens(aVocabulary,(((('system'+#10)+'# Instruction')+#10)+'Generate audio semantic tokens based on the given conditions:')+#10#10,Context,false,true);
+ Assistant:=MusicTokens(aVocabulary,'assistant'+#10,Context,false,true);
+ Separator:=MusicTokens(aVocabulary,#10#10,Context,false,true);
+
+ // The conditional branch carries the caption, the lyrics and the metadata as reasoning.
+ if aNegative then begin
+  UserText:=MusicTokens(aVocabulary,('user'+#10)+'NO USER INPUT',Context,false,true);
+  Thought:=Separator;
+ end else begin
+  UserText:=MusicTokens(aVocabulary,(((((((('user'+#10)+'# Caption')+#10)+aCaption)+#10#10)+'# Lyric')+#10)+aLyrics)+#10,
+                        Context,false,true);
+  Thought:=MusicTokens(aVocabulary,(#10+aThought)+#10,Context,false,true);
+ end;
+
+ result:=Concat([StartID],Header,[EndID,LF,StartID],UserText,[EndID,LF,StartID],Assistant,[ThinkID],Thought,[ThinkEndID],Separator);
+
+end;
+
 // Build the style and lyric prefix for YuE2 token generation.
 function YuE2TextPrefix(const aVocabulary:TPasLLMBPEVocabulary;const aPlan:string;
                         const aCaption,aLyrics:TPasLLMUTF8String;const aNegative:boolean):TPasLLMInt32DynamicArray;
@@ -259,15 +297,130 @@ begin
 
 end;
 
+// Find the folder of a model component in a list of roots separated by semicolons. A root may hold the component
+// as a subfolder, be the component itself, be its model folder in a Hugging Face cache (resolved through refs/main),
+// be a snapshot of that folder, or be the cache itself. The first match wins; empty for none.
+function MusicModelDirectory(const aRoots,aComponent,aOrganization:string):string;
+var Roots:TStringList;
+    Index:TPasLLMInt32;
+    Root,Snapshot:string;
+
+ // The snapshot a model folder of the cache points to, empty where the folder is none.
+ function CacheSnapshot(const aFolder:string):string;
+ var Lines:TStringList;
+     Revision:string;
+ begin
+
+  result:='';
+  if not FileExists(((IncludeTrailingPathDelimiter(aFolder)+'refs')+PathDelim)+'main') then begin
+   exit;
+  end;
+
+  Revision:='';
+  Lines:=TStringList.Create;
+  try
+   try
+    Lines.LoadFromFile(((IncludeTrailingPathDelimiter(aFolder)+'refs')+PathDelim)+'main');
+    Revision:=Trim(Lines.Text);
+   except
+    Revision:='';
+   end;
+  finally
+   FreeAndNil(Lines);
+  end;
+
+  if ((Revision<>'') and (ExtractFileName(Revision)=Revision)) and
+     DirectoryExists(((IncludeTrailingPathDelimiter(aFolder)+'snapshots')+PathDelim)+Revision) then begin
+   result:=((IncludeTrailingPathDelimiter(aFolder)+'snapshots')+PathDelim)+Revision;
+  end;
+
+ end;
+
+ // The name of the model a folder stands for: its own, or that of its repository for a snapshot of the cache.
+ function ModelName(const aFolder:string):string;
+ var Parent,Rest:string;
+     Separator:TPasLLMInt32;
+ begin
+
+  result:=ExtractFileName(aFolder);
+  Parent:=ExtractFileDir(aFolder);
+  if ExtractFileName(Parent)='snapshots' then begin
+   result:=ExtractFileName(ExtractFileDir(Parent));
+  end;
+
+  // A model folder of the cache is named models--<organization>--<model>.
+  if Pos('models--',result)=1 then begin
+   Rest:=copy(result,9,MaxInt);
+   Separator:=Pos('--',Rest);
+   if Separator>0 then begin
+    result:=copy(Rest,Separator+2,MaxInt);
+   end;
+  end;
+
+ end;
+
+begin
+
+ result:='';
+ Roots:=TStringList.Create;
+ try
+
+  Roots.Delimiter:=';';
+  Roots.StrictDelimiter:=true;
+  Roots.DelimitedText:=aRoots;
+
+  for Index:=0 to Roots.Count-1 do begin
+
+   Root:=ExcludeTrailingPathDelimiter(Trim(Roots[Index]));
+   if Root='' then begin
+    continue;
+   end;
+
+   // A model folder of the cache stands for its snapshot.
+   Snapshot:=CacheSnapshot(Root);
+   if Snapshot<>'' then begin
+    Root:=Snapshot;
+   end;
+
+   // The component below the root, or the root itself.
+   if DirectoryExists((Root+PathDelim)+aComponent) then begin
+    result:=(Root+PathDelim)+aComponent;
+    exit;
+   end;
+   if SameText(ModelName(Root),aComponent) then begin
+    result:=Root;
+    exit;
+   end;
+
+   // The root as the cache, holding the model folder of the organization.
+   Snapshot:=CacheSnapshot((((Root+PathDelim)+'models--')+aOrganization)+('--'+aComponent));
+   if Snapshot<>'' then begin
+    result:=Snapshot;
+    exit;
+   end;
+
+  end;
+
+ finally
+  FreeAndNil(Roots);
+ end;
+
+end;
+
 // Locate the requested YuE2 model files.
 function YuE2Directory(const aRoot,aModel:string):string;
 var Cache,Repo,Revision:string;
     Lines:TStringList;
 begin
 
- // An explicit model root takes precedence over the local Hugging Face cache.
+ // An explicit model root takes precedence over the local Hugging Face cache; a list of roots finds the model in
+ // any of them, and names the first one where it is in none.
  if aRoot<>'' then begin
-  result:=IncludeTrailingPathDelimiter(aRoot)+aModel;
+{ result:=IncludeTrailingPathDelimiter(aRoot)+aModel;}
+  result:=MusicModelDirectory(aRoot,aModel,'m-a-p');
+  if result='' then begin
+   result:=IncludeTrailingPathDelimiter(aRoot)+aModel;
+  end;
  end else begin
 
   Cache:=GetEnvironmentVariable('HF_HUB_CACHE');

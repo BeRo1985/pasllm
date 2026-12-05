@@ -66,11 +66,12 @@ unit PasLLM.Arch.ACEStep.LM;
 
 interface
 
-uses SysUtils,PasLLM.Types,PasLLM.Backend,PasLLM.SafeTensors,PasLLM.Arch.ACEStep.Condition,
+uses SysUtils,PasLLM.Types,PasLLM.Tensor,PasLLM.Backend,PasLLM.SafeTensors,PasLLM.Arch.ACEStep.Condition,
      PasLLM.Arch.ACEStep.Condition.Layers,PasLLM.Arch.ACEStep.LM.Grammar,PasLLM.Arch.ACEStep.Turbo.Sampler;
 
 type TPasLLMLMSample=function(const aLogits:TPasLLMFloatDynamicArray;const aAllowed:TPasLLMInt32DynamicArray):TPasLLMInt32 of object;
      TPasLLMLMCaches=array of TPasLLMCondCache;
+     TPasLLMLMHeadBlocks=array of TPasLLMTensor;
 
      // Generates metadata and audio codes with the constrained language model.
      TPasLLMACEStepLM=class(TPasLLMACEStepTransformer)
@@ -78,6 +79,8 @@ type TPasLLMLMSample=function(const aLogits:TPasLLMFloatDynamicArray;const aAllo
        fVocabulary:TPasLLMLMVocabulary;
        fEmbedding:TPasLLMSafeTensorsTensor;
        fHead:TPasLLMSafeTensorsTensor;
+       // The vocabulary blocks of a BF16 output projection, packed after their first read.
+       fHeadBlocks:TPasLLMLMHeadBlocks;
        fModelPrefix:string;
        fOnProgress:TPasLLMCountProgress;
        fWidth:TPasLLMInt32;
@@ -152,10 +155,29 @@ begin
 
  fVocabulary:=TPasLLMLMVocabulary.Create(IncludeTrailingPathDelimiter(aDirectory)+'tokenizer.json',fSize);
 
+ // Token by token decoding runs a pass for each token, so the projection weights stay packed after their
+ // first read instead of being read and converted again for every pass.
+ fHeadBlocks:=nil;
+ KeepResidentWeights;
+
 end;
 
 destructor TPasLLMACEStepLM.Destroy;
+var Index:TPasLLMInt32;
 begin
+
+ // Device copies of the head blocks go before the blocks themselves.
+ if assigned(Execution) then begin
+  Execution.ReleasePacked(self);
+ end;
+ if assigned(Comparison) then begin
+  Comparison.ReleasePacked(self);
+ end;
+ for Index:=0 to length(fHeadBlocks)-1 do begin
+  FreeAndNil(fHeadBlocks[Index]);
+ end;
+ fHeadBlocks:=nil;
+
  FreeAndNil(fVocabulary);
  inherited Destroy;
 end;
@@ -166,7 +188,8 @@ function TPasLLMACEStepLM.Logits(const aStates:TPasLLMFloatDynamicArray;const aB
 const BlockSize=2048;
 var Selected:TPasLLMCondLayers;
     Weights,Values,Reference:TPasLLMFloatDynamicArray;
-    First,Count,Branch,Index:TPasLLMInt32;
+    Resident:TPasLLMTensor;
+    First,Count,Branch,Index,Block:TPasLLMInt32;
     Energy,Error:TPasLLMDouble;
 
  function Project(const aOps:TPasLLMCondLayers):TPasLLMFloatDynamicArray;
@@ -182,6 +205,36 @@ var Selected:TPasLLMCondLayers;
   end;
  end;
 
+ // Project through a packed block which stays resident on the device of the layers.
+ function ProjectResident(const aOps:TPasLLMCondLayers):TPasLLMFloatDynamicArray;
+ var Input:TPasLLMCondTensor;
+ begin
+  aOps.BeginLayer;
+  try
+   Input:=aOps.Load(aStates,fWidth);
+   result:=aOps.Read(aOps.ProjectPacked(Input,Resident,self));
+  finally
+   aOps.EndLayer;
+  end;
+ end;
+
+ // The packed block of a BF16 head, read on first use; nil for a head in another format.
+ function HeadBlock:TPasLLMTensor;
+ begin
+  result:=nil;
+  if fHead.DataType<>TPasLLMSafeTensorsDataType.BF16 then begin
+   exit;
+  end;
+  if length(fHeadBlocks)<=Block then begin
+   SetLength(fHeadBlocks,((fSize+BlockSize)-1) div BlockSize);
+  end;
+  if not assigned(fHeadBlocks[Block]) then begin
+   fHeadBlocks[Block]:=TPasLLMTensor.Create(CondCount(Count,fWidth),TPasLLMTensorDataType.BF16);
+   fHead.ReadRawData(TPasLLMInt64(First)*fWidth,CondCount(Count,fWidth),fHeadBlocks[Block].Values);
+  end;
+  result:=fHeadBlocks[Block];
+ end;
+
 begin
 
  result:=nil;
@@ -190,12 +243,23 @@ begin
  Energy:=0;
  Error:=0;
  First:=0;
+ Block:=0;
 
  while First<fSize do begin
 
   Count:=min(BlockSize,fSize-First);
-  Weights:=fHead.ReadAsFloats(TPasLLMInt64(First)*fWidth,CondCount(Count,fWidth));
-  Values:=Project(Selected);
+
+  // Without a comparison the packed block serves every pass; the comparison keeps the converted weights.
+  Resident:=nil;
+  if not (assigned(Comparison) and (Selected<>Comparison)) then begin
+   Resident:=HeadBlock;
+  end;
+  if assigned(Resident) then begin
+   Values:=ProjectResident(Selected);
+  end else begin
+   Weights:=fHead.ReadAsFloats(TPasLLMInt64(First)*fWidth,CondCount(Count,fWidth));
+   Values:=Project(Selected);
+  end;
 
   // Compare each vocabulary slice before scattering it into the output batch.
   if assigned(Comparison) and (Selected<>Comparison) then begin
@@ -214,6 +278,7 @@ begin
   end;
 
   inc(First,Count);
+  inc(Block);
 
  end;
 

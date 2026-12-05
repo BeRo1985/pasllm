@@ -68,7 +68,10 @@ interface
 
 uses SysUtils,PasLLM.Types,PasLLM.Music.Score;
 
-type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,MuLaCover,MiniMaxMusic3,StableAudio3SmallMusic);
+{type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,MuLaCover,MiniMaxMusic3,StableAudio3SmallMusic);}
+     // The distilled XL checkpoint comes last so that the values of the others stay as they were.
+type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,MuLaCover,MiniMaxMusic3,StableAudio3SmallMusic,
+                        ACEStepXLTurbo);
      TPasLLMMusicBackend=(CPU,Vulkan);
      TPasLLMMusicPlan=(Automatic,Off,Melody,Full);
      TPasLLMMusicFeature=(Lyrics,Duration,AutomaticEnd,Melody,Chords,ABC,TempoChanges,AudioInpainting,Drums,GuidanceScale);
@@ -103,6 +106,20 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
       NoteTracks:TPasLLMMusicNoteTracks;
       // Zero selects the song model's default classifier-free guidance.
       GuidanceScale:TPasLLMFloat;
+      // The key of an ACE-Step song as its metas name it, such as "A minor", empty for none.
+      KeyScale:TPasLLMUTF8String;
+      // The beats of a bar of an ACE-Step song, 2, 3, 4 or 6, zero for none.
+      TimeSignature:TPasLLMInt32;
+      // An ACE-Step timbre reference at 48 kHz, channel-major like TPasLLMMusicAudio, no samples for none.
+      Timbre:TPasLLMFloatDynamicArray;
+      TimbreChannels:TPasLLMInt32;
+      // A style adapter of the ACE-Step DiT, the folder of a PEFT LoRA or a LyCORIS LoKr, empty for none, and its
+      // strength, zero for full strength.
+      Adapter:string;
+      AdapterScale:TPasLLMFloat;
+      // The folder of the 5-Hz language model under the checkpoints which writes the audio codes of an ACE-Step song
+      // planned with Plan Full; empty takes the smallest one found.
+      LanguageModel:string;
      end;
 
      // Channel-major float samples. Channel N starts at N * FrameCount.
@@ -129,8 +146,13 @@ uses Math,Generics.Collections,PasMP,PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Ba
      PasLLM.Arch.MiniMaxMusic3.Vocoder,PasLLM.Arch.StableAudio3.Text,PasLLM.Arch.StableAudio3.DiT,
      PasLLM.Arch.StableAudio3.Decoder;
 
+{const ModelNames:array[TPasLLMMusicModel] of string=('turbo','xl-base','xl-sft','yue2','heartmula','mulacover',
+                                                     'minimax-music3','stable-audio-3');}
 const ModelNames:array[TPasLLMMusicModel] of string=('turbo','xl-base','xl-sft','yue2','heartmula','mulacover',
-                                                     'minimax-music3','stable-audio-3');
+                                                     'minimax-music3','stable-audio-3','xl-turbo');
+      // The checkpoints of ACE-Step 1.5.
+      ACEStepModels=[TPasLLMMusicModel.ACEStepTurbo,TPasLLMMusicModel.ACEStepXLBase,TPasLLMMusicModel.ACEStepXLSFT,
+                     TPasLLMMusicModel.ACEStepXLTurbo];
       StableAudio3SampleRate=44100;
       BackendNames:array[TPasLLMMusicBackend] of string=('cpu','vulkan');
       PlanNames:array[TPasLLMMusicPlan] of string=('','off','melody','full');
@@ -164,6 +186,22 @@ type { TPasLLMMusicRender }
        function Choose(const aBook:TPasLLMInt32;const aLogits:TPasLLMFloatDynamicArray):TPasLLMInt32;
      end;
 
+     { TPasLLMACEStepCodeSampler }
+     // Draws each audio code of the 5-Hz language model from the guided scores of the permitted tokens, scaled by
+     // the temperature and cut to the nucleus of the given probability mass.
+     TPasLLMACEStepCodeSampler=class
+      private
+       fRandom:TPasLLMUInt64;
+       fTemperature:TPasLLMFloat;
+       fTopP:TPasLLMFloat;
+       fWeights:TPasLLMFloatDynamicArray;
+       fSorted:TList<TPasLLMFloat>;
+      public
+       constructor Create(const aSeed:TPasLLMUInt64;const aTemperature,aTopP:TPasLLMFloat);
+       destructor Destroy; override;
+       function Choose(const aLogits:TPasLLMFloatDynamicArray;const aAllowed:TPasLLMInt32DynamicArray):TPasLLMInt32;
+     end;
+
 function TPasLLMMusicAudio.FrameCount:TPasLLMSizeInt;
 begin
  if Channels>0 then begin
@@ -183,6 +221,11 @@ begin
  end;
 
  result:=[TPasLLMMusicFeature.Lyrics,TPasLLMMusicFeature.Duration];
+
+ // The undistilled XL checkpoints sample with classifier-free guidance.
+ if aModel in [TPasLLMMusicModel.ACEStepXLBase,TPasLLMMusicModel.ACEStepXLSFT] then begin
+  result:=result+[TPasLLMMusicFeature.GuidanceScale];
+ end;
 
  if aModel=TPasLLMMusicModel.YuE2 then begin
   result:=result+[TPasLLMMusicFeature.AutomaticEnd,TPasLLMMusicFeature.Melody,TPasLLMMusicFeature.Chords,TPasLLMMusicFeature.ABC];
@@ -339,6 +382,124 @@ begin
 
 end;
 
+{ TPasLLMACEStepCodeSampler }
+
+constructor TPasLLMACEStepCodeSampler.Create(const aSeed:TPasLLMUInt64;const aTemperature,aTopP:TPasLLMFloat);
+begin
+ inherited Create;
+ fRandom:=aSeed;
+ fTemperature:=aTemperature;
+ fTopP:=aTopP;
+ fWeights:=nil;
+ fSorted:=TList<TPasLLMFloat>.Create;
+end;
+
+destructor TPasLLMACEStepCodeSampler.Destroy;
+begin
+ FreeAndNil(fSorted);
+ inherited Destroy;
+end;
+
+function TPasLLMACEStepCodeSampler.Choose(const aLogits:TPasLLMFloatDynamicArray;const aAllowed:TPasLLMInt32DynamicArray):TPasLLMInt32;
+var Peak,Value,Threshold:TPasLLMFloat;
+    Total,Mass,Draw:TPasLLMDouble;
+    Count,Index:TPasLLMInt32;
+begin
+
+ Count:=length(aAllowed);
+ if Count=0 then begin
+  raise EInvalidOp.Create('No permitted audio code');
+ end;
+ if Count=1 then begin
+  result:=aAllowed[0];
+  exit;
+ end;
+
+ // The permitted scores divided by the temperature, and their largest one.
+ if length(fWeights)<Count then begin
+  SetLength(fWeights,Count);
+ end;
+ Peak:=-Infinity;
+ for Index:=0 to Count-1 do begin
+  Value:=aLogits[aAllowed[Index]]/fTemperature;
+  fWeights[Index]:=Value;
+  if Value>Peak then begin
+   Peak:=Value;
+  end;
+ end;
+
+ // Their weights after the softmax, without its normalization.
+ Total:=0.0;
+ for Index:=0 to Count-1 do begin
+  fWeights[Index]:=exp(TPasLLMDouble(fWeights[Index])-Peak);
+  Total:=Total+fWeights[Index];
+ end;
+
+ // The nucleus: the largest weights until their mass reaches the given share, the weight which crosses it included;
+ // tokens tied with the last one stay in as well.
+ fSorted.Clear;
+ for Index:=0 to Count-1 do begin
+  fSorted.Add(fWeights[Index]);
+ end;
+ fSorted.Sort;
+ Threshold:=fSorted[fSorted.Count-1];
+ Mass:=0.0;
+ for Index:=fSorted.Count-1 downto 0 do begin
+  Threshold:=fSorted[Index];
+  Mass:=Mass+Threshold;
+  if Mass>=(fTopP*Total) then begin
+   break;
+  end;
+ end;
+
+ // One draw across the weights of the nucleus.
+ Total:=0.0;
+ for Index:=0 to Count-1 do begin
+  if fWeights[Index]>=Threshold then begin
+   Total:=Total+fWeights[Index];
+  end;
+ end;
+ Draw:=PasLLMNextUniform(fRandom)*Total;
+ result:=aAllowed[0];
+ for Index:=0 to Count-1 do begin
+  if fWeights[Index]>=Threshold then begin
+   result:=aAllowed[Index];
+   Draw:=Draw-fWeights[Index];
+   if Draw<=0.0 then begin
+    break;
+   end;
+  end;
+ end;
+
+end;
+
+// Whether a key reads as ACE-Step names it: a note from A to G, an optional sharp or flat, then major or minor;
+// empty stands for none.
+function ACEStepKeyScaleValid(const aKeyScale:TPasLLMUTF8String):boolean;
+var Mode:TPasLLMUTF8String;
+    Next:TPasLLMInt32;
+begin
+
+ if aKeyScale='' then begin
+  result:=true;
+  exit;
+ end;
+
+ result:=false;
+ if not (aKeyScale[1] in ['A'..'G']) then begin
+  exit;
+ end;
+
+ Next:=2;
+ if (length(aKeyScale)>=2) and (aKeyScale[2] in ['#','b']) then begin
+  inc(Next);
+ end;
+
+ Mode:=copy(aKeyScale,Next,MaxInt);
+ result:=(Mode=' major') or (Mode=' minor');
+
+end;
+
 // Resolve score ownership and validate requested controls before any weights are opened.
 procedure Prepare(var aRequest:TPasLLMMusicRequest);
 var HasScore:boolean;
@@ -361,6 +522,42 @@ begin
 
  if (aRequest.GuidanceScale<>0.0) and (not (TPasLLMMusicFeature.GuidanceScale in PasLLMMusicFeatures(aRequest.Model))) then begin
   raise EArgumentException.Create('This music model does not accept a guidance scale');
+ end;
+
+ // Key, meter, timbre reference, style adapter and the planning language model belong to ACE-Step alone.
+ if aRequest.Model in ACEStepModels then begin
+
+  if not ACEStepKeyScaleValid(aRequest.KeyScale) then begin
+   raise EArgumentException.Create('Expected a key such as C major or F# minor');
+  end;
+  if not (aRequest.TimeSignature in [0,2,3,4,6]) then begin
+   raise EArgumentException.Create('Expected a time signature of 2, 3, 4 or 6 beats');
+  end;
+  if (aRequest.GuidanceScale<>0.0) and ((not (aRequest.GuidanceScale>=1.0)) or IsInfinite(aRequest.GuidanceScale)) then begin
+   raise EArgumentException.Create('ACE-Step guidance must be finite and at least 1');
+  end;
+
+  if length(aRequest.Timbre)>0 then begin
+   if ((aRequest.TimbreChannels<1) or (aRequest.TimbreChannels>2)) or ((length(aRequest.Timbre) mod aRequest.TimbreChannels)<>0) then begin
+    raise EArgumentException.Create('Expected a timbre reference of one or two whole channels');
+   end;
+  end;
+
+  if aRequest.Adapter<>'' then begin
+   if not DirectoryExists(aRequest.Adapter) then begin
+    raise EFileNotFoundException.Create('Missing style adapter '+aRequest.Adapter);
+   end;
+   if aRequest.AdapterScale=0.0 then begin
+    aRequest.AdapterScale:=1.0;
+   end;
+   if IsNan(aRequest.AdapterScale) or IsInfinite(aRequest.AdapterScale) then begin
+    raise EArgumentException.Create('Style adapter strength must be finite');
+   end;
+  end;
+
+ end else if (((aRequest.KeyScale<>'') or (aRequest.TimeSignature<>0)) or ((length(aRequest.Timbre)>0) or (aRequest.Adapter<>''))) or
+             (aRequest.LanguageModel<>'') then begin
+  raise EArgumentException.Create('Key, meter, timbre reference, style adapter and language model require ACE-Step');
  end;
 
  if aRequest.Model<>TPasLLMMusicModel.MuLaCover then begin
@@ -456,11 +653,14 @@ begin
  end;
 
  if aRequest.Model<>TPasLLMMusicModel.YuE2 then begin
-  if (HasScore or (aRequest.ABC<>'')) or (aRequest.Plan<>TPasLLMMusicPlan.Automatic) then begin
+{ if (HasScore or (aRequest.ABC<>'')) or (aRequest.Plan<>TPasLLMMusicPlan.Automatic) then begin}
+  // A full plan lets the 5-Hz language model write the audio codes; a melody plan needs a score.
+  if (HasScore or (aRequest.ABC<>'')) or (aRequest.Plan=TPasLLMMusicPlan.Melody) then begin
    raise EArgumentException.Create('This music model does not accept a score');
   end;
 
-  if (aRequest.Model=TPasLLMMusicModel.ACEStepTurbo) and (aRequest.Steps>20) then begin
+{ if (aRequest.Model=TPasLLMMusicModel.ACEStepTurbo) and (aRequest.Steps>20) then begin}
+  if (aRequest.Model in [TPasLLMMusicModel.ACEStepTurbo,TPasLLMMusicModel.ACEStepXLTurbo]) and (aRequest.Steps>20) then begin
    raise EArgumentException.Create('Turbo accepts at most 20 steps');
   end;
 
@@ -934,17 +1134,41 @@ var Pool:TPasMP;
     Condition:TPasLLMCondOutput;
     Sampling:TPasLLMTurboOptions;
     Root,TextFile,ModelDirectory,VAEFile,SilenceFile:string;
+    ModelFolder:string;
     Caption,Lyrics,BPMText:TPasLLMUTF8String;
+    KeyText,MeterText:TPasLLMUTF8String;
     CaptionIDs,LyricIDs:TPasLLMInt32DynamicArray;
+    Codes:TPasLLMInt32DynamicArray;
     Silence,Source,Noise,Latents:TPasLLMFloatDynamicArray;
     References:TPasLLMFloatDynamicArrayDynamicArray;
     Seconds,Frames:TPasLLMInt32;
     State:TPasLLMUInt64;
 
- // Resolve the requested checkpoint under the model directory.
+{// Resolve the requested checkpoint under the model directory.
  function Checkpoint(const aRelativePath:string):string;
  begin
   result:=Root+aRelativePath;
+  if not FileExists(result) then begin
+   raise EFileNotFoundException.Create(('Missing '+result)+'. Set --checkpoints to the ACE-Step 1.5 checkpoints directory.');
+  end;
+ end;}
+
+ // The folder of a component of ACE-Step in the checkpoint roots, which may be a list separated by semicolons;
+ // empty where none holds it.
+ function ComponentFolder(const aComponent:string):string;
+ begin
+  result:=MusicModelDirectory(Root,aComponent,'ACE-Step');
+ end;
+
+ // Resolve a file of a component of ACE-Step in the checkpoint roots.
+ function Checkpoint(const aComponent,aFile:string):string;
+ var Folder:string;
+ begin
+  Folder:=ComponentFolder(aComponent);
+  if Folder='' then begin
+   Folder:=(Root+PathDelim)+aComponent;
+  end;
+  result:=(Folder+PathDelim)+aFile;
   if not FileExists(result) then begin
    raise EFileNotFoundException.Create(('Missing '+result)+'. Set --checkpoints to the ACE-Step 1.5 checkpoints directory.');
   end;
@@ -983,9 +1207,10 @@ var Pool:TPasMP;
   // Prefer the smaller released LM when both local checkpoints are available.
   for Index:=0 to length(Names)-1 do begin
 
-   Directory:=Root+Names[Index];
+{  Directory:=Root+Names[Index];}
+   Directory:=ComponentFolder(Names[Index]);
 
-   if FileExists(Directory+'/model.safetensors') or FileExists(Directory+'/model.safetensors.index.json') then begin
+   if (Directory<>'') and (FileExists(Directory+'/model.safetensors') or FileExists(Directory+'/model.safetensors.index.json')) then begin
 
     aProgress.Notify(TPasLLMMusicStage.Duration,Format('Predicting ACE-Step duration with %s (%s)',[Names[Index],BackendNames[aProgress.fSettings.Backend]]));
     LM:=TPasLLMACEStepLM.Create(Directory,Layers);
@@ -1012,6 +1237,204 @@ var Pool:TPasMP;
 
  end;
 
+ // A VAE on the chosen backend.
+ function CreateVAE:TPasLLMACEStepVAE;
+ begin
+  if assigned(GPU) then begin
+   result:=TPasLLMACEStepVAE.Create(TPasLLMVAELayersGPU.Create(VAEFile,TPasLLMVAEPrecision.Checkpoint,Pool,GPU));
+  end else begin
+   result:=TPasLLMACEStepVAE.Create(VAEFile,Pool);
+  end;
+ end;
+
+ // The latents of the timbre reference, sampled as the original does: three pieces of ten seconds from the front,
+ // middle and back third, the material repeated where it is shorter than thirty seconds, each start drawn from the
+ // seed. A silent reference gives nothing, which leaves the silent one in place.
+ function TimbreLatents:TPasLLMFloatDynamicArray;
+ // The length of the sampled reference and of each of its pieces in samples.
+ const TargetSamples=30*PasLLMVAEAudioRate;
+       PieceSamples=10*PasLLMVAEAudioRate;
+       SilenceLevel:TPasLLMFloat=1e-6;
+ var Audio,Latent:TPasLLMFloatDynamicArray;
+     Model:TPasLLMACEStepVAE;
+     Frames,Total,Third,Span,Start,Piece,Channel,Index,Rows,Row,Column:TPasLLMInt32;
+     RandomState:TPasLLMUInt64;
+     Silent:boolean;
+ begin
+
+  result:=nil;
+  Frames:=length(aOptions.Timbre) div aOptions.TimbreChannels;
+
+  // Nothing to hear, nothing to take.
+  Silent:=true;
+  for Index:=0 to length(aOptions.Timbre)-1 do begin
+   if abs(aOptions.Timbre[Index])>=SilenceLevel then begin
+    Silent:=false;
+    break;
+   end;
+  end;
+  if (Frames=0) or Silent then begin
+   exit;
+  end;
+
+  // The length of the material after its repetitions, and its thirds.
+  Total:=Frames;
+  if Total<TargetSamples then begin
+   Total:=Frames*(((TargetSamples+Frames)-1) div Frames);
+  end;
+  Third:=Total div 3;
+
+  // The three pieces one after the other in each of the two channels; a mono reference fills both.
+  SetLength(Audio,2*(3*PieceSamples));
+  RandomState:=aOptions.Seed xor TPasLLMUInt64($9e3779b97f4a7c15);
+  for Piece:=0 to 2 do begin
+
+   if Piece<2 then begin
+    Span:=Third;
+   end else begin
+    Span:=Total-(2*Third);
+   end;
+   Start:=(Piece*Third)+trunc(PasLLMNextUniform(RandomState)*(max(0,Span-PieceSamples)+1));
+
+   for Channel:=0 to 1 do begin
+    for Index:=0 to PieceSamples-1 do begin
+     Audio[((Channel*3)*PieceSamples)+((Piece*PieceSamples)+Index)]:=
+      aOptions.Timbre[(min(Channel,aOptions.TimbreChannels-1)*Frames)+((Start+Index) mod Frames)];
+    end;
+   end;
+
+  end;
+
+  // The planar latents of the VAE turned into contiguous channels per frame.
+  aProgress.Notify(TPasLLMMusicStage.Conditioning,'Encoding the timbre reference');
+  Model:=CreateVAE;
+  try
+   Latent:=Model.Encode(Audio,aOptions.Seed);
+  finally
+   FreeAndNil(Model);
+  end;
+
+  Rows:=length(Latent) div PasLLMVAELatentChannels;
+  SetLength(result,Rows*PasLLMVAELatentChannels);
+  for Row:=0 to Rows-1 do begin
+   for Column:=0 to PasLLMVAELatentChannels-1 do begin
+    result[(Row*PasLLMVAELatentChannels)+Column]:=Latent[(Column*Rows)+Row];
+   end;
+  end;
+
+ end;
+
+ // The audio codes the 5-Hz language model writes from the caption and the lyrics, with the given metadata as its
+ // reasoning as the original builds it when all of them are known (YAML with sorted keys, a missing one left out),
+ // guided against the unconditional prompt and sampled with the seed.
+ function PlanCodes:TPasLLMInt32DynamicArray;
+ // Preferred checkpoint directories for the planning language model, and the sampling of the original.
+ const CandidateCount=2;
+       Names:array[0..CandidateCount-1] of string=
+        (
+         'acestep-5Hz-lm-1.7B',
+         'acestep-5Hz-lm-4B'
+        );
+       Temperature:TPasLLMFloat=0.85;
+       TopP:TPasLLMFloat=0.9;
+       Guidance:TPasLLMFloat=2.0;
+ var LM:TPasLLMACEStepLM;
+     Sampler:TPasLLMACEStepCodeSampler;
+     Directory:string;
+     Thought:TPasLLMUTF8String;
+     Positive,Negative,IDs,Mask:TPasLLMInt32DynamicArray;
+     Width,Index,Padding:TPasLLMInt32;
+
+  // Whether a folder holds the weights of a language model.
+  function HasWeights(const aDirectory:string):boolean;
+  begin
+   result:=FileExists(aDirectory+'/model.safetensors') or FileExists(aDirectory+'/model.safetensors.index.json');
+  end;
+
+ begin
+
+  // The language model the host names, else the smallest one found.
+  Directory:='';
+  if aOptions.LanguageModel<>'' then begin
+   Directory:=ComponentFolder(aOptions.LanguageModel);
+   if (Directory='') or not HasWeights(Directory) then begin
+    raise EFileNotFoundException.Create('Missing ACE-Step 5-Hz LM '+aOptions.LanguageModel);
+   end;
+  end else begin
+   for Index:=0 to length(Names)-1 do begin
+    if (ComponentFolder(Names[Index])<>'') and HasWeights(ComponentFolder(Names[Index])) then begin
+     Directory:=ComponentFolder(Names[Index]);
+     break;
+    end;
+   end;
+   if Directory='' then begin
+    raise EFileNotFoundException.Create('Planning the audio codes requires a local ACE-Step 5-Hz LM');
+   end;
+  end;
+
+  // The reasoning with its keys in sorted order.
+  Thought:='';
+  if aOptions.BPM>0 then begin
+   Thought:=('bpm: '+IntToStr(aOptions.BPM))+#10;
+  end;
+  Thought:=(Thought+'duration: ')+IntToStr(Seconds);
+  if aOptions.KeyScale<>'' then begin
+   Thought:=((Thought+#10)+'keyscale: ')+aOptions.KeyScale;
+  end;
+  if aOptions.TimeSignature>0 then begin
+   Thought:=((Thought+#10)+'timesignature: ')+IntToStr(aOptions.TimeSignature);
+  end;
+
+  aProgress.Notify(TPasLLMMusicStage.Tokens,Format('Planning audio codes with %s (%s)',[ExtractFileName(Directory),BackendNames[aProgress.fSettings.Backend]]));
+  LM:=TPasLLMACEStepLM.Create(Directory,Layers);
+  try
+
+   // The conditional and the unconditional prompt as two rows, padded at the left to the same width.
+   Positive:=ACEStepCodesPrompt(LM.Vocabulary,aOptions.Caption,aOptions.Lyrics,Thought,false);
+   Negative:=ACEStepCodesPrompt(LM.Vocabulary,aOptions.Caption,aOptions.Lyrics,Thought,true);
+   Width:=max(length(Positive),length(Negative));
+   SetLength(IDs,Width*2);
+   SetLength(Mask,Width*2);
+
+   Padding:=Width-length(Positive);
+   for Index:=0 to Width-1 do begin
+    if Index<Padding then begin
+     IDs[Index]:=LM.Vocabulary.EOS;
+     Mask[Index]:=0;
+    end else begin
+     IDs[Index]:=Positive[Index-Padding];
+     Mask[Index]:=1;
+    end;
+   end;
+
+   Padding:=Width-length(Negative);
+   for Index:=0 to Width-1 do begin
+    if Index<Padding then begin
+     IDs[Width+Index]:=LM.Vocabulary.EOS;
+     Mask[Width+Index]:=0;
+    end else begin
+     IDs[Width+Index]:=Negative[Index-Padding];
+     Mask[Width+Index]:=1;
+    end;
+   end;
+
+   // Five codes for each second, the last choice the end.
+   Sampler:=TPasLLMACEStepCodeSampler.Create(aOptions.Seed,Temperature,TopP);
+   try
+    LM.OnProgress:=aProgress.Completed;
+    result:=LM.Generate(IDs,Mask,TPasLLMLMPhase.Codes,Seconds,Guidance,nil,Sampler.Choose);
+   finally
+    FreeAndNil(Sampler);
+   end;
+
+  finally
+   FreeAndNil(LM);
+  end;
+
+  aProgress.Notify(TPasLLMMusicStage.Tokens,Format('%d audio codes planned',[length(result)]));
+
+ end;
+
 begin
 
  // The shared checkpoint loader accepts a directory with either one weights file or a shard index.
@@ -1019,11 +1442,17 @@ begin
  if Root='' then begin
   Root:='checkpoints';
  end;
- Root:=IncludeTrailingPathDelimiter(Root);
+{Root:=IncludeTrailingPathDelimiter(Root);
  ModelDirectory:='acestep-v15-'+ModelNames[aOptions.Model];
  TextFile:=Checkpoint(('Qwen3-Embedding-0.6B'+PathDelim)+'model.safetensors');
  VAEFile:=Checkpoint(('vae'+PathDelim)+'diffusion_pytorch_model.safetensors');
- SilenceFile:=Checkpoint((ModelDirectory+PathDelim)+'silence_latent.pt');
+ SilenceFile:=Checkpoint((ModelDirectory+PathDelim)+'silence_latent.pt');}
+ // Each component may lie in another of the roots, such as the separate repositories of a Hugging Face cache.
+ ModelDirectory:='acestep-v15-'+ModelNames[aOptions.Model];
+ TextFile:=Checkpoint('Qwen3-Embedding-0.6B','model.safetensors');
+ VAEFile:=Checkpoint('vae','diffusion_pytorch_model.safetensors');
+ SilenceFile:=Checkpoint(ModelDirectory,'silence_latent.pt');
+ ModelFolder:=ExtractFileDir(SilenceFile);
 
  // Release each model before loading the next stage so its weights can be reclaimed.
  Context:=nil;
@@ -1045,11 +1474,30 @@ begin
    BPMText:=IntToStr(aOptions.BPM);
   end;
 
-  Caption:=((((((((((((((((((('# Instruction'+#10)+TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Text2Music,[]))+#10#10)+
+  // The key and the meter where the host gives them.
+  KeyText:='N/A';
+  if aOptions.KeyScale<>'' then begin
+   KeyText:=aOptions.KeyScale;
+  end;
+  MeterText:='N/A';
+  if aOptions.TimeSignature>0 then begin
+   MeterText:=IntToStr(aOptions.TimeSignature);
+  end;
+
+  // The audio codes of a planned song, written before the conditioners and the DiT take the memory.
+  Codes:=nil;
+  if aOptions.Plan=TPasLLMMusicPlan.Full then begin
+   Codes:=PlanCodes;
+  end;
+
+{ Caption:=((((((((((((((((((('# Instruction'+#10)+TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Text2Music,[]))+#10#10)+
            '# Caption')+#10)+aOptions.Caption)+#10#10)+'# Metas')+#10)+'- bpm: ')+BPMText)+#10)+
-           '- timesignature: N/A')+#10)+'- keyscale: N/A')+#10)+'- duration: ')+IntToStr(Seconds))+' seconds')+#10;
+           '- timesignature: N/A')+#10)+'- keyscale: N/A')+#10)+'- duration: ')+IntToStr(Seconds))+' seconds')+#10;}
+  Caption:=((((((((((((((((((((('# Instruction'+#10)+TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Text2Music,[]))+#10#10)+
+           '# Caption')+#10)+aOptions.Caption)+#10#10)+'# Metas')+#10)+'- bpm: ')+BPMText)+#10)+
+           '- timesignature: ')+MeterText)+#10)+'- keyscale: ')+KeyText)+#10)+'- duration: ')+IntToStr(Seconds))+' seconds')+#10;
   Lyrics:=((((('# Languages'+#10)+aOptions.VocalLanguage)+#10#10)+'# Lyric')+#10)+aOptions.Lyrics;
-  Vocabulary:=TPasLLMBPEVocabulary.Create(Checkpoint(('Qwen3-Embedding-0.6B'+PathDelim)+'tokenizer.json'),151669);
+  Vocabulary:=TPasLLMBPEVocabulary.Create(Checkpoint('Qwen3-Embedding-0.6B','tokenizer.json'),151669);
 
   try
    CaptionIDs:=MusicTokens(Vocabulary,Caption,256,true);
@@ -1063,13 +1511,23 @@ begin
   Source:=copy(Silence,0,Frames*PasLLMVAELatentChannels);
   SetLength(References,1);
   References[0]:=copy(Silence,0,TimbreFrames*PasLLMVAELatentChannels);
+
+  // A timbre reference in place of the silent one where the host gives one which can be heard.
+  if length(aOptions.Timbre)>0 then begin
+   Latents:=TimbreLatents;
+   if length(Latents)>0 then begin
+    References[0]:=Latents;
+   end;
+   Latents:=nil;
+  end;
+
   SetLength(Noise,length(Source));
   State:=aOptions.Seed;
   PasLLMFillNormalNoise(Noise,State);
 
   // Encode the caption and lyrics using the selected DiT's conditioners.
   aProgress.Notify(TPasLLMMusicStage.Conditioning,Format('Encoding caption and lyrics (%s, seed %s)',[BackendNames[aProgress.fSettings.Backend],UIntToStr(aOptions.Seed)]));
-  Encoder:=TPasLLMACEStepCondition.Create(TextFile,Root+ModelDirectory,Layers);
+  Encoder:=TPasLLMACEStepCondition.Create(TextFile,ModelFolder,Layers);
 
   try
    Condition:=Encoder.Encode(CaptionIDs,Ones(length(CaptionIDs)),LyricIDs,Ones(length(LyricIDs)),References);
@@ -1078,11 +1536,22 @@ begin
   end;
 
   // Generate acoustic latents from the seed and the encoded conditions.
-  DiT:=TPasLLMACEStepDiT.Create(Root+ModelDirectory,Layers);
+  DiT:=TPasLLMACEStepDiT.Create(ModelFolder,Layers);
 
   try
 
-   Sampling:=DiT.DefaultOptions;
+   // The style adapter on the projections of the DiT, at its strength.
+   if aOptions.Adapter<>'' then begin
+    aProgress.Notify(TPasLLMMusicStage.Diffusion,Format('Loading the style adapter %s at %.2f',[ExtractFileName(ExcludeTrailingPathDelimiter(aOptions.Adapter)),aOptions.AdapterScale]));
+    DiT.LoadAdapter(aOptions.Adapter,aOptions.AdapterScale);
+   end;
+
+   // The distilled XL checkpoint samples like the small turbo one, not like the XL base model of its size.
+   if aOptions.Model=TPasLLMMusicModel.ACEStepXLTurbo then begin
+    Sampling:=TPasLLMTurboOptions.Defaults;
+   end else begin
+    Sampling:=DiT.DefaultOptions;
+   end;
 
    if aOptions.Steps>0 then begin
     Sampling.Steps:=aOptions.Steps;
@@ -1090,10 +1559,16 @@ begin
     Sampling.Steps:=50;
    end;
 
+   // A guidance the host gives in place of the one of the checkpoint.
+   if aOptions.GuidanceScale>0.0 then begin
+    Sampling.GuidanceScale:=aOptions.GuidanceScale;
+   end;
+
    // Report the effective sampler configuration before the first step.
    aProgress.Notify(TPasLLMMusicStage.Diffusion,Format('Generating %d s with %s (%d steps)',[Seconds,ModelDirectory,Sampling.Steps]));
    DiT.OnProgress:=aProgress.Completed;
-   Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling);
+{  Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling);}
+   Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling,nil,nil,nil,Codes);
 
   finally
    FreeAndNil(DiT);
@@ -1102,11 +1577,12 @@ begin
   // Decode the song to 48 kHz stereo samples.
   aProgress.Notify(TPasLLMMusicStage.Decoding,'Decoding stereo audio');
 
-  if assigned(GPU) then begin
+{ if assigned(GPU) then begin
    VAE:=TPasLLMACEStepVAE.Create(TPasLLMVAELayersGPU.Create(VAEFile,TPasLLMVAEPrecision.Checkpoint,Pool,GPU));
   end else begin
    VAE:=TPasLLMACEStepVAE.Create(VAEFile,Pool);
-  end;
+  end;}
+  VAE:=CreateVAE;
 
   try
    VAE.OnProgress:=aProgress.Completed;

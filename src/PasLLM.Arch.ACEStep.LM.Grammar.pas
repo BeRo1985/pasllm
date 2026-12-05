@@ -144,7 +144,59 @@ type TPasLLMLMPhase=(Metadata,Codes);
 
 implementation
 
-uses PasLLM.Loader.Native,synacode;
+{uses PasLLM.Loader.Native,synacode;}
+uses PasLLM.Loader.Native;
+
+// Decodes standard Base64 text with optional padding, so that hosts without Synapse can load TikToken vocabularies.
+function DecodeBase64(const aText:RawByteString):RawByteString;
+var Index,Count,Bits,Value:TPasLLMInt32;
+    Character:AnsiChar;
+begin
+
+ SetLength(result,((length(aText)*3) div 4)+3);
+ Count:=0;
+ Bits:=0;
+ Value:=0;
+
+ for Index:=1 to length(aText) do begin
+
+  Character:=aText[Index];
+  case Character of
+   'A'..'Z':begin
+    Value:=(Value shl 6) or (ord(Character)-ord('A'));
+   end;
+   'a'..'z':begin
+    Value:=(Value shl 6) or ((ord(Character)-ord('a'))+26);
+   end;
+   '0'..'9':begin
+    Value:=(Value shl 6) or ((ord(Character)-ord('0'))+52);
+   end;
+   '+':begin
+    Value:=(Value shl 6) or 62;
+   end;
+   '/':begin
+    Value:=(Value shl 6) or 63;
+   end;
+   else begin
+    // Padding and whitespace end no group of their own.
+    continue;
+   end;
+  end;
+
+  // Each complete byte of the collected bits goes out.
+  inc(Bits,6);
+  if Bits>=8 then begin
+   dec(Bits,8);
+   inc(Count);
+   result[Count]:=AnsiChar((Value shr Bits) and $ff);
+   Value:=Value and ((1 shl Bits)-1);
+  end;
+
+ end;
+
+ SetLength(result,Count);
+
+end;
 
 function MergeKey(const aLeft,aRight:TPasLLMInt32):TPasLLMUInt64;
 begin

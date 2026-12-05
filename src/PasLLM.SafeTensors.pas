@@ -116,6 +116,8 @@ type EPasLLMSafeTensors=class(Exception);
        function GetExtraString(const aKey:TPasLLMUTF8String;const aDefault:TPasLLMUTF8String=''):TPasLLMUTF8String;
        procedure SetExtraString(const aKey,aValue:TPasLLMUTF8String);
        procedure ReadData(const aDestination:Pointer);
+       // Reads aCount elements from element aFirst on in their stored format.
+       procedure ReadRawData(const aFirst,aCount:TPasLLMInt64;const aDestination:Pointer);
        function ReadAsFloats:TPasLLMFloatDynamicArray; overload;
        function ReadAsFloats(const aFirst,aCount:TPasLLMInt64):TPasLLMFloatDynamicArray; overload;
       public
@@ -331,6 +333,31 @@ begin
    fSafeTensors.ReadStreamData(fSafeTensors.fDataStart+fDataOffset,fDataSize,aDestination);
   end;
  end;
+end;
+
+procedure TPasLLMSafeTensorsTensor.ReadRawData(const aFirst,aCount:TPasLLMInt64;const aDestination:Pointer);
+var Elements,Offset,Size:TPasLLMInt64;
+    ElementSize:TPasLLMSizeInt;
+begin
+
+ Elements:=CountElements;
+ ElementSize:=DataTypeSizes[fDataType];
+ if (ElementSize=0) or (fDataSize<>(Elements*ElementSize)) or
+    (((aFirst<0) or (aCount<0)) or ((aFirst>Elements) or (aCount>(Elements-aFirst)))) then begin
+  raise EPasLLMSafeTensors.Create('Invalid tensor slice for '+fName);
+ end;
+
+ // The slice lies either in the owned copy or in the stream of the container.
+ Offset:=aFirst*ElementSize;
+ Size:=aCount*ElementSize;
+ if Size>0 then begin
+  if length(fOwnedData)>0 then begin
+   Move(fOwnedData[Offset],aDestination^,Size);
+  end else begin
+   fSafeTensors.ReadStreamData((fSafeTensors.fDataStart+fDataOffset)+Offset,Size,aDestination);
+  end;
+ end;
+
 end;
 
 function TPasLLMSafeTensorsTensor.ReadAsFloats:TPasLLMFloatDynamicArray;
