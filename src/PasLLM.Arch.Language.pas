@@ -172,6 +172,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fScratch:array[0..16] of TPasLLMGPUBuffer;
        fDenseBudget:Int64;
        fAutoDenseCache:boolean;
+       fUseMappedBF16:boolean;
        fSeen:array[0..16383] of string;
        fStats:TPasLLMLanguagePlacementStats;
        procedure Drop(const aIndex:integer);
@@ -192,6 +193,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                             const aWidth,aOutputs:TPasLLMInt32;const aBase:TPasLLMInt64;const aSoftCap:TPasLLMFloat;
                             out aOutput:TPasLLMFloatDynamicArray):boolean;
        function PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor; virtual;
+       function MappedBF16(const aName:string):pointer; virtual;
        function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
                                 const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean; virtual;
        function ProjectPackedGGUF(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32;
@@ -204,6 +206,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        procedure SetPlacement(const aMode:TPasLLMLanguagePlacement;const aDepth,aDeviceLayers:integer;
                               const aExpertCacheBytes:Int64;const aDenseCacheBytes:Int64=0);
        function DeviceForLayer(const aName:string):TPasLLMBackendGPU;
+       procedure EnableMappedBF16; virtual;
        // The layer holds the device lock while recording commands with these session-owned buffers.
        function CachedMatrix(const aName:string):TPasLLMPackedMatrix;
        function PrepareExpertBanks(const aContext:TPasLLMGPUContext;const aLayer,aWidth,aExperts:TPasLLMInt32;
@@ -495,6 +498,16 @@ begin
  result:=nil;
 end;
 
+function TPasLLMLanguageWeights.MappedBF16(const aName:string):pointer;
+begin
+ result:=nil;
+end;
+
+procedure TPasLLMLanguageWeights.EnableMappedBF16;
+begin
+ fUseMappedBF16:=true;
+end;
+
 procedure TPasLLMLanguageWeights.SetDevice(const aDevice:TPasLLMBackendGPU;const aPool:TPasMP);
 var Ops:TPasLLMCondLayers;
 begin
@@ -561,6 +574,9 @@ begin
  end;
 
  if (fOps is TPasLLMCondLayersGPU) then begin
+  if fUseMappedBF16 then begin
+   fOps.ReleasePacked(self);
+  end;
   GPU:=TPasLLMCondLayersGPU(fOps);
   GPU.Backend.GPUContext.Lock.Acquire;
   try
@@ -2017,6 +2033,29 @@ var Dims:TPasLLMSafeTensorsShape;
     Base,Width:TPasLLMInt64;
     Tensor:TPasLLMGGUFTensor;
     Lock:TCriticalSection;
+    Mapped:pointer;
+
+ function ProjectMappedTile:TPasLLMFloatDynamicArray;
+ var Matrix:TPasLLMTensor;
+     Address:TPasLLMPtrUInt;
+ begin
+
+  Address:=TPasLLMPtrUInt(Mapped)+(TPasLLMPtrUInt(First)*TPasLLMPtrUInt(aWidth)*SizeOf(TPasLLMUInt16));
+  Matrix:=TPasLLMTensor.Create(pointer(Address),TPasLLMTensorDataType.BF16,[TPasLLMSizeInt(Count)*aWidth]);
+  try
+   fOps.BeginLayer;
+   try
+    result:=fOps.Read(fOps.ProjectPacked(fOps.Load(aInput,aWidth),Matrix,self));
+    inc(fStats.GPUProjections);
+   finally
+    fOps.EndLayer;
+   end;
+  finally
+   Matrix.Free;
+  end;
+
+ end;
+
 begin
 
  Dims:=Shape(aName);
@@ -2076,10 +2115,24 @@ begin
  SetLength(result,TPasLLMSizeInt(Rows)*Outputs);
  First:=0;
  Inputs:=max(1,TileValues div aWidth);
+ Mapped:=nil;
+ if fUseMappedBF16 and (not fGGUF) and (aExpert<0) and (Rank=2) and (aSoftCap=0.0) and
+    (not odd(aWidth)) and assigned(DeviceForLayer(aName)) then begin
+  Mapped:=MappedBF16(aName);
+  if assigned(Mapped) then begin
+   // Keep weights in their checkpoint representation across calls. Bound each device buffer to 64 MiB.
+   Inputs:=max(1,((64*1024*1024) div SizeOf(TPasLLMUInt16)) div aWidth);
+  end;
+ end;
+
  while First<Outputs do begin
 
   Count:=min(Outputs-First,Inputs);
-  Part:=ProjectTile(aName,aExpert,aWidth,aInput,Base+(TPasLLMInt64(First)*aWidth),TPasLLMInt64(Count)*aWidth,Slice,aSoftCap);
+  if assigned(Mapped) then begin
+   Part:=ProjectMappedTile;
+  end else begin
+   Part:=ProjectTile(aName,aExpert,aWidth,aInput,Base+(TPasLLMInt64(First)*aWidth),TPasLLMInt64(Count)*aWidth,Slice,aSoftCap);
+  end;
 
   for Row:=0 to Rows-1 do begin
    Move(Part[Row*Count],result[(TPasLLMSizeInt(Row)*Outputs)+First],Count*SizeOf(TPasLLMFloat));

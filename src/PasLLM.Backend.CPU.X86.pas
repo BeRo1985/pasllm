@@ -4410,6 +4410,95 @@ asm
 @LBB1_59:
   test ebp, ebp
   jle @LBB1_80
+
+  // Mix eight adjacent head channels at a time when a full cache row contains the head.
+  test ebp, 7
+  jnz @ValueColumns
+  cmp ebx, 4
+  jb @ValueColumns
+  mov r14, qword ptr [rsp + 48]
+  cmp r14d, ebp
+  jl @ValueColumns
+  shl r14, 2
+  mov r13d, ebp
+  shl r13, 2
+  mov r10, qword ptr [rsp + 72]
+
+  // The column path also permits an output view overlapping the scores or values.
+  lea rdx, [r10 + r13]
+  cmp rdx, r15
+  jbe @ValueScores
+  lea rax, [rbx - 1]
+  imul rax, r14
+  add rax, r15
+  add rax, r13
+  cmp r10, rax
+  jb @ValueColumns
+
+@ValueScores:
+  lea rsi, [rdi + 4*rbx]
+  cmp rdx, rdi
+  jbe @ValueClear
+  cmp r10, rsi
+  jb @ValueColumns
+
+@ValueClear:
+  vxorps ymm0, ymm0, ymm0
+  xor eax, eax
+@ValueClearChannels:
+  vmovups yword ptr [r10 + rax], ymm0
+  add rax, 32
+  cmp rax, r13
+  jb @ValueClearChannels
+
+  // Preserve the scalar prologue and the four-row addition order of the column kernel.
+  mov ecx, ebx
+  and ecx, 3
+  jz @ValueQuad
+@ValueRow:
+  vbroadcastss ymm0, dword ptr [rdi]
+  xor eax, eax
+@ValueRowChannels:
+  vmulps ymm4, ymm0, yword ptr [r15 + rax]
+  vaddps ymm4, ymm4, yword ptr [r10 + rax]
+  vmovups yword ptr [r10 + rax], ymm4
+  add rax, 32
+  cmp rax, r13
+  jb @ValueRowChannels
+  add rdi, 4
+  add r15, r14
+  dec ecx
+  jnz @ValueRow
+
+@ValueQuad:
+  lea r9, [r15 + r14]
+  lea r12, [r9 + r14]
+  lea r11, [r12 + r14]
+  vbroadcastss ymm0, dword ptr [rdi]
+  vbroadcastss ymm1, dword ptr [rdi + 4]
+  vbroadcastss ymm2, dword ptr [rdi + 8]
+  vbroadcastss ymm3, dword ptr [rdi + 12]
+  xor eax, eax
+@ValueQuadChannels:
+  vmulps ymm4, ymm0, yword ptr [r15 + rax]
+  vaddps ymm4, ymm4, yword ptr [r10 + rax]
+  vmulps ymm5, ymm1, yword ptr [r9 + rax]
+  vmulps ymm6, ymm2, yword ptr [r12 + rax]
+  vaddps ymm5, ymm6, ymm5
+  vaddps ymm4, ymm5, ymm4
+  vmulps ymm5, ymm3, yword ptr [r11 + rax]
+  vaddps ymm4, ymm5, ymm4
+  vmovups yword ptr [r10 + rax], ymm4
+  add rax, 32
+  cmp rax, r13
+  jb @ValueQuadChannels
+  lea r15, [r11 + r14]
+  add rdi, 16
+  cmp rdi, rsi
+  jb @ValueQuad
+  jmp @LBB1_80
+
+@ValueColumns:
   mov eax, ebp
   mov qword ptr [rsp + 64], rax
   cmp dword ptr [rsp + 296], 4

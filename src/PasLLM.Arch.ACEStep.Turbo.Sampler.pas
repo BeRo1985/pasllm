@@ -70,7 +70,10 @@ uses SysUtils,PasLLM.Types;
 
 type TPasLLMTurboTrace=procedure(const aName:string;const aShape:array of TPasLLMInt64;const aValues:TPasLLMFloatDynamicArray) of object;
 
-     // Sampling parameters shared by the diffusion steps.
+     // Sampling parameters shared by the diffusion steps. CoverStrength is the share of the steps that follow the
+     // cover condition where a plain condition is given to switch to (audio_cover_strength of the model); CoverNoise
+     // starts from the source renoised at the time of the schedule nearest to one minus it, zero for pure noise
+     // (cover_noise_strength).
      TPasLLMTurboOptions=record
       Shift:TPasLLMFloat;
       Steps:TPasLLMInt32;
@@ -79,6 +82,8 @@ type TPasLLMTurboTrace=procedure(const aName:string;const aShape:array of TPasLL
       Cover:boolean;
       RepaintInjection:TPasLLMFloat;
       RepaintFadeFrames:TPasLLMInt32;
+      CoverStrength:TPasLLMFloat;
+      CoverNoise:TPasLLMFloat;
       class function Defaults:TPasLLMTurboOptions; static;
       class function XLDefaults:TPasLLMTurboOptions; static;
      end;
@@ -108,6 +113,8 @@ begin
  result.DCW:=true;
  result.RepaintInjection:=0.5;
  result.RepaintFadeFrames:=12;
+ result.CoverStrength:=1;
+ result.CoverNoise:=0;
 end;
 
 class function TPasLLMTurboOptions.XLDefaults:TPasLLMTurboOptions;

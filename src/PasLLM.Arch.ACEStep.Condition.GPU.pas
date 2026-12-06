@@ -83,6 +83,7 @@ type { TPasLLMCondLayersGPU }
        property Backend:TPasLLMBackendGPU read fBackend;
        function LoadWeight(const aData:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32;
                            const aOwner:TObject):TPasLLMCondTensor;
+       function LoadWeightView(const aData:pointer;const aRows,aWidth:TPasLLMInt32;const aOwner:TObject):TPasLLMCondTensor;
        function FullAttention(const aQ,aK,aV:TPasLLMCondTensor;const aHeadSize:TPasLLMInt32):TPasLLMCondTensor;
        function ProjectVector(const aInput,aWeight:TPasLLMCondTensor;const aSoftCap:TPasLLMFloat=0.0):TPasLLMCondTensor;
        function CausalAttention(const aQ:TPasLLMCondTensor;const aKeys,aValues:TPasLLMGPUBuffer;
@@ -184,21 +185,37 @@ end;
 
 function TPasLLMCondLayersGPU.LoadWeight(const aData:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32;
                                          const aOwner:TObject):TPasLLMCondTensor;
-var Limit:TPasLLMUInt64;
+var Input:TPasLLMCondTensor;
 begin
+ Input:=inherited Load(aData,aWidth);
+ result:=LoadWeightView(Pointer(aData),Input.Rows,aWidth,aOwner);
+end;
+
+function TPasLLMCondLayersGPU.LoadWeightView(const aData:pointer;const aRows,aWidth:TPasLLMInt32;
+                                            const aOwner:TObject):TPasLLMCondTensor;
+var Limit:TPasLLMUInt64;
+    Bytes:TPasLLMSizeInt;
+begin
+
+ Bytes:=CondCount(aRows,aWidth)*SizeOf(TPasLLMFloat);
+ if not assigned(aData) then begin
+  raise EArgumentException.Create('Missing floating-point projection weight');
+ end;
 
  // Reserve a quarter of the device heap for activations and temporary projections.
  Limit:=(DeviceMemoryBytes div 4)*3;
  if assigned(aOwner) and (Limit>0) then begin
-  result:=inherited Load(aData,aWidth);
-  result.Buffer:=fBackend.GPUContext.GetWeight(Pointer(aData),length(aData)*SizeOf(TPasLLMFloat),aOwner,Limit);
+  result:=Default(TPasLLMCondTensor);
+  result.Buffer:=fBackend.GPUContext.GetWeight(aData,Bytes,aOwner,Limit);
   if assigned(result.Buffer) then begin
-   result.Values:=nil;
+   result.Rows:=aRows;
+   result.Width:=aWidth;
    exit;
   end;
  end;
 
- result:=Load(aData,aWidth);
+ result:=Allocate(aRows,aWidth);
+ fBackend.GPUContext.WriteBuffer(Buffer(result),0,aData,Bytes);
 
 end;
 
@@ -285,9 +302,14 @@ var PackedBuffer:TPasLLMGPUBuffer;
     Bytes:TPasLLMSizeInt;
     Format:TPasLLMUInt32;
     Limit:TPasLLMUInt64;
+    Expanded:TPasLLMFloatDynamicArray;
 begin
 
  case aWeight.DataType of
+  TPasLLMTensorDataType.F32:begin
+   Bytes:=aWeight.Size*SizeOf(TPasLLMFloat);
+   Format:=0;
+  end;
   TPasLLMTensorDataType.BF16:begin
    Bytes:=aWeight.Size*2;
    Format:=1;
@@ -296,9 +318,25 @@ begin
    Bytes:=(aWeight.Size div 32)*34;
    Format:=2;
   end;
+  TPasLLMTensorDataType.F16:begin
+   Bytes:=aWeight.Size*SizeOf(TPasLLMUInt16);
+   Format:=3;
+  end;
+  TPasLLMTensorDataType.F8_E4M3:begin
+   Bytes:=aWeight.Size;
+   Format:=4;
+  end;
   else begin
    raise EArgumentException.Create('Unsupported packed projection format');
   end;
+ end;
+
+ // The packed kernel addresses whole storage-buffer words.
+ if (Bytes mod SizeOf(TPasLLMUInt32))<>0 then begin
+  SetLength(Expanded,aWeight.Size);
+  aWeight.Dequantize(Pointer(Expanded),aWeight.Size);
+  result:=Project(aInput,Load(Expanded,aInput.Width));
+  exit;
  end;
 
  PackedBuffer:=nil;

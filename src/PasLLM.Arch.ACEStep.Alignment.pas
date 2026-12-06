@@ -92,12 +92,14 @@ type TPasLLMLyricHead=record
      // Timestamps in lyric order.
      TPasLLMLyricStamps=array of TPasLLMLyricStamp;
 
-     // Token and line timings together with the formatted LRC lyrics.
+     // Token and line timings together with the formatted LRC lyrics, and the score of the alignment from 0 to 1:
+     // high where the song sings its lyrics in their order, low where the path through the attention is degenerate.
      TPasLLMLyricResult=record
       TokenIDs:TPasLLMInt32DynamicArray;
       Tokens:TPasLLMLyricStamps;
       Sentences:TPasLLMLyricStamps;
       LRC:TPasLLMUTF8String;
+      Score:TPasLLMDouble;
      end;
 
      // Align lyric tokens to audio frames using the decoder's cross-attention.
@@ -116,7 +118,10 @@ type TPasLLMLyricHead=record
        procedure Attention(const aLayer,aHeads,aRows,aKeys:TPasLLMInt32;const aWeights:TPasLLMFloatDynamicArray);
        procedure Emit(const aName:string;const aShape:array of TPasLLMInt64;const aData:TPasLLMFloatDynamicArray);
        function Consensus:TPasLLMFloatDynamicArray;
+       function Warp(const aInput:TPasLLMFloatDynamicArray;out aTokens,aFrames:TPasLLMInt32DynamicArray;
+                     const aTraced:boolean):TPasLLMInt32;
        procedure Timestamps(const aWeights:TPasLLMFloatDynamicArray;const aDuration:TPasLLMDouble;var aResult:TPasLLMLyricResult);
+       function Score(const aResult:TPasLLMLyricResult):TPasLLMDouble;
       public
        constructor Create(const aHeads:TPasLLMLyricHeads=nil);
        destructor Destroy; override;
@@ -431,30 +436,20 @@ begin
 
 end;
 
-// Follow the minimum-cost alignment path to assign times to tokens and lyric lines.
-procedure TPasLLMLyricAlignment.Timestamps(const aWeights:TPasLLMFloatDynamicArray;const aDuration:TPasLLMDouble;var aResult:TPasLLMLyricResult);
-var Input,Cost,Path,Times,IDs:TPasLLMFloatDynamicArray;
+// The minimum-cost path through a token-by-frame cost matrix by dynamic time warping, in time order: the token and
+// the frame of each step, the count of the steps as the result. aTraced sends the accumulated cost to the trace.
+function TPasLLMLyricAlignment.Warp(const aInput:TPasLLMFloatDynamicArray;out aTokens,aFrames:TPasLLMInt32DynamicArray;
+                                    const aTraced:boolean):TPasLLMInt32;
+var Cost:TPasLLMFloatDynamicArray;
     Trace:TPasLLMUInt8DynamicArray;
     TokenPath,FramePath:TPasLLMInt32DynamicArray;
-    Token,Frame,Index,Offset,Count,First,SentenceCount,Centiseconds:TPasLLMInt32;
+    Token,Frame,Index,Offset,Count:TPasLLMInt32;
     Direction:TPasLLMUInt8;
     Diagonal,Top,Left,Best:TPasLLMFloat;
-    Text:TPasLLMUTF8String;
-    Stamp:TPasLLMLyricStamp;
-    TokenStamp,SentenceStamp:PPasLLMLyricStamp;
-    TimeTag:string;
 begin
 
- // Negate the attention scores so the strongest alignment has the lowest cost.
- SetLength(Input,length(aWeights));
- SetLength(Cost,length(aWeights));
- SetLength(Trace,length(aWeights));
-
- for Index:=0 to length(Input)-1 do begin
-  Input[Index]:=-aWeights[Index];
- end;
-
- Emit('dtw.input',[fTokens,fFrames],Input);
+ SetLength(Cost,length(aInput));
+ SetLength(Trace,length(aInput));
 
  // Accumulate cost in FP32. Exact ties follow the left predecessor as in the model alignment.
  for Frame:=0 to fFrames-1 do begin
@@ -491,14 +486,16 @@ begin
     Trace[Offset]:=2;
    end;
 
-   Cost[Offset]:=Input[Offset]+Best;
+   Cost[Offset]:=aInput[Offset]+Best;
 
   end;
  end;
 
- Emit('dtw.cost',[fTokens,fFrames],Cost);
+ if aTraced then begin
+  Emit('dtw.cost',[fTokens,fFrames],Cost);
+ end;
 
- // Recover the path in reverse and convert frame indices to seconds.
+ // Recover the path in reverse.
  SetLength(FramePath,fTokens+fFrames);
  SetLength(TokenPath,length(FramePath));
 
@@ -524,20 +521,55 @@ begin
 
  end;
 
- // Read the path in time order to find the first and last frame of each token.
+ // Turn the path around into time order.
+ SetLength(aTokens,Count);
+ SetLength(aFrames,Count);
+
+ for Index:=0 to Count-1 do begin
+  Offset:=(Count-1)-Index;
+  aTokens[Index]:=TokenPath[Offset];
+  aFrames[Index]:=FramePath[Offset];
+ end;
+
+ result:=Count;
+
+end;
+
+// Follow the minimum-cost alignment path to assign times to tokens and lyric lines.
+procedure TPasLLMLyricAlignment.Timestamps(const aWeights:TPasLLMFloatDynamicArray;const aDuration:TPasLLMDouble;var aResult:TPasLLMLyricResult);
+var Input,Path,Times,IDs:TPasLLMFloatDynamicArray;
+    TokenPath,FramePath:TPasLLMInt32DynamicArray;
+    Token,Frame,Index,Count,First,SentenceCount,Centiseconds:TPasLLMInt32;
+    Text:TPasLLMUTF8String;
+    Stamp:TPasLLMLyricStamp;
+    TokenStamp,SentenceStamp:PPasLLMLyricStamp;
+    TimeTag:string;
+begin
+
+ // Negate the attention scores so the strongest alignment has the lowest cost.
+ SetLength(Input,length(aWeights));
+
+ for Index:=0 to length(Input)-1 do begin
+  Input[Index]:=-aWeights[Index];
+ end;
+
+ Emit('dtw.input',[fTokens,fFrames],Input);
+
+ Count:=Warp(Input,TokenPath,FramePath,true);
+
+ // Read the path in time order to find the first and last frame of each token, and convert frame indices to seconds.
  SetLength(Path,2*Count);
 
  for Index:=0 to Count-1 do begin
 
-  Offset:=(Count-1)-Index;
-  Token:=TokenPath[Offset];
-  Frame:=FramePath[Offset];
+  Token:=TokenPath[Index];
+  Frame:=FramePath[Index];
 
   Path[Index]:=Token;
   Path[Count+Index]:=Frame;
 
   TokenStamp:=@aResult.Tokens[Token];
-  if (Index=0) or (Token<>TokenPath[Count-Index]) then begin
+  if (Index=0) or (Token<>TokenPath[Index-1]) then begin
    TokenStamp^.StartTime:=(Frame*aDuration)/fFrames;
   end;
   TokenStamp^.EndTime:=(Frame*aDuration)/fFrames;
@@ -609,6 +641,150 @@ begin
  end;
 
  Emit('sentence_timestamps',[SentenceCount,2],Times);
+
+end;
+
+// The score of the alignment as the model's scorer computes it from the same selected heads: their mean normalized
+// to 0..1 is the energy, its square the cost of a path of its own. Coverage counts the lyric rows that reach some
+// energy, monotonicity the following rows whose centroid does not fall back by more than a few frames, confidence is
+// the mean energy along the path; the score is coverage squared times monotonicity squared times confidence.
+function TPasLLMLyricAlignment.Score(const aResult:TPasLLMLyricResult):TPasLLMDouble;
+// The energy a lyric row has to exceed to count as covered.
+const CoverageThreshold=0.1;
+      // The energy a frame needs to weigh in the centroid of its row.
+      CentroidThreshold=0.01;
+      // The frames a centroid may fall back behind the one before it and still count as monotonic.
+      OverlapFrames=9.0;
+var Energy,Input:TPasLLMFloatDynamicArray;
+    TokenPath,FramePath:TPasLLMInt32DynamicArray;
+    Lyric:array of boolean;
+    Head,Token,Frame,Index,Size,Count,Rows,Covered,Pairs,Rising:TPasLLMInt32;
+    Value,Minimum,Maximum:TPasLLMFloat;
+    RowMaximum,Weights,Moments,Centroid,Previous,Coverage,Monotonicity,Confidence:TPasLLMDouble;
+    InBracket,HasPrevious:boolean;
+    Text:TPasLLMUTF8String;
+begin
+
+ // Average the selected heads and normalize the mean between its minimum and maximum.
+ Size:=CondCount(fTokens,fFrames);
+ SetLength(Energy,Size);
+ for Index:=0 to Size-1 do begin
+  Value:=0;
+  for Head:=0 to length(fHeads)-1 do begin
+   Value:=Value+fSelected[(Head*Size)+Index];
+  end;
+  Energy[Index]:=Value/length(fHeads);
+ end;
+
+ Minimum:=Energy[0];
+ Maximum:=Energy[0];
+ for Index:=1 to Size-1 do begin
+  Minimum:=Min(Minimum,Energy[Index]);
+  Maximum:=Max(Maximum,Energy[Index]);
+ end;
+
+ for Index:=0 to Size-1 do begin
+  if (Maximum-Minimum)>1e-9 then begin
+   Energy[Index]:=(Energy[Index]-Minimum)/(Maximum-Minimum);
+  end else begin
+   Energy[Index]:=0;
+  end;
+ end;
+
+ Emit('score.energy',[fTokens,fFrames],Energy);
+
+ // The path of the score follows the squared energy.
+ SetLength(Input,Size);
+ for Index:=0 to Size-1 do begin
+  Input[Index]:=-(Energy[Index]*Energy[Index]);
+ end;
+
+ Count:=Warp(Input,TokenPath,FramePath,false);
+
+ // Tokens within square brackets are structure tags, not sung lyrics.
+ SetLength(Lyric,fTokens);
+ InBracket:=false;
+ for Token:=0 to fTokens-1 do begin
+  Text:=aResult.Tokens[Token].Text;
+  if Pos('[',Text)>0 then begin
+   InBracket:=true;
+  end;
+  Lyric[Token]:=not InBracket;
+  if Pos(']',Text)>0 then begin
+   InBracket:=false;
+   Lyric[Token]:=false;
+  end;
+ end;
+
+ // Coverage and monotonicity over the lyric rows.
+ Rows:=0;
+ Covered:=0;
+ Pairs:=0;
+ Rising:=0;
+ Previous:=0;
+ HasPrevious:=false;
+
+ for Token:=0 to fTokens-1 do begin
+
+  if not Lyric[Token] then begin
+   continue;
+  end;
+  inc(Rows);
+
+  RowMaximum:=0;
+  Weights:=0;
+  Moments:=0;
+  for Frame:=0 to fFrames-1 do begin
+   Value:=Energy[(Token*fFrames)+Frame];
+   RowMaximum:=Max(RowMaximum,Value);
+   if Value>CentroidThreshold then begin
+    Weights:=Weights+Value;
+    Moments:=Moments+(Value*Frame);
+   end;
+  end;
+
+  if RowMaximum>CoverageThreshold then begin
+   inc(Covered);
+  end;
+
+  // A row without any energy above the threshold has no centroid and leaves the sequence.
+  if Weights>1e-9 then begin
+   Centroid:=Moments/Weights;
+   if HasPrevious then begin
+    inc(Pairs);
+    if Centroid>=(Previous-OverlapFrames) then begin
+     inc(Rising);
+    end;
+   end;
+   Previous:=Centroid;
+   HasPrevious:=true;
+  end;
+
+ end;
+
+ if Rows>0 then begin
+  Coverage:=Covered/Rows;
+ end else begin
+  Coverage:=1.0;
+ end;
+
+ if Pairs>0 then begin
+  Monotonicity:=Rising/Pairs;
+ end else begin
+  Monotonicity:=1.0;
+ end;
+
+ // Confidence as the mean energy along the path, every step weighed alike.
+ Confidence:=0;
+ if Count>0 then begin
+  for Index:=0 to Count-1 do begin
+   Confidence:=Confidence+Energy[(TokenPath[Index]*fFrames)+FramePath[Index]];
+  end;
+  Confidence:=Confidence/Count;
+ end;
+
+ result:=Min(Max(sqr(Coverage)*sqr(Monotonicity)*Confidence,0.0),1.0);
+ result:=round(result*10000)/10000;
 
 end;
 
@@ -707,6 +883,7 @@ begin
 
   aModel.Forward(State,aContext,aEncoder,aMask,Time,nil,Attention);
   Timestamps(Consensus,aDuration,result);
+  result.Score:=Score(result);
 
  finally
   fTrace:=nil;

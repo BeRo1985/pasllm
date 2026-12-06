@@ -74,6 +74,9 @@ type TPasLLMLanguageTokenizer=class
        fArchitecture:string;
       public
        constructor Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
+       constructor CreateQwen3(const aTokenizerFile:string;const aSize:TPasLLMInt32);
+       // Takes ownership of a byte-level vocabulary from a separate vocab/merges distribution.
+       constructor CreateQwenVocabulary(const aVocabulary:TPasLLMBPEVocabulary);
        destructor Destroy; override;
        function Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean=true):TPasLLMInt32DynamicArray;
        property Vocabulary:TPasLLMBPEVocabulary read fVocabulary;
@@ -108,6 +111,29 @@ begin
 
 end;
 
+constructor TPasLLMLanguageTokenizer.CreateQwen3(const aTokenizerFile:string;const aSize:TPasLLMInt32);
+begin
+
+ inherited Create;
+
+ fArchitecture:='qwen3';
+ fVocabulary:=TPasLLMBPEVocabulary.Create(aTokenizerFile,aSize,true);
+
+end;
+
+constructor TPasLLMLanguageTokenizer.CreateQwenVocabulary(const aVocabulary:TPasLLMBPEVocabulary);
+begin
+
+ inherited Create;
+
+ if not assigned(aVocabulary) then begin
+  raise EArgumentException.Create('A Qwen BPE vocabulary is required');
+ end;
+ fArchitecture:='qwen3';
+ fVocabulary:=aVocabulary;
+
+end;
+
 destructor TPasLLMLanguageTokenizer.Destroy;
 begin
  fVocabulary.Free;
@@ -124,6 +150,7 @@ const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
       Inkling=Prefix+Upper+'*'+Lower+'+'+Contractions+'?|'+Prefix+Upper+'+'+Lower+'*'+Contractions+
               '?|\p{N}{1,3}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n/]*'+SpaceTail;
       Qwen=Contractions+'|'+Prefix+'[\p{L}\p{M}]+|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{M}\p{N}]+[\r\n]*'+SpaceTail;
+      Qwen3=Contractions+'|'+Prefix+'\p{L}+|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n]*'+SpaceTail;
       Liquid=Contractions+'|'+Prefix+'\p{L}+|\p{N}{1,3}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n]*'+SpaceTail;
       Tekken=Prefix+Upper+'*'+Lower+'+|'+Prefix+Upper+'+'+Lower+'*|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n/]*'+SpaceTail;
 var Pattern:TFLRE;
@@ -211,6 +238,8 @@ begin
   Pattern:=TFLRE.Create(Liquid,[rfUTF8]);
  end else if fArchitecture='mistral3' then begin
   Pattern:=TFLRE.Create(Tekken,[rfUTF8]);
+ end else if fArchitecture='qwen3' then begin
+  Pattern:=TFLRE.Create(Qwen3,[rfUTF8]);
  end else if fArchitecture='gemma4' then begin
   Pattern:=nil;
  end else begin

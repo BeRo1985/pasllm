@@ -97,6 +97,11 @@ type TPasLLMDiTPrecision=(Auto,Q8,BF16,ReferenceFP32);
        fOnProgress:TPasLLMDiTProgress;
        fPrecision:TPasLLMDiTPrecision;
        fAutoPrecision:boolean;
+       // The context latents the last generation conditioned every step on.
+       fLastContext:TPasLLMFloatDynamicArray;
+       // The step whose blocks project the encoder states into the cross-attention cache: the first one, or the one
+       // where a cover switches to its plain condition.
+       fCacheStep:TPasLLMInt32;
        procedure EmitShared(const aName:string;const aShape:array of TPasLLMInt64;const aValues:TPasLLMFloatDynamicArray);
        function Linear(const aOps:TPasLLMCondLayers;const aName:string;const aInput:TPasLLMCondTensor;const aOutputs:TPasLLMInt32;
                        const aPrecision:TPasLLMDiTPrecision;const aReordered:TPasLLMFloatDynamicArray=nil):TPasLLMCondTensor;
@@ -120,12 +125,18 @@ type TPasLLMDiTPrecision=(Auto,Q8,BF16,ReferenceFP32);
        class function Instruction(const aTask:TPasLLMACEStepTask;const aTracks:array of string):string; static;
        property Depth:TPasLLMInt32 read fDepth;
        property Precision:TPasLLMDiTPrecision read fPrecision;
+       // The context latents of the last generation, 128 channels per frame, for a pass which replays its last step
+       // with the same conditions, such as the alignment of the lyrics; empty before the first generation.
+       property LastContext:TPasLLMFloatDynamicArray read fLastContext;
        property OnProgress:TPasLLMDiTProgress read fOnProgress write fOnProgress;
        // All acoustic sequences have 64 contiguous channels per frame. The caller supplies the initial Gaussian noise.
+       // A cover given aPlain, the condition of the same song without cover, follows the cover condition for the
+       // share CoverStrength of the steps and aPlain with the silent source for the rest.
        function Generate(const aCondition:TPasLLMCondOutput;const aSource,aSilence,aNoise:TPasLLMFloatDynamicArray;
                          const aChunkMask:TPasLLMInt32DynamicArray;const aOptions:TPasLLMTurboOptions;
                          const aClean:TPasLLMFloatDynamicArray=nil;const aRepaint:TPasLLMInt32DynamicArray=nil;
-                         const aTrace:TPasLLMTurboTrace=nil;const aAudioCodes:TPasLLMInt32DynamicArray=nil):TPasLLMFloatDynamicArray;
+                         const aTrace:TPasLLMTurboTrace=nil;const aAudioCodes:TPasLLMInt32DynamicArray=nil;
+                         const aPlain:PPasLLMCondOutput=nil):TPasLLMFloatDynamicArray;
        class function Decode(const aModel:TPasLLMACEStepVAE;const aLatents:TPasLLMFloatDynamicArray;
                              const aTrace:TPasLLMTurboTrace=nil):TPasLLMFloatDynamicArray; static;
      end;
@@ -765,7 +776,7 @@ var Name,LabelName:string;
 
    Tap('.cross_attn.q_norm',Q,true);
 
-   if aStep=0 then begin
+   if aStep=fCacheStep then begin
 
     Memory:=aOps.Load(aEncoder,fWidth);
     K:=Linear(Memory,'.cross_attn.k_proj',1024);
@@ -853,7 +864,7 @@ begin
   Reference:=Run(Comparison,false,ReferenceCache);
   CompareValues(LabelName,result,Reference);
 
-  if aStep=0 then begin
+  if aStep=fCacheStep then begin
    CompareValues(Name+'.k_cache',NewCache.Keys,ReferenceCache.Keys);
    CompareValues(Name+'.v_cache',NewCache.Values,ReferenceCache.Values);
   end;
@@ -861,7 +872,7 @@ begin
  end;
 
  // Preserve the cross-attention keys and values from this block's actual execution backend.
- if aStep=0 then begin
+ if aStep=fCacheStep then begin
   fCache[aLayer]:=NewCache;
  end;
 
@@ -982,12 +993,40 @@ end;
 function TPasLLMACEStepDiT.Generate(const aCondition:TPasLLMCondOutput;const aSource,aSilence,aNoise:TPasLLMFloatDynamicArray;
                                       const aChunkMask:TPasLLMInt32DynamicArray;const aOptions:TPasLLMTurboOptions;
                                       const aClean:TPasLLMFloatDynamicArray;const aRepaint:TPasLLMInt32DynamicArray;
-                                      const aTrace:TPasLLMTurboTrace;const aAudioCodes:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
+                                      const aTrace:TPasLLMTurboTrace;const aAudioCodes:TPasLLMInt32DynamicArray;
+                                      const aPlain:PPasLLMCondOutput):TPasLLMFloatDynamicArray;
 var Schedule,Context,Acoustic,Encoder,Rotary,Cosines,Sines,VelocityValues,Mask:TPasLLMFloatDynamicArray;
-    NullToken,Unconditional,Conditional,Momentum:TPasLLMFloatDynamicArray;
-    Frames,Tokens,Step,Index,Cutoff:TPasLLMInt32;
-    Next:TPasLLMFloat;
+    Unconditional,Conditional,Momentum:TPasLLMFloatDynamicArray;
+    Frames,Tokens,Step,Index,Cutoff,CoverSteps,Start:TPasLLMInt32;
+    Next,Nearest:TPasLLMFloat;
     Prefix:string;
+
+ // The encoder states of a condition projected for the cross-attention, with the null condition beside them where
+ // the guidance runs a second branch.
+ function ProjectEncoder(const aStates:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32):TPasLLMFloatDynamicArray;
+ var Row:TPasLLMInt32;
+     NullToken,Empty:TPasLLMFloatDynamicArray;
+ begin
+
+  result:=aStates;
+
+  if fBatch=2 then begin
+
+   NullToken:=Weights('null_condition_emb',[1,1,2048]);
+   SetLength(Empty,length(aStates));
+
+   for Row:=0 to aRows-1 do begin
+    Move(NullToken[0],Empty[Row*2048],2048*SizeOf(TPasLLMFloat));
+   end;
+
+   result:=Concat(result,Empty);
+
+  end;
+
+  result:=Project('decoder.condition_embedder',result,2048,fWidth);
+
+ end;
+
 begin
 
  Frames:=length(aNoise) div 64;
@@ -997,6 +1036,14 @@ begin
     ((length(aRepaint)>0) and ((length(aClean)<>length(aNoise)) or (length(aRepaint)<>Frames)))) or
     (not ((aOptions.RepaintInjection>=0) and (aOptions.RepaintInjection<=1)))) or (aOptions.RepaintFadeFrames<0) then begin
   raise EArgumentException.Create('Invalid turbo generation inputs');
+ end;
+
+ // The plain condition of a cover, its share of the steps and the start from the renoised source.
+ if (assigned(aPlain) and ((length(aPlain^.HiddenStates)<>CondCount(length(aPlain^.AttentionMask),2048)) or
+                           (length(aSilence)<length(aNoise)))) or
+    (not ((aOptions.CoverStrength>=0) and (aOptions.CoverStrength<=1))) or
+    (not ((aOptions.CoverNoise>=0) and (aOptions.CoverNoise<=1))) then begin
+  raise EArgumentException.Create('Invalid cover generation inputs');
  end;
 
  // Build the shifted timestep schedule for this diffusion run.
@@ -1037,6 +1084,7 @@ begin
 
   // Pack the conditioning and prepare the rotary tables shared by every step.
   Context:=ContextLatents(Acoustic,aChunkMask);
+  fLastContext:=Context;
   SetLength(Mask,length(aCondition.AttentionMask));
 
   for Index:=0 to length(Mask)-1 do begin
@@ -1046,22 +1094,7 @@ begin
   Emit('cond.encoder_hidden_states',[1,length(Mask),2048],aCondition.HiddenStates);
   Emit('cond.encoder_attention_mask',[1,length(Mask)],Mask);
   Emit('cond.context_latents',[1,Frames,128],Context);
-  Encoder:=aCondition.HiddenStates;
-
-  if fBatch=2 then begin
-
-   NullToken:=Weights('null_condition_emb',[1,1,2048]);
-   SetLength(Unconditional,length(Encoder));
-
-   for Index:=0 to length(Mask)-1 do begin
-    Move(NullToken[0],Unconditional[Index*2048],2048*SizeOf(TPasLLMFloat));
-   end;
-
-   Encoder:=Concat(Encoder,Unconditional);
-
-  end;
-
-  Encoder:=Project('decoder.condition_embedder',Encoder,2048,fWidth);
+  Encoder:=ProjectEncoder(aCondition.HiddenStates,length(Mask));
 
   Emit('step.0.decoder.condition_embedder',[fBatch,length(Mask),fWidth],Encoder);
   Rotary:=RotaryTable(Tokens,Cosines,Sines);
@@ -1077,10 +1110,47 @@ begin
   result:=aNoise;
 
   Emit('noise',[1,Frames,64],result);
+
+  // A cover that starts from its source: the source renoised at the time of the schedule nearest to one minus the
+  // strength, the schedule from there on.
+  if aOptions.CoverNoise>0 then begin
+
+   Start:=0;
+   for Index:=1 to length(Schedule)-1 do begin
+    if abs(Schedule[Index]-(1.0-aOptions.CoverNoise))<abs(Schedule[Start]-(1.0-aOptions.CoverNoise)) then begin
+     Start:=Index;
+    end;
+   end;
+
+   Nearest:=Schedule[Start];
+   result:=nil;
+   SetLength(result,length(aNoise));
+   for Index:=0 to length(result)-1 do begin
+    result[Index]:=(Nearest*aNoise[Index])+((1.0-Nearest)*aSource[Index]);
+   end;
+
+   Schedule:=copy(Schedule,Start,length(Schedule)-Start);
+
+  end;
+
   Emit('schedule',[length(Schedule)],Schedule);
   Cutoff:=round(aOptions.RepaintInjection*length(Schedule));
 
+  // The steps that follow the cover condition before the plain one takes over.
+  CoverSteps:=length(Schedule);
+  if assigned(aPlain) then begin
+   CoverSteps:=trunc(length(Schedule)*aOptions.CoverStrength);
+  end;
+
   for Step:=0 to length(Schedule)-1 do begin
+
+   // The plain condition from the step where the cover lets go: its encoder states, the silent source in the
+   // context and a cross-attention cache of its own.
+   if assigned(aPlain) and (Step=CoverSteps) then begin
+    Encoder:=ProjectEncoder(aPlain^.HiddenStates,length(aPlain^.AttentionMask));
+    Context:=ContextLatents(copy(aSilence,0,Frames*64),aChunkMask);
+    fCacheStep:=Step;
+   end;
 
    Prefix:=('step.'+IntToStr(Step))+'.';
 
@@ -1137,6 +1207,7 @@ begin
    fCache[Index]:=Default(TPasLLMDiTKV);
   end;
 
+  fCacheStep:=0;
   fTrace:=nil;
   ModelLock.Release;
  end;

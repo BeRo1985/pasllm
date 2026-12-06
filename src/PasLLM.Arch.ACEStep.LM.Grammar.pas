@@ -83,6 +83,7 @@ type TPasLLMLMPhase=(Metadata,Codes);
        fRanks:TPasLLMLMMergeMap;
        fUnicodePieces:boolean;
        fLiteral:array of boolean;
+       fSpecial:array of boolean;
        fMaxLiteral:array[0..255] of integer;
        procedure AddLiteral(const aID:integer);
        procedure FillReservedTokens;
@@ -95,11 +96,13 @@ type TPasLLMLMPhase=(Metadata,Codes);
                               const aUnicodePieces:boolean=false;const aTokenRanks:boolean=false);
        constructor CreateTikToken(const aFile:string;const aSize:TPasLLMInt32;const aControlFile:string='');
        destructor Destroy; override;
+       class function DecodeBase64(const aText:RawByteString):RawByteString; static;
        function Token(const aText:TPasLLMUTF8String):TPasLLMInt32;
        function TryToken(const aText:TPasLLMUTF8String;out aToken:TPasLLMInt32):boolean;
        function TryOrdinaryToken(const aText:TPasLLMUTF8String;out aToken:TPasLLMInt32):boolean;
+       function IsSpecial(const aID:TPasLLMInt32):boolean;
        function Text(const aID:TPasLLMInt32):TPasLLMUTF8String;
-       function EncodePiece(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+       function EncodePiece(const aText:TPasLLMUTF8String;const aEndOfWord:TPasLLMUTF8String=''):TPasLLMInt32DynamicArray;
        function LiteralAt(const aText:TPasLLMUTF8String;const aPosition:integer;out aLength:integer):integer;
      end;
 
@@ -148,7 +151,7 @@ implementation
 uses PasLLM.Loader.Native;
 
 // Decodes standard Base64 text with optional padding, so that hosts without Synapse can load TikToken vocabularies.
-function DecodeBase64(const aText:RawByteString):RawByteString;
+class function TPasLLMBPEVocabulary.DecodeBase64(const aText:RawByteString):RawByteString;
 var Index,Count,Bits,Value:TPasLLMInt32;
     Character:AnsiChar;
 begin
@@ -211,7 +214,7 @@ var Stream:TFileStream;
     Root:TPasJSONItem;
     Model,Vocab,Entry:TPasJSONItemObject;
     Added,Merges,Pair:TPasJSONItemArray;
-    Index,Separator:TPasLLMInt32;
+    Index,Separator,ID:TPasLLMInt32;
     Left,Right,Joined:TPasLLMUTF8String;
 
  procedure Insert(const aText:TPasLLMUTF8String;const aID:TPasLLMInt32);
@@ -230,6 +233,7 @@ begin
  fIDs:=TPasLLMLMTokenMap.Create(-1);
  SetLength(fTokens,aSize);
  SetLength(fLiteral,aSize);
+ SetLength(fSpecial,aSize);
  Stream:=TFileStream.Create(aFile,fmOpenRead or fmShareDenyWrite);
 
  try
@@ -255,8 +259,10 @@ begin
    if assigned(Added) then begin
     for Index:=0 to Added.Count-1 do begin
      Entry:=Added.Items[Index] as TPasJSONItemObject;
-     Insert(TPasJSON.GetString(Entry.Properties['content']),TPasJSON.GetInt64(Entry.Properties['id']));
-     AddLiteral(TPasJSON.GetInt64(Entry.Properties['id']));
+     ID:=TPasJSON.GetInt64(Entry.Properties['id']);
+     Insert(TPasJSON.GetString(Entry.Properties['content']),ID);
+     AddLiteral(ID);
+     fSpecial[ID]:=TPasJSON.GetBoolean(Entry.Properties['special']);
     end;
    end;
 
@@ -321,8 +327,10 @@ begin
  fIDs:=TPasLLMLMTokenMap.Create(-1);
  SetLength(fTokens,aSize);
  SetLength(fLiteral,aSize);
+ SetLength(fSpecial,aSize);
 
  for Index:=0 to high(aTokens) do begin
+  fSpecial[Index]:=aTypes[Index] in [2,3,5];
   if aTypes[Index] in [3,4] then begin
    fTokens[Index]:=aTokens[Index];
    AddLiteral(Index);
@@ -371,6 +379,7 @@ begin
    fTokens[Index]:=Name;
    fIDs.Add(Name,Index);
    AddLiteral(Index);
+   fSpecial[Index]:=true;
   end;
  end;
 
@@ -462,6 +471,7 @@ begin
   // The text model describes its control IDs separately from the mergeable bytes.
   if aControlFile<>'' then begin
    SetLength(fLiteral,aSize);
+   SetLength(fSpecial,aSize);
    Stream:=TFileStream.Create(aControlFile,fmOpenRead or fmShareDenyWrite);
    try
     Root:=TPasJSON.Parse(Stream,[],TPasJSONEncoding.UTF8);
@@ -481,6 +491,7 @@ begin
       fTokens[Rank]:=Piece;
       fIDs.Add(Piece,Rank);
       AddLiteral(Rank);
+      fSpecial[Rank]:=TPasJSON.GetBoolean(Entry.Properties['special'],true);
      end;
      FillReservedTokens;
     finally
@@ -519,6 +530,11 @@ end;
 function TPasLLMBPEVocabulary.TryOrdinaryToken(const aText:TPasLLMUTF8String;out aToken:TPasLLMInt32):boolean;
 begin
  result:=fIDs.TryGet(aText,aToken) and ((length(fLiteral)=0) or (not fLiteral[aToken]));
+end;
+
+function TPasLLMBPEVocabulary.IsSpecial(const aID:TPasLLMInt32):boolean;
+begin
+ result:=(aID>=0) and (aID<length(fSpecial)) and fSpecial[aID];
 end;
 
 function TPasLLMBPEVocabulary.Text(const aID:TPasLLMInt32):TPasLLMUTF8String;
@@ -693,7 +709,7 @@ begin
 end;
 
 // Apply ranked byte-pair merges to a single pretokenized piece.
-function TPasLLMBPEVocabulary.EncodePiece(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
+function TPasLLMBPEVocabulary.EncodePiece(const aText,aEndOfWord:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
 var Pieces:TPasLLMInt32DynamicArray;
     Count,Index,Best,Rank,Lowest,First,Next,ID:TPasLLMInt32;
     Symbol:TPasLLMUTF8String;
@@ -737,6 +753,10 @@ begin
  end else begin
   for Index:=0 to Count-1 do begin
    Pieces[Index]:=Token(copy(aText,Index+1,1));
+  end;
+  // CLIP seeds BPE with a distinct final-byte token before applying the ordinary merge ranks.
+  if (Count>0) and (aEndOfWord<>'') then begin
+   Pieces[Count-1]:=Token(copy(aText,Count,1)+aEndOfWord);
   end;
  end;
 

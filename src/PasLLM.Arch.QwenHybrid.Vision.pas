@@ -68,7 +68,8 @@ interface
 
 uses PasJSON,PasLLM.Types,PasLLM.Arch.Language;
 
-function PasLLMResizeRGB(const aImage:TPasLLMLanguageImage;const aWidth,aHeight:TPasLLMInt32):TPasLLMUInt8DynamicArray;
+function PasLLMResizeRGB(const aImage:TPasLLMLanguageImage;const aWidth,aHeight:TPasLLMInt32;
+                         const aTorchvisionUInt8:boolean=false):TPasLLMUInt8DynamicArray;
 function PasLLMVisionGELU(const aValue:TPasLLMFloat):TPasLLMFloat;
 function PasLLMQwenImage(const aWeights:TPasLLMLanguageWeights;const aVisionConfig:TPasJSONItemObject;
                          const aImage:TPasLLMLanguageImage;const aProcessor:TPasJSONItemObject=nil):TPasLLMLanguageImageTokens;
@@ -115,16 +116,21 @@ begin
 
 end;
 
-function Filters(const aSource,aTarget:TPasLLMInt32):TPasLLMQwenFilters;
-var Index,Tap,First,Last:TPasLLMInt32;
-    Scale,Radius,Center,Sum:TPasLLMDouble;
+function Filters(const aSource,aTarget:TPasLLMInt32;const aTorchvisionUInt8:boolean):TPasLLMQwenFilters;
+var Index,Tap,First,Last,Factor:TPasLLMInt32;
+    Scale,Radius,Center,Sum,Maximum,Value:TPasLLMDouble;
     Filter:^TPasLLMQwenFilter;
 begin
 
  result:=nil;
  SetLength(result,aTarget);
- Scale:=aSource/aTarget;
+ if aTorchvisionUInt8 then begin
+  Scale:=TPasLLMDouble(aSource)/aTarget;
+ end else begin
+  Scale:=aSource/aTarget;
+ end;
  Radius:=max(1.0,Scale);
+ Maximum:=0.0;
  for Index:=0 to aTarget-1 do begin
 
   Center:=(Index+0.5)*Scale;
@@ -141,6 +147,31 @@ begin
   end;
   for Tap:=0 to length(Filter^.Weights)-1 do begin
    Filter^.Weights[Tap]:=Filter^.Weights[Tap]/Sum;
+   Maximum:=max(Maximum,Filter^.Weights[Tap]);
+  end;
+
+ end;
+
+ if aTorchvisionUInt8 then begin
+
+  // Torchvision chooses one signed 16-bit coefficient precision for the entire axis.
+  Factor:=1;
+  while (Factor<(1 shl 22)) and ((Maximum*(Factor*2))<32767.5) do begin
+   Factor:=Factor*2;
+  end;
+
+  // Binary fractions keep the existing byte resampler's dot products exact.
+  for Index:=0 to high(result) do begin
+   Filter:=@result[Index];
+   for Tap:=0 to high(Filter^.Weights) do begin
+    Value:=Filter^.Weights[Tap]*Factor;
+    if Value<0.0 then begin
+     Value:=trunc(Value-0.5);
+    end else begin
+     Value:=trunc(Value+0.5);
+    end;
+    Filter^.Weights[Tap]:=Value/Factor;
+   end;
   end;
 
  end;
@@ -155,7 +186,8 @@ begin
  result:=aRows*aColumns;
 end;
 
-function PasLLMResizeRGB(const aImage:TPasLLMLanguageImage;const aWidth,aHeight:TPasLLMInt32):TPasLLMUInt8DynamicArray;
+function PasLLMResizeRGB(const aImage:TPasLLMLanguageImage;const aWidth,aHeight:TPasLLMInt32;
+                         const aTorchvisionUInt8:boolean):TPasLLMUInt8DynamicArray;
 var Horizontal:TPasLLMUInt8DynamicArray;
     XFilter,YFilter:TPasLLMQwenFilters;
     Row,Column,Channel,Tap,Base:TPasLLMInt32;
@@ -168,8 +200,8 @@ begin
   exit;
  end;
 
- XFilter:=Filters(aImage.Width,aWidth);
- YFilter:=Filters(aImage.Height,aHeight);
+ XFilter:=Filters(aImage.Width,aWidth,aTorchvisionUInt8);
+ YFilter:=Filters(aImage.Height,aHeight,aTorchvisionUInt8);
  SetLength(Horizontal,CheckedCount(aImage.Height,TPasLLMInt64(aWidth)*3));
  for Row:=0 to aImage.Height-1 do begin
   for Column:=0 to aWidth-1 do begin

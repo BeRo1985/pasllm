@@ -106,6 +106,7 @@ type TFileWeights=class(TPasLLMLanguageWeights)
       private
        fFile:TPasLLMLanguageFile;
        function Layout(const aName:string):TPasLLMGGUFLayout;
+       function FindHF(const aName:string):TPasLLMSafeTensorsTensor;
        function HF(const aName:string):TPasLLMSafeTensorsTensor;
        function SplitExperts(const aName:string;out aPrefix:string;out aGate:boolean;out aShape:TPasLLMSafeTensorsShape):boolean;
        function ReadHF(const aTensor:TPasLLMSafeTensorsTensor;const aFirst,aCount:Int64):TPasLLMFloatDynamicArray;
@@ -113,8 +114,10 @@ type TFileWeights=class(TPasLLMLanguageWeights)
                             const aFirst,aCount:Int64):TPasLLMFloatDynamicArray;
       protected
        function PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor; override;
+       function MappedBF16(const aName:string):pointer; override;
       public
        constructor CreateView(const aFile:TPasLLMLanguageFile);
+       procedure EnableMappedBF16; override;
        function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
                                 const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean; override;
        function Has(const aName:string):boolean; override;
@@ -559,12 +562,51 @@ begin
 
 end;
 
-function TFileWeights.HF(const aName:string):TPasLLMSafeTensorsTensor;
+function TFileWeights.FindHF(const aName:string):TPasLLMSafeTensorsTensor;
+const Prefix='model.language_model.';
 begin
  result:=fFile.fCheckpoint.Find(aName);
+ // Qwen3_5Model exports the bare language module without the generation wrapper's model prefix.
+ if (not assigned(result)) and (fFile.Architecture='qwen3_5') and (copy(aName,1,length(Prefix))=Prefix) then begin
+  result:=fFile.fCheckpoint.Find(copy(aName,length('model.')+1,length(aName)));
+ end;
+end;
+
+function TFileWeights.HF(const aName:string):TPasLLMSafeTensorsTensor;
+begin
+ result:=FindHF(aName);
  if not assigned(result) then begin
   raise EReadError.Create('Missing tensor '+aName);
  end;
+end;
+
+function TFileWeights.MappedBF16(const aName:string):pointer;
+var Source:TPasLLMSafeTensorsTensor;
+begin
+
+ result:=nil;
+ Source:=FindHF(aName);
+ if assigned(Source) and (Source.DataType=TPasLLMSafeTensorsDataType.BF16) and
+    (Source.CountElements=(Source.DataSize div SizeOf(TPasLLMUInt16))) and (not odd(Source.DataSize)) then begin
+  result:=Source.MappedData;
+ end;
+
+end;
+
+procedure TFileWeights.EnableMappedBF16;
+begin
+
+ if assigned(fFile.fCheckpoint) then begin
+  fFile.fLock.Acquire;
+  try
+   if fFile.fCheckpoint.MapReadOnly then begin
+    inherited EnableMappedBF16;
+   end;
+  finally
+   fFile.fLock.Release;
+  end;
+ end;
+
 end;
 
 // Keep the matrix in physical GGUF order. Permuting one vector costs a fraction of permuting its weights.
@@ -663,7 +705,7 @@ begin
  if fGGUF then begin
   result:=assigned(Layout(aName).Tensor);
  end else begin
-  result:=assigned(fFile.fCheckpoint.Find(aName)) or SplitExperts(aName,Prefix,Gate,Dims);
+  result:=assigned(FindHF(aName)) or SplitExperts(aName,Prefix,Gate,Dims);
  end;
 end;
 
@@ -680,7 +722,7 @@ begin
   end;
   result:=View.Dims;
  end else begin
-  Tensor:=fFile.fCheckpoint.Find(aName);
+  Tensor:=FindHF(aName);
   if assigned(Tensor) then begin
    result:=Tensor.Shape;
   end else if not SplitExperts(aName,Prefix,Gate,result) then begin
@@ -703,7 +745,7 @@ begin
   end;
   result:=View.Tensor.TypeName;
  end else begin
-  Tensor:=fFile.fCheckpoint.Find(aName);
+  Tensor:=FindHF(aName);
   if assigned(Tensor) then begin
    result:=Tensor.DataTypeName;
   end else if SplitExperts(aName,Prefix,Gate,Dims) then begin
@@ -927,7 +969,7 @@ begin
    end;
    result:=QwenSlice(View,aFirst,aCount);
   end else begin
-   Tensor:=fFile.fCheckpoint.Find(aName);
+   Tensor:=FindHF(aName);
    if assigned(Tensor) then begin
     result:=ReadHF(Tensor,aFirst,aCount);
    end else if SplitExperts(aName,Prefix,Gate,Dims) then begin

@@ -441,7 +441,7 @@ const PasLLMKernelAttentionmergeLines:array[0..29] of TPasLLMUTF8String=
        );
 
 // src/kernels/condproject.gusl
-const PasLLMKernelCondprojectLines:array[0..71] of TPasLLMUTF8String=
+const PasLLMKernelCondprojectLines:array[0..93] of TPasLLMUTF8String=
        (
         '// Token-major FP32 projection with contiguous reads from both the input and the weight rows.',
         'buffer readonly float tokens[];',
@@ -464,6 +464,28 @@ const PasLLMKernelCondprojectLines:array[0..71] of TPasLLMUTF8String=
         '    uint word = weights[index / 2u] >> ((index % 2u) * 16u);',
         '    return uintBitsToFloat(word << 16u);',
         '  }',
+        '',
+        '  if (format == 3u) {',
+        '    uint word = weights[index / 2u] >> ((index % 2u) * 16u);',
+        '    return unpackHalf2x16(word).x;',
+        '  }',
+        '',
+        '  // SD3''s bundled T5 uses unscaled E4M3FN, including subnormal values.',
+        '  if (format == 4u) {',
+        '    uint bits = (weights[index / 4u] >> ((index % 4u) * 8u)) & 255u;',
+        '    uint signBit = (bits & 128u) << 24u;',
+        '    uint exponent = (bits >> 3u) & 15u;',
+        '    uint fraction = bits & 7u;',
+        '',
+        '    if (exponent == 0u) {',
+        '      return uintBitsToFloat(signBit | floatBitsToUint(float(fraction) * 0.001953125));',
+        '    }',
+        '    if ((bits & 127u) == 127u) {',
+        '      return uintBitsToFloat(signBit | 0x7fc00000u);',
+        '    }',
+        '    return uintBitsToFloat(signBit | ((exponent + 120u) << 23u) | (fraction << 20u));',
+        '  }',
+        '',
         '  uint group = index / 32u;',
         '  uint offset = (group * 34u) + (index % 32u);',
         '  uint bits = (weights[offset / 4u] >> ((offset % 4u) * 8u)) & 255u;',

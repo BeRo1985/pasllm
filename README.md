@@ -4,7 +4,7 @@
 
 # PasLLM
 
-A high-performance Large Language Model inference engine written in pure Object Pascal.
+A local inference engine for language models, music and image generation, written in Object Pascal.
 
 ## Overview
 
@@ -17,6 +17,7 @@ Inference runs on the CPU, on a Vulkan compute device, or on an Apple GPU throug
 - **Pure Object Pascal** - No Python or external dependencies for inference
 - **Cross-Platform** - Compatible with Delphi ≥11.2 and FreePascal ≥3.3.1
 - **Multiple Architectures** - Support for Llama, Qwen, Phi, Gemma, Mixtral, and more
+- **Image generation and editing** - Generate images from text, edit a reference image, repaint a masked region or split an image into transparent layers. [Image CLI and Pascal API](#generate-and-edit-images)
 - **Advanced Quantization** - Custom Q4*NL formats (Q40NL, Q41NL, Q42NL, Q43NL) with superior tail reconstruction
 - **Optimized Performance** - Native Pascal implementation with platform-specific optimizations
 - **CLI and GUI** - Both command-line interface and visual applications (FMX, VCL, LCL)
@@ -68,6 +69,8 @@ These models load directly from Hugging Face SafeTensors directories or GGUF fil
 - **Ministral 3** - 3B Instruct 2512 (text and images)
 - **Liquid LFM3** - 1.7B (text)
 - **Gemma 4** - E4B-it (text, images and audio)
+
+`pasllmimage` and the Pascal image API render **Z-Image** (regular and Turbo), **Qwen-Image** (including Edit, Layered and 2.1), **FLUX.3** (Klein Base and Klein), **MOSS-Image** (Base and SFT) and **Stable Diffusion** (1.x, 2.x, XL, 3 and 3.5). [Checkpoint formats and inputs for each engine](#generate-and-edit-images)
 
 `pasllmmusic` and the Pascal music API render these models:
 
@@ -176,6 +179,93 @@ During single-token GPU decoding, eligible dense Q4_K and Q6_K GGUF matrices sta
 These sizes apply per inference instance. Activations, recurrent state, KV history, backend scratch buffers and the operating system's file cache use additional memory. The implementation issues the CPU and GPU projections in sequence. Use `--placement-stats` to print measured CPU/GPU projection counts, cache hits and retained bytes on exit. Throughput depends on storage, memory bandwidth, quantization and context length.
 
 For Pascal callers, set `BackendType`, `DeviceLayers`, `LanguagePlacement`, `ExpertCacheMiB` and `DenseCacheMiB` on `TPasLLM` before creating the inference instance. Use `Model.Tokenizer.EncodeChat(Messages)` with text and image content parts. Pass the token array and the ordered RGB8 images to `ForwardMultimodal(Tokens, Images, Position, NextPosition)`. It returns the logits for the next token. Continue with `Forward(Token, NextPosition, false)`. The expanded grid determines `NextPosition`. `LanguagePlacementStats` reports projection counts, cache hits and bytes for the instance.
+
+### Generate and edit images
+
+`pasllmimage` reads local model weights. The Free Pascal CLI accepts PNG or JPEG as input and writes
+PNG or RGBA PAM. On Linux, build it from the checkout root, then list the engines and options.
+
+```bash
+git submodule update --init --recursive
+bash -c 'source tests/common.sh && pasllm_build src/pasllmimage/pasllmimage.dpr bin/pasllmimage'
+./bin/pasllmimage --help
+```
+
+For a first image, point `--model` at the unpacked checkpoint, with its tokenizer, configuration and
+weight files in the original directory layout. This example uses regular Z-Image on Vulkan.
+Use `--device metal` on macOS or `--device cpu` for CPU inference (the default).
+
+```bash
+./bin/pasllmimage z-image --model /path/to/Z-Image --device vulkan \
+  --width 768 --height 512 --seed 42 --prompt "Three red apples on linen in soft window light" --output apples.png
+```
+
+Regular Z-Image defaults to 50 steps and guidance 4. For eight evaluations and guidance 0, select
+`z-image-turbo` and its matching checkpoint. Both accept `--steps` and `--guidance` and require pixel
+dimensions divisible by 16. On either GPU backend, `--cpu-text` and `--cpu-vae` let you move the
+text encoder and VAE to the CPU independently. The CLI reports component placement and progress on stderr.
+
+#### Image engines
+
+| CLI engine | Checkpoint and inputs |
+|---|---|
+| `z-image`, `z-image-turbo` | Regular and distilled Z-Image. Use the directory containing the tokenizer, text encoder, transformer and VAE. |
+| `qwen-image` | Original Qwen-Image and 2512. |
+| `qwen-image-edit`, `qwen-image-edit-plus` | Supply one `--reference` image for Edit, or repeat it for Edit-2509/2511. |
+| `qwen-image-layered` | Supply an RGBA `--reference` and the desired `--layers` count. Provide a caption with `--prompt` or let the model generate one in Chinese (default) or English (`--caption-language en`). An output of `layer.png` produces `layer-1.png`, `layer-2.png` and so on. |
+| `qwen-image-2.1` | Regular and Turbo. Both support transparency and multiple input images via repeated `--reference`. The checkpoint's published sigma schedule selects Turbo. Use `--upsampler DIR` with the matching text-to-image or editing prompt enhancer. Explicit dimensions override its suggested canvas. |
+| `flux3-klein-base`, `flux3-klein` | Undistilled and distilled FLUX.3. Use the BFL directory containing `model.safetensors`, `text_encoder/` and `ae.safetensors`, or point to its `variants/fp8r` or `variants/nvfp4` subdirectory. Accepts up to ten reference images, a BFL box list via `--boxes` and a separate PUP checkpoint via `--upsampler`. |
+| `moss-image` | MOSS-Image Base and SFT. Supply plain text or a compiled MOSS layout with `--prompt-file`. Pascal hosts can pass object and text boxes in pixel coordinates. |
+| `stable-diffusion`, `sdxl`, `sdxl-turbo` | Classic SD 1.x/2.x and SDXL. Supports source images, inpainting and LoRA. SDXL Base can pass its latents directly to `--refiner DIR`. To load an original single-file checkpoint use `--model FILE.safetensors --config DIR` with its Diffusers configuration and tokenizer files. A separate single-file refiner takes `--refiner FILE.safetensors --refiner-config DIR`. |
+| `sd-x4` | Stable Diffusion 4× upscaler. Supply the low-resolution image via `--source`. `--noise-level` sets its conditioning noise (default 20). |
+| `sd3-medium`, `sd3.5-medium`, `sd3.5-large`, `sd3.5-large-turbo` | SD3/3.5 with both CLIP towers and T5. For a Stability single-file release use `--model FILE.safetensors --config DIR`. PasLLM reads any embedded text encoders from the file and loads the other encoders from their Diffusers subdirectories. SD3.5 Large accepts a Canny, depth or blur ControlNet as a Diffusers directory or standalone SafeTensors file via `--controlnet`, with a prepared map supplied via `--control-image FILE`. |
+
+#### Edit an image or extract layers
+
+To repaint part of a photo with SDXL, supply a black-and-white mask the same size as the photo.
+White selects the area to repaint. Pixels under black retain their original RGBA values.
+
+```bash
+./bin/pasllmimage sdxl --model /path/to/stable-diffusion-xl-base-1.0 --device vulkan \
+  --source photo.png --mask mask.png --strength 0.8 --prompt "A red apple on a linen cloth" --output edit.png
+```
+
+To separate the generated still life into three transparent layers, pass it to Qwen-Image-Layered as a
+reference. This writes `apples-layer-1.png`, `apples-layer-2.png` and `apples-layer-3.png`.
+
+```bash
+./bin/pasllmimage qwen-image-layered --model /path/to/Qwen-Image-Layered --device vulkan \
+  --reference apples.png --prompt "Three red apples on a linen cloth" --layers 3 --output apples-layer.png
+```
+
+#### Pascal host API
+
+Add `PasLLM.Image` and `PasLLM.Image.Generation` to the host's `uses` clause. This function takes
+the host's execution settings and returns one image from a local SDXL Base checkpoint.
+
+```pascal
+function RenderCover(const aDirectory:string;const aExecution:TPasLLMImageExecution):TPasLLMImagePixels;
+var Request:TPasLLMImageRequest;
+    Images:TPasLLMImageLayers;
+begin
+
+ Request:=TPasLLMImageRequest.Defaults(TPasLLMImageModel.SDXL);
+ Request.Directory:=aDirectory;
+ Request.Prompt:='Three red apples on linen in soft window light';
+ Request.Seed:=42;
+
+ Images:=PasLLMGenerateImage(Request,aExecution);
+ result:=Images[0];
+
+end;
+```
+
+Each image contains `Width`, `Height` and a top-to-bottom `RGBA` byte array with straight alpha.
+For Qwen-Image-Layered, keep the full array returned by `PasLLMGenerateImage`.
+The host owns the worker pool and GPU backends in `TPasLLMImageExecution`. A `nil` backend selects
+the CPU for that component. Return `false` from the optional `Progress` callback to cancel generation.
+For comparisons with another renderer, set `InitialNoise` or pass `--noise` with a SafeTensors file
+containing the interleaved height × width × channels tensor `noise`.
 
 ### Generate music with ACE-Step
 
@@ -302,6 +392,7 @@ src/
   ├── PasLLM.pas              # Core inference engine
   ├── PasLLMChatControl.pas   # Chat interface control
   ├── pasllmcli/              # Command-line interface
+  ├── pasllmimage/            # Image generation and editing CLI
   ├── pasllmappfmx/           # FireMonkey GUI app
   ├── pasllmappvcl/           # VCL GUI app
   └── pasllmapplcl/           # Lazarus LCL GUI app

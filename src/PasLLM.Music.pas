@@ -74,7 +74,19 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
                         ACEStepXLTurbo);
      TPasLLMMusicBackend=(CPU,Vulkan);
      TPasLLMMusicPlan=(Automatic,Off,Melody,Full);
-     TPasLLMMusicFeature=(Lyrics,Duration,AutomaticEnd,Melody,Chords,ABC,TempoChanges,AudioInpainting,Drums,GuidanceScale);
+     // What an ACE-Step song is made from: text alone, or a source song of which a range is generated anew
+     // (Repaint), which is played anew after the caption (Cover), over which one instrument is added as a layer of
+     // its own (Lego), out of which one instrument is taken (Extract), or to which the instruments it lacks are added
+     // (Complete).
+     TPasLLMMusicTask=(TextToMusic,Repaint,Cover,Lego,Extract,Complete);
+     // How a repainted range meets the source around it, the repaint modes of the model: the source injected for
+     // half of the steps with half of the crossfades, for all of them with full crossfades, or not at all.
+     TPasLLMMusicSeam=(Balanced,Conservative,Aggressive);
+     // Names of instrument tracks, those of PasLLMMusicTrackNames.
+     TPasLLMMusicTracks=array of TPasLLMUTF8String;
+     // The tasks on a source song come behind the older features so that their values stay as they were.
+     TPasLLMMusicFeature=(Lyrics,Duration,AutomaticEnd,Melody,Chords,ABC,TempoChanges,AudioInpainting,Drums,GuidanceScale,
+                          Repaint,Cover,Lego,Extract,Complete);
      TPasLLMMusicFeatures=set of TPasLLMMusicFeature;
      TPasLLMMusicStage=(Preparation,Duration,Conditioning,Score,Tokens,Diffusion,Decoding,AudioFrames,LoadingWeights,Prompt);
 
@@ -120,15 +132,70 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
       // The folder of the 5-Hz language model under the checkpoints which writes the audio codes of an ACE-Step song
       // planned with Plan Full; empty takes the smallest one found.
       LanguageModel:string;
+      // Whether the times of the lyrics are wanted with the song: only ACE-Step Turbo gives them, from the
+      // cross-attention of its decoder.
+      LyricTimes:boolean;
+      // The task of an ACE-Step song and its source at 48 kHz, channel-major like TPasLLMMusicAudio; the source sets
+      // the length of the song, a repainted range behind its end extends it with silence. The language model does not
+      // plan songs with a source.
+      Task:TPasLLMMusicTask;
+      Source:TPasLLMFloatDynamicArray;
+      SourceChannels:TPasLLMInt32;
+      // The range of Repaint and Lego in seconds; an end not behind the start means the end of the source.
+      RepaintStart:TPasLLMDouble;
+      RepaintEnd:TPasLLMDouble;
+      Seam:TPasLLMMusicSeam;
+      // The share of the steps of a Cover that follow the source, zero for the model's default of all of them
+      // (audio_cover_strength), and how close to the source it starts, zero for pure noise (cover_noise_strength).
+      CoverStrength:TPasLLMFloat;
+      CoverNoiseStrength:TPasLLMFloat;
+      // The instrument of Lego and Extract, the instruments of Complete, from PasLLMMusicTrackNames; none for the
+      // instructions of the model without a track.
+      Tracks:TPasLLMMusicTracks;
      end;
 
-     // Channel-major float samples. Channel N starts at N * FrameCount.
+     // A token or a line of the lyrics with the times in seconds where it begins and ends in the song.
+     TPasLLMMusicLyricStamp=record
+      Text:TPasLLMUTF8String;
+      StartTime:TPasLLMDouble;
+      EndTime:TPasLLMDouble;
+     end;
+     PPasLLMMusicLyricStamp=^TPasLLMMusicLyricStamp;
+
+     // Timestamps of the lyrics in their order.
+     TPasLLMMusicLyricStamps=array of TPasLLMMusicLyricStamp;
+
+     // Channel-major float samples. Channel N starts at N * FrameCount. The times of the tokens and of the lines of
+     // the lyrics where the request asked for them, empty otherwise, with the score of their alignment from 0 to 1 as
+     // the model's scorer computes it: low where the song does not sing its lyrics and the times say nothing, zero
+     // without times.
      TPasLLMMusicAudio=record
       Samples:TPasLLMFloatDynamicArray;
       SampleRate:TPasLLMInt32;
       Channels:TPasLLMInt32;
+      LyricTokens:TPasLLMMusicLyricStamps;
+      LyricLines:TPasLLMMusicLyricStamps;
+      LyricScore:TPasLLMDouble;
       function FrameCount:TPasLLMSizeInt;
      end;
+
+// The instrument tracks ACE-Step knows for Lego, Extract and Complete, as its instructions name them in lower case.
+const PasLLMMusicTrackCount=12;
+      PasLLMMusicTrackNames:array[0..PasLLMMusicTrackCount-1] of string=
+       (
+        'woodwinds',
+        'brass',
+        'fx',
+        'synth',
+        'strings',
+        'percussion',
+        'keyboard',
+        'guitar',
+        'bass',
+        'drums',
+        'backing_vocals',
+        'vocals'
+       );
 
 function PasLLMMusicFeatures(const aModel:TPasLLMMusicModel):TPasLLMMusicFeatures;
 function PasLLMGenerateMusic(const aRequest:TPasLLMMusicRequest;const aSettings:TPasLLMMusicSettings):TPasLLMMusicAudio;
@@ -139,6 +206,7 @@ implementation
 uses Math,Generics.Collections,PasMP,PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Backend.Vulkan,
      PasLLM.Arch.ACEStep.Condition,PasLLM.Arch.ACEStep.Condition.Layers,PasLLM.Arch.ACEStep.Condition.GPU,
      PasLLM.Arch.ACEStep.LM,PasLLM.Arch.ACEStep.LM.Grammar,PasLLM.Arch.ACEStep.DiT,PasLLM.Arch.ACEStep.Turbo.Sampler,
+     PasLLM.Arch.ACEStep.Alignment,
      PasLLM.Arch.ACEStep.VAE,PasLLM.Arch.ACEStep.VAE.Layers,PasLLM.Arch.ACEStep.VAE.GPU,
      PasLLM.Arch.YuE2,PasLLM.Arch.YuE2.VAE,PasLLM.Music.Input,PasLLM.SafeTensors,
      PasLLM.Arch.HeartMuLa,PasLLM.Arch.MuLaCover.Symbolic,PasLLM.Arch.HeartCodec.Flow,
@@ -225,6 +293,15 @@ begin
  // The undistilled XL checkpoints sample with classifier-free guidance.
  if aModel in [TPasLLMMusicModel.ACEStepXLBase,TPasLLMMusicModel.ACEStepXLSFT] then begin
   result:=result+[TPasLLMMusicFeature.GuidanceScale];
+ end;
+
+ // Every ACE-Step checkpoint repaints and covers a source song; only the base model was trained for layers,
+ // extraction and completion.
+ if aModel in ACEStepModels then begin
+  result:=result+[TPasLLMMusicFeature.Repaint,TPasLLMMusicFeature.Cover];
+ end;
+ if aModel=TPasLLMMusicModel.ACEStepXLBase then begin
+  result:=result+[TPasLLMMusicFeature.Lego,TPasLLMMusicFeature.Extract,TPasLLMMusicFeature.Complete];
  end;
 
  if aModel=TPasLLMMusicModel.YuE2 then begin
@@ -500,6 +577,99 @@ begin
 
 end;
 
+// The samples per channel of the source of a task, a repainted range behind its end included.
+function TaskSamples(const aRequest:TPasLLMMusicRequest):TPasLLMInt64;
+begin
+ result:=length(aRequest.Source) div aRequest.SourceChannels;
+ if aRequest.Task in [TPasLLMMusicTask.Repaint,TPasLLMMusicTask.Lego] then begin
+  result:=max(result,TPasLLMInt64(ceil(aRequest.RepaintEnd*PasLLMVAEAudioRate)));
+ end;
+end;
+
+// Check a task on a source song and settle its values: a model trained for the task, one or two whole channels of
+// source, a range from the start of the source on whose end defaults to the end of the source, strengths from nought
+// to one, known instrument names. The length of the song is that of the source, and the language model plans none of
+// it.
+procedure PrepareTask(var aRequest:TPasLLMMusicRequest);
+// The feature that stands for each task.
+const TaskFeatures:array[TPasLLMMusicTask] of TPasLLMMusicFeature=
+       (
+        TPasLLMMusicFeature.Duration,
+        TPasLLMMusicFeature.Repaint,
+        TPasLLMMusicFeature.Cover,
+        TPasLLMMusicFeature.Lego,
+        TPasLLMMusicFeature.Extract,
+        TPasLLMMusicFeature.Complete
+       );
+      // The longest song ACE-Step makes, in seconds.
+      LongestSeconds=600;
+var Frames:TPasLLMInt64;
+    Index,Name:TPasLLMInt32;
+    Known:boolean;
+begin
+
+ if not (TaskFeatures[aRequest.Task] in PasLLMMusicFeatures(aRequest.Model)) then begin
+  raise EArgumentException.Create('This music model is not trained for the task');
+ end;
+
+ if ((aRequest.SourceChannels<1) or (aRequest.SourceChannels>2)) or (length(aRequest.Source)=0) or
+    ((length(aRequest.Source) mod aRequest.SourceChannels)<>0) then begin
+  raise EArgumentException.Create('Expected a source of one or two whole channels');
+ end;
+ Frames:=length(aRequest.Source) div aRequest.SourceChannels;
+
+ // The range of Repaint and Lego, from the start of the source on.
+ if aRequest.Task in [TPasLLMMusicTask.Repaint,TPasLLMMusicTask.Lego] then begin
+  if not ((aRequest.RepaintStart>=0) and (aRequest.RepaintStart<=LongestSeconds) and
+          (aRequest.RepaintEnd>=-LongestSeconds) and (aRequest.RepaintEnd<=LongestSeconds)) then begin
+   raise EArgumentException.Create('Expected a range within the source, from its start on');
+  end;
+  if aRequest.RepaintEnd<=aRequest.RepaintStart then begin
+   aRequest.RepaintEnd:=Frames/PasLLMVAEAudioRate;
+  end;
+  if aRequest.RepaintEnd<=aRequest.RepaintStart then begin
+   raise EArgumentException.Create('The range begins behind the end of the source');
+  end;
+ end;
+
+ // The strengths of a cover, the full one where none is given.
+ if aRequest.CoverStrength=0.0 then begin
+  aRequest.CoverStrength:=1.0;
+ end;
+ if (not ((aRequest.CoverStrength>=0.0) and (aRequest.CoverStrength<=1.0))) or
+    (not ((aRequest.CoverNoiseStrength>=0.0) and (aRequest.CoverNoiseStrength<=1.0))) then begin
+  raise EArgumentException.Create('Cover strengths lie between 0 and 1');
+ end;
+
+ // The instruments, by the names the model knows: one for Lego and Extract, any for Complete, none for the others.
+ if (aRequest.Task in [TPasLLMMusicTask.Repaint,TPasLLMMusicTask.Cover]) and (length(aRequest.Tracks)>0) then begin
+  raise EArgumentException.Create('Only Lego, Extract and Complete take instrument tracks');
+ end;
+ if (aRequest.Task in [TPasLLMMusicTask.Lego,TPasLLMMusicTask.Extract]) and (length(aRequest.Tracks)>1) then begin
+  raise EArgumentException.Create('Lego and Extract take one instrument track');
+ end;
+ for Index:=0 to length(aRequest.Tracks)-1 do begin
+  Known:=false;
+  for Name:=0 to PasLLMMusicTrackCount-1 do begin
+   if LowerCase(string(aRequest.Tracks[Index]))=PasLLMMusicTrackNames[Name] then begin
+    Known:=true;
+   end;
+  end;
+  if not Known then begin
+   raise EArgumentException.Create('Unknown instrument track '+string(aRequest.Tracks[Index]));
+  end;
+ end;
+
+ // The length of the song in whole seconds as its metas say it, and no plan.
+ Frames:=TaskSamples(aRequest);
+ if Frames>(TPasLLMInt64(LongestSeconds)*PasLLMVAEAudioRate) then begin
+  raise EArgumentException.Create('The source is longer than ten minutes');
+ end;
+ aRequest.Seconds:=TPasLLMInt32(max(TPasLLMInt64(1),Frames div PasLLMVAEAudioRate));
+ aRequest.Plan:=TPasLLMMusicPlan.Off;
+
+end;
+
 // Resolve score ownership and validate requested controls before any weights are opened.
 procedure Prepare(var aRequest:TPasLLMMusicRequest);
 var HasScore:boolean;
@@ -555,9 +725,16 @@ begin
    end;
   end;
 
+  // A task on a source song: a model trained for it, one or two whole channels of source, a range from the start of
+  // the source on, strengths from nought to one and known instrument names; its length is that of the source, and
+  // the language model plans none of it.
+  if aRequest.Task<>TPasLLMMusicTask.TextToMusic then begin
+   PrepareTask(aRequest);
+  end;
+
  end else if (((aRequest.KeyScale<>'') or (aRequest.TimeSignature<>0)) or ((length(aRequest.Timbre)>0) or (aRequest.Adapter<>''))) or
-             (aRequest.LanguageModel<>'') then begin
-  raise EArgumentException.Create('Key, meter, timbre reference, style adapter and language model require ACE-Step');
+             (aRequest.LanguageModel<>'') or (aRequest.Task<>TPasLLMMusicTask.TextToMusic) then begin
+  raise EArgumentException.Create('Key, meter, timbre reference, style adapter, language model and tasks on a source require ACE-Step');
  end;
 
  if aRequest.Model<>TPasLLMMusicModel.MuLaCover then begin
@@ -1120,7 +1297,20 @@ begin
 end;
 
 // Run the selected ACE-Step model and return its channel-major audio.
-function RenderACEStep(const aOptions:TPasLLMMusicRequest;const aProgress:TPasLLMMusicRender):TPasLLMFloatDynamicArray;
+// The stamps of a lyric alignment as the music API gives them.
+function MusicLyricStamps(const aStamps:TPasLLMLyricStamps):TPasLLMMusicLyricStamps;
+var Index:TPasLLMInt32;
+begin
+ SetLength(result,length(aStamps));
+ for Index:=0 to length(aStamps)-1 do begin
+  result[Index].Text:=aStamps[Index].Text;
+  result[Index].StartTime:=aStamps[Index].StartTime;
+  result[Index].EndTime:=aStamps[Index].EndTime;
+ end;
+end;
+
+function RenderACEStep(const aOptions:TPasLLMMusicRequest;const aProgress:TPasLLMMusicRender;
+                       out aLyricTokens,aLyricLines:TPasLLMMusicLyricStamps;out aLyricScore:TPasLLMDouble):TPasLLMFloatDynamicArray;
 // Latent frames per second of waveform audio.
 const FramesPerSecond=PasLLMVAEAudioRate div PasLLMVAESamplesPerFrame;
       TimbreFrames=30*FramesPerSecond;
@@ -1143,6 +1333,21 @@ var Pool:TPasMP;
     References:TPasLLMFloatDynamicArrayDynamicArray;
     Seconds,Frames:TPasLLMInt32;
     State:TPasLLMUInt64;
+    Alignment:TPasLLMLyricAlignment;
+    Times:TPasLLMLyricResult;
+    // The source of a task as latents and as planar stereo waveform, its range to repaint as a mask of frames
+    // from First to Last, and the condition of a cover without cover.
+    Clean,Wave:TPasLLMFloatDynamicArray;
+    RepaintMask:TPasLLMInt32DynamicArray;
+    First,Last,Row,FadeSamples:TPasLLMInt32;
+    Plain:TPasLLMCondOutput;
+    PlainCondition:PPasLLMCondOutput;
+    PlainIDs:TPasLLMInt32DynamicArray;
+    HasPlain:boolean;
+    // The decoded song cut to the length of its source.
+    Trimmed:TPasLLMFloatDynamicArray;
+    SongSamples,DecodedSamples:TPasLLMInt64;
+    Channel:TPasLLMInt32;
 
 {// Resolve the requested checkpoint under the model directory.
  function Checkpoint(const aRelativePath:string):string;
@@ -1435,7 +1640,95 @@ var Pool:TPasMP;
 
  end;
 
+ // The instruction of a task as the model was trained on it, with the names of its instrument tracks, as the API
+ // server of the original words it (TASK_INSTRUCTIONS).
+ function TaskInstruction(const aTask:TPasLLMMusicTask):TPasLLMUTF8String;
+ var Names:array of string;
+     Index:TPasLLMInt32;
+ begin
+  SetLength(Names,length(aOptions.Tracks));
+  for Index:=0 to length(Names)-1 do begin
+   Names[Index]:=LowerCase(string(aOptions.Tracks[Index]));
+  end;
+  result:=TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Text2Music,[]);
+  case aTask of
+   TPasLLMMusicTask.TextToMusic:begin
+   end;
+   TPasLLMMusicTask.Repaint:begin
+    result:='Repaint the mask area based on the given conditions:';
+   end;
+   TPasLLMMusicTask.Cover:begin
+    result:='Generate audio semantic tokens based on the given conditions:';
+   end;
+   TPasLLMMusicTask.Lego:begin
+    result:=TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Lego,Names);
+   end;
+   TPasLLMMusicTask.Extract:begin
+    result:=TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Extract,Names);
+   end;
+   TPasLLMMusicTask.Complete:begin
+    result:=TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Complete,Names);
+   end;
+  end;
+ end;
+
+ // The caption prompt of the DiT: an instruction, the caption and the metas.
+ function CaptionPrompt(const aInstruction:TPasLLMUTF8String):TPasLLMUTF8String;
+ begin
+  result:=((((((((((((((((((((('# Instruction'+#10)+aInstruction)+#10#10)+
+          '# Caption')+#10)+aOptions.Caption)+#10#10)+'# Metas')+#10)+'- bpm: ')+BPMText)+#10)+
+          '- timesignature: ')+MeterText)+#10)+'- keyscale: ')+KeyText)+#10)+'- duration: ')+IntToStr(Seconds))+' seconds')+#10;
+ end;
+
+ // The source of a task as planar stereo, a mono source in both channels, filled up with silence to whole latent
+ // frames, a repainted range behind its end included.
+ function SourceWave:TPasLLMFloatDynamicArray;
+ var Samples,Total,Index:TPasLLMInt64;
+     Channel:TPasLLMInt32;
+ begin
+  Samples:=length(aOptions.Source) div aOptions.SourceChannels;
+  Total:=TPasLLMInt64(Frames)*PasLLMVAESamplesPerFrame;
+  result:=nil;
+  SetLength(result,2*Total);
+  for Channel:=0 to 1 do begin
+   for Index:=0 to min(Samples,Total)-1 do begin
+    result[(Channel*Total)+Index]:=aOptions.Source[(min(Channel,aOptions.SourceChannels-1)*Samples)+Index];
+   end;
+  end;
+ end;
+
+ // The latents of the source wave, contiguous channels per frame, Frames of them, sampled from the encoder with the
+ // seed as the original samples its latent distribution.
+ function SourceLatents(const aWave:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+ var Model:TPasLLMACEStepVAE;
+     Latent:TPasLLMFloatDynamicArray;
+     Rows,Frame,Column:TPasLLMInt32;
+ begin
+  aProgress.Notify(TPasLLMMusicStage.Conditioning,'Encoding the source');
+  Model:=CreateVAE;
+  try
+   Latent:=Model.Encode(aWave,aOptions.Seed);
+  finally
+   FreeAndNil(Model);
+  end;
+  Rows:=length(Latent) div PasLLMVAELatentChannels;
+  if Rows<Frames then begin
+   raise EArgumentException.Create('The source gave fewer latent frames than its length');
+  end;
+  SetLength(result,Frames*PasLLMVAELatentChannels);
+  for Frame:=0 to Frames-1 do begin
+   for Column:=0 to PasLLMVAELatentChannels-1 do begin
+    result[(Frame*PasLLMVAELatentChannels)+Column]:=Latent[(Column*Rows)+Frame];
+   end;
+  end;
+ end;
+
 begin
+
+ // No times of the lyrics unless they are asked for and found.
+ aLyricTokens:=nil;
+ aLyricLines:=nil;
+ aLyricScore:=0.0;
 
  // The shared checkpoint loader accepts a directory with either one weights file or a shard index.
  Root:=aProgress.fSettings.Checkpoints;
@@ -1469,6 +1762,11 @@ begin
   // Predict once before allocating audio tensors or conditioning the diffusion model.
   Seconds:=ResolveDuration;
   Frames:=Seconds*FramesPerSecond;
+
+  // A task on a source takes the whole latent frames of the source, a repainted range behind its end included.
+  if aOptions.Task<>TPasLLMMusicTask.TextToMusic then begin
+   Frames:=TPasLLMInt32((TaskSamples(aOptions)+(PasLLMVAESamplesPerFrame-1)) div PasLLMVAESamplesPerFrame);
+  end;
   BPMText:='N/A';
   if aOptions.BPM>0 then begin
    BPMText:=IntToStr(aOptions.BPM);
@@ -1493,15 +1791,20 @@ begin
 { Caption:=((((((((((((((((((('# Instruction'+#10)+TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Text2Music,[]))+#10#10)+
            '# Caption')+#10)+aOptions.Caption)+#10#10)+'# Metas')+#10)+'- bpm: ')+BPMText)+#10)+
            '- timesignature: N/A')+#10)+'- keyscale: N/A')+#10)+'- duration: ')+IntToStr(Seconds))+' seconds')+#10;}
-  Caption:=((((((((((((((((((((('# Instruction'+#10)+TPasLLMACEStepDiT.Instruction(TPasLLMACEStepTask.Text2Music,[]))+#10#10)+
-           '# Caption')+#10)+aOptions.Caption)+#10#10)+'# Metas')+#10)+'- bpm: ')+BPMText)+#10)+
-           '- timesignature: ')+MeterText)+#10)+'- keyscale: ')+KeyText)+#10)+'- duration: ')+IntToStr(Seconds))+' seconds')+#10;
+  Caption:=CaptionPrompt(TaskInstruction(aOptions.Task));
   Lyrics:=((((('# Languages'+#10)+aOptions.VocalLanguage)+#10#10)+'# Lyric')+#10)+aOptions.Lyrics;
   Vocabulary:=TPasLLMBPEVocabulary.Create(Checkpoint('Qwen3-Embedding-0.6B','tokenizer.json'),151669);
+
+  // A cover that lets go of its source before the end takes the prompt of the song without cover from there on.
+  HasPlain:=(aOptions.Task=TPasLLMMusicTask.Cover) and (aOptions.CoverStrength<1.0);
 
   try
    CaptionIDs:=MusicTokens(Vocabulary,Caption,256,true);
    LyricIDs:=MusicTokens(Vocabulary,Lyrics,2048,false);
+   PlainIDs:=nil;
+   if HasPlain then begin
+    PlainIDs:=MusicTokens(Vocabulary,CaptionPrompt(TaskInstruction(TPasLLMMusicTask.TextToMusic)),256,true);
+   end;
   finally
    FreeAndNil(Vocabulary);
   end;
@@ -1521,6 +1824,30 @@ begin
    Latents:=nil;
   end;
 
+  // The source of a task: its latents as the clean source, the acoustic source the same but silent within the range
+  // of a repaint, the range as a mask of frames; Lego keeps the source within its range as its context.
+  Clean:=nil;
+  Wave:=nil;
+  RepaintMask:=nil;
+  First:=0;
+  Last:=-1;
+  if aOptions.Task<>TPasLLMMusicTask.TextToMusic then begin
+   Wave:=SourceWave;
+   Clean:=SourceLatents(Wave);
+   Source:=copy(Clean);
+   if aOptions.Task in [TPasLLMMusicTask.Repaint,TPasLLMMusicTask.Lego] then begin
+    First:=max(0,min(trunc((aOptions.RepaintStart*PasLLMVAEAudioRate)/PasLLMVAESamplesPerFrame),Frames-1));
+    Last:=max(First+1,min(trunc((aOptions.RepaintEnd*PasLLMVAEAudioRate)/PasLLMVAESamplesPerFrame),Frames))-1;
+    SetLength(RepaintMask,Frames);
+    for Row:=0 to Frames-1 do begin
+     RepaintMask[Row]:=ord((Row>=First) and (Row<=Last));
+     if (RepaintMask[Row]<>0) and (aOptions.Task=TPasLLMMusicTask.Repaint) then begin
+      Move(Silence[Row*PasLLMVAELatentChannels],Source[Row*PasLLMVAELatentChannels],PasLLMVAELatentChannels*SizeOf(TPasLLMFloat));
+     end;
+    end;
+   end;
+  end;
+
   SetLength(Noise,length(Source));
   State:=aOptions.Seed;
   PasLLMFillNormalNoise(Noise,State);
@@ -1531,6 +1858,10 @@ begin
 
   try
    Condition:=Encoder.Encode(CaptionIDs,Ones(length(CaptionIDs)),LyricIDs,Ones(length(LyricIDs)),References);
+   Plain:=Default(TPasLLMCondOutput);
+   if HasPlain then begin
+    Plain:=Encoder.Encode(PlainIDs,Ones(length(PlainIDs)),LyricIDs,Ones(length(LyricIDs)),References);
+   end;
   finally
    FreeAndNil(Encoder);
   end;
@@ -1564,11 +1895,66 @@ begin
     Sampling.GuidanceScale:=aOptions.GuidanceScale;
    end;
 
+   // The task: a cover with its strengths; the seam of a repaint or a layer as the repaint modes of the model set
+   // it, the balanced one at the strength of one half.
+   Sampling.Cover:=aOptions.Task=TPasLLMMusicTask.Cover;
+   Sampling.CoverStrength:=aOptions.CoverStrength;
+   Sampling.CoverNoise:=aOptions.CoverNoiseStrength;
+   FadeSamples:=0;
+   if length(RepaintMask)>0 then begin
+    case aOptions.Seam of
+     TPasLLMMusicSeam.Conservative:begin
+      Sampling.RepaintInjection:=1.0;
+      Sampling.RepaintFadeFrames:=25;
+      FadeSamples:=2400;
+     end;
+     TPasLLMMusicSeam.Aggressive:begin
+      Sampling.RepaintInjection:=0.0;
+      Sampling.RepaintFadeFrames:=0;
+     end;
+     TPasLLMMusicSeam.Balanced:begin
+      Sampling.RepaintInjection:=0.5;
+      Sampling.RepaintFadeFrames:=12;
+      FadeSamples:=1200;
+     end;
+    end;
+   end;
+
    // Report the effective sampler configuration before the first step.
    aProgress.Notify(TPasLLMMusicStage.Diffusion,Format('Generating %d s with %s (%d steps)',[Seconds,ModelDirectory,Sampling.Steps]));
    DiT.OnProgress:=aProgress.Completed;
 {  Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling);}
-   Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling,nil,nil,nil,Codes);
+{  Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling,nil,nil,nil,Codes);}
+   PlainCondition:=nil;
+   if HasPlain then begin
+    PlainCondition:=@Plain;
+   end;
+   Latents:=DiT.Generate(Condition,Source,Silence,Noise,Ones(length(Source)),Sampling,Clean,RepaintMask,nil,Codes,PlainCondition);
+
+   // The times of the lyrics where the host asks for them: the last step replayed with the same conditions and its
+   // cross-attention traced to the tokens. Only the heads of the Turbo decoder are known; a song whose lyrics cannot
+   // be timed comes without times.
+   if aOptions.LyricTimes and (aOptions.Model=TPasLLMMusicModel.ACEStepTurbo) and (Trim(aOptions.Lyrics)<>'') then begin
+    aProgress.Notify(TPasLLMMusicStage.Diffusion,'Timing the lyrics');
+    Vocabulary:=TPasLLMBPEVocabulary.Create(Checkpoint('Qwen3-Embedding-0.6B','tokenizer.json'),151669);
+    Alignment:=TPasLLMLyricAlignment.Create;
+    try
+     try
+      Times:=Alignment.Align(DiT,Latents,Noise,Condition.HiddenStates,DiT.LastContext,Condition.AttentionMask,LyricIDs,
+                             aOptions.VocalLanguage,Vocabulary.Text,Seconds,Sampling.Steps);
+      aLyricTokens:=MusicLyricStamps(Times.Tokens);
+      aLyricLines:=MusicLyricStamps(Times.Sentences);
+      aLyricScore:=Times.Score;
+     except
+      on Error:EArgumentException do begin
+       aProgress.Notify(TPasLLMMusicStage.Diffusion,'The lyrics could not be timed: '+Error.Message);
+      end;
+     end;
+    finally
+     FreeAndNil(Alignment);
+     FreeAndNil(Vocabulary);
+    end;
+   end;
 
   finally
    FreeAndNil(DiT);
@@ -1589,6 +1975,25 @@ begin
    result:=TPasLLMACEStepDiT.Decode(VAE,Latents);
   finally
    FreeAndNil(VAE);
+  end;
+
+  // The source around a repainted range as it was, crossfaded into the range as the seam asks.
+  if (length(RepaintMask)>0) and (FadeSamples>0) then begin
+   result:=TurboSplice(result,Wave,First*PasLLMVAESamplesPerFrame,(Last+1)*PasLLMVAESamplesPerFrame,FadeSamples);
+  end;
+
+  // A song on a source as long as its source, a repainted range behind its end included.
+  if aOptions.Task<>TPasLLMMusicTask.TextToMusic then begin
+   SongSamples:=TaskSamples(aOptions);
+   DecodedSamples:=length(result) div 2;
+   if SongSamples<DecodedSamples then begin
+    Trimmed:=nil;
+    SetLength(Trimmed,2*SongSamples);
+    for Channel:=0 to 1 do begin
+     Move(result[Channel*DecodedSamples],Trimmed[Channel*SongSamples],SongSamples*SizeOf(TPasLLMFloat));
+    end;
+    result:=Trimmed;
+   end;
   end;
 
  finally
@@ -1614,6 +2019,9 @@ begin
   Render.Notify(TPasLLMMusicStage.Preparation,'');
 
   result.SampleRate:=PasLLMVAEAudioRate;
+  result.LyricTokens:=nil;
+  result.LyricLines:=nil;
+  result.LyricScore:=0.0;
   if Request.Model=TPasLLMMusicModel.StableAudio3SmallMusic then begin
    Samples:=RenderStableAudio3(Request,Render);
    result.SampleRate:=StableAudio3SampleRate;
@@ -1625,7 +2033,7 @@ begin
   end else if Request.Model in [TPasLLMMusicModel.HeartMuLa,TPasLLMMusicModel.MuLaCover] then begin
    Samples:=RenderHeart(Request,Render);
   end else begin
-   Samples:=RenderACEStep(Request,Render);
+   Samples:=RenderACEStep(Request,Render,result.LyricTokens,result.LyricLines,result.LyricScore);
   end;
 
   Render.CheckCancelled;

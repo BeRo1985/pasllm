@@ -118,6 +118,8 @@ type EPasLLMSafeTensors=class(Exception);
        procedure ReadData(const aDestination:Pointer);
        // Reads aCount elements from element aFirst on in their stored format.
        procedure ReadRawData(const aFirst,aCount:TPasLLMInt64;const aDestination:Pointer);
+       // A read-only view valid until the checkpoint closes, or nil for streamed tensors.
+       function MappedData:pointer;
        function ReadAsFloats:TPasLLMFloatDynamicArray; overload;
        function ReadAsFloats(const aFirst,aCount:TPasLLMInt64):TPasLLMFloatDynamicArray; overload;
       public
@@ -139,6 +141,8 @@ type EPasLLMSafeTensors=class(Exception);
        fFileName:TPasLLMUTF8String; // File name, if loaded from a file
        fStream:TStream; // Stream the tensor data is read from
        fOwnsStream:Boolean; // True if the stream is freed together with the container
+       fMappedFile:pointer;
+       fMappedSize:TPasLLMSizeInt;
        fDataStart:TPasLLMInt64; // Position of the data section in the stream
        fMetaData:TPasJSONItemObject; // The __metadata__ object, never nil
        fTensors:TPasLLMSafeTensorsTensors; // Tensors in header order
@@ -180,12 +184,14 @@ type EPasLLMSafeTensors=class(Exception);
       public
        constructor Create(const aPath:string);
        destructor Destroy; override;
+       // Call before sharing a checkpoint. Callers can still stream every shard if mapping is unavailable.
+       function MapReadOnly:boolean;
        function Find(const aName:string):TPasLLMSafeTensorsTensor;
      end;
 
 implementation
 
-uses Math;
+uses {$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}BaseUnix,{$ifend}Math;
 
 const DataTypeNames:array[TPasLLMSafeTensorsDataType] of TPasLLMUTF8String=
        (
@@ -333,6 +339,23 @@ begin
    fSafeTensors.ReadStreamData(fSafeTensors.fDataStart+fDataOffset,fDataSize,aDestination);
   end;
  end;
+end;
+
+function TPasLLMSafeTensorsTensor.MappedData:pointer;
+var Start:TPasLLMInt64;
+begin
+
+ result:=nil;
+ if (not assigned(fSafeTensors.fMappedFile)) or (fDataSize<=0) or (fDataOffset<0) or
+    (fDataOffset>(fSafeTensors.fMappedSize-fSafeTensors.fDataStart)) then begin
+  exit;
+ end;
+
+ Start:=fSafeTensors.fDataStart+fDataOffset;
+ if fDataSize<=(fSafeTensors.fMappedSize-Start) then begin
+  result:=pointer(TPasLLMPtrUInt(fSafeTensors.fMappedFile)+TPasLLMPtrUInt(Start));
+ end;
+
 end;
 
 procedure TPasLLMSafeTensorsTensor.ReadRawData(const aFirst,aCount:TPasLLMInt64;const aDestination:Pointer);
@@ -563,6 +586,38 @@ begin
  inherited Destroy;
 end;
 
+function TPasLLMSafeTensorsCheckpoint.MapReadOnly:boolean;
+{$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}
+var Index:TPasLLMInt32;
+    Shard:TPasLLMSafeTensors;
+    Data:pointer;
+{$ifend}
+begin
+ {$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}
+ result:=true;
+ for Index:=0 to fFiles.Count-1 do begin
+  Shard:=TPasLLMSafeTensors(fFiles.Objects[Index]);
+  if assigned(Shard.fMappedFile) then begin
+   continue;
+  end;
+  if not (Shard.fStream is TFileStream) then begin
+   result:=false;
+   continue;
+  end;
+
+  Shard.fMappedSize:=Shard.fStream.Size;
+  Data:=fpmmap(nil,Shard.fMappedSize,PROT_READ,MAP_PRIVATE,TFileStream(Shard.fStream).Handle,0);
+  if Data=MAP_FAILED then begin
+   result:=false;
+  end else begin
+   Shard.fMappedFile:=Data;
+  end;
+ end;
+ {$else}
+ result:=false;
+ {$ifend}
+end;
+
 function TPasLLMSafeTensorsCheckpoint.Find(const aName:string):TPasLLMSafeTensorsTensor;
 var Index:Integer;
 begin
@@ -695,6 +750,14 @@ end;
 procedure TPasLLMSafeTensors.Clear;
 var Index:TPasLLMInt32;
 begin
+ {$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}
+ if assigned(fMappedFile) then begin
+  fpmunmap(fMappedFile,fMappedSize);
+  fMappedFile:=nil;
+  fMappedSize:=0;
+ end;
+ {$ifend}
+
  for Index:=0 to fCount-1 do begin
   FreeAndNil(fTensors[Index]);
  end;

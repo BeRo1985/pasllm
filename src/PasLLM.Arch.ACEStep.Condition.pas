@@ -76,6 +76,7 @@ type TPasLLMCondTrace=procedure(const aName:string;const aRows,aWidth:TPasLLMInt
       AttentionMask:TPasLLMInt32DynamicArray;
       TimbreMask:TPasLLMInt32DynamicArray;
      end;
+     PPasLLMCondOutput=^TPasLLMCondOutput;
 
      TPasLLMCondStage=(Project,Block,Norm);
 
@@ -352,9 +353,16 @@ begin
  if Source.DataType<>TPasLLMSafeTensorsDataType.BF16 then begin
   exit;
  end;
+ if Source.DataSize<>((TPasLLMInt64(aOutputs)*aInputs)*SizeOf(TPasLLMUInt16)) then begin
+  raise EArgumentException.Create('Invalid packed projection size '+aName);
+ end;
 
- result:=TPasLLMTensor.Create(CondCount(aOutputs,aInputs),TPasLLMTensorDataType.BF16);
- Source.ReadData(result.Values);
+ if assigned(Source.MappedData) then begin
+  result:=TPasLLMTensor.Create(Source.MappedData,TPasLLMTensorDataType.BF16,[CondCount(aOutputs,aInputs)]);
+ end else begin
+  result:=TPasLLMTensor.Create(CondCount(aOutputs,aInputs),TPasLLMTensorDataType.BF16);
+  Source.ReadData(result.Values);
+ end;
  fResident.AddObject(aName,result);
 
 end;
