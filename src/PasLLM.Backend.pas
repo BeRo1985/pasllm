@@ -398,7 +398,7 @@ begin
  end;
 end;
 
-// Returns a block to the free list, which is kept sorted by offset and merged with its neighbours
+// Returns a block to the free list, which is kept sorted by offset and merged with its neighbors
 procedure TPasLLMGraphExecutor.Release(const aOffset,aSize:TPasLLMSizeInt);
 var Index,InsertIndex:TPasLLMInt32;
 begin

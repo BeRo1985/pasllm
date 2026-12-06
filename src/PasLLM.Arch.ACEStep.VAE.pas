@@ -371,7 +371,7 @@ begin
   raise EArgumentException.Create('Decoded audio exceeds the supported frame count');
  end;
 
- // Select the overlap used to trim neighbouring tiles.
+ // Select the overlap used to trim neighboring tiles.
  Overlap:=aOverlap;
 
  if not aEncode then begin

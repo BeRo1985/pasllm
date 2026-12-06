@@ -139,7 +139,7 @@ type EPasLLMVulkan=class(Exception);
      EPasLLMVulkanMemoryAllocation=class(EPasLLMVulkan);
 
      // What lies in a piece of a chunk. A piece of unknown kind may not share a page of
-     // bufferImageGranularity with a used neighbour, which is what these are for
+     // bufferImageGranularity with a used neighbor, which is what these are for
      TPasLLMVulkanDeviceMemoryAllocationType=
       (
        Free,
@@ -1961,7 +1961,7 @@ begin
 
      PayloadEndOffset:=PayloadBeginOffset+aSize;
 
-     // No page shared with a used neighbour of unknown kind before it
+     // No page shared with a used neighbor of unknown kind before it
      OtherNode:=Node.fValue.fOffsetRedBlackTreeNode.Predecessor;
 
      while (assigned(OtherNode) and

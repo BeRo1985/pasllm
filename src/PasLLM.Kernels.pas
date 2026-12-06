@@ -3760,7 +3760,7 @@ const PasLLMKernelRmsnormLines:array[0..72] of TPasLLMUTF8String=
 const PasLLMKernelRopeLines:array[0..46] of TPasLLMUTF8String=
        (
         '// Rotary embedding of each head of each column. The sines and cosines come from the host, headDim values for each',
-        '// column: the sine of a pair at its even index, the cosine after it. Interleaved pairs are neighbours, otherwise the',
+        '// column: the sine of a pair at its even index, the cosine after it. Interleaved pairs are neighbors, otherwise the',
         '// pairs are an element of the first half of the head and its counterpart in the second half.',
         'buffer readonly float a[];',
         'buffer writeonly float y[];',
