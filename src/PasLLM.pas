@@ -1352,6 +1352,8 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               fCountPlaybackPromptTokens:TPasLLMSizeInt; // Count of playback tokens
               fPlaybackPromptTokenIndex:TPasLLMInt32; // Index for playback tokens
               fPromptIndex:TPasLLMInt32;
+              fCheckpointPosition:TPasLLMInt32; // End of the history before the generation prompt, -1 when kept or unused
+              fCheckpointPinned:Boolean; // The prompt answers a user request rather than tool replies
               fNextToken:TPasLLMInt32; // Next token to be processed
               fPreviousToken:TPasLLMInt32; // Previous token
               fPreviousOutput:TPasLLMUTF8String; // Previous output for token decoding
@@ -1407,7 +1409,11 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               procedure HandleSpecialCommands(var aUserPrompt:TPasLLMUTF8String); // Handle commands like /think, /quit etc.
               function EncodePromptWithTools(var aTokens:TPasLLMInt32DynamicArray;const aOnlyLastMessage:Boolean=false;
                                              const aMessageIndex:TPasLLMInt32=-1;const aHistoryStart:TPasLLMInt32=-1;
-                                             const aHistorySummary:TPasLLMUTF8String='';const aPlayback:boolean=false):TPasLLMSizeInt;
+                                             const aHistorySummary:TPasLLMUTF8String='';const aPlayback:boolean=false;
+                                             const aGenerationPrompt:boolean=true):TPasLLMSizeInt;
+              function HistoryEnd:TPasLLMInt32; // Tokens of the prompt before its generation prompt
+              function CheckpointBatch(const aBatch:TPasLLMInt32):TPasLLMInt32;
+              procedure CheckpointPrompt;
               function FinishToolCall:Boolean; // Queue complete model calls and record them in the assistant turn
               function RepeatedContinuation(out aPenalty:TPasLLMInt32):TPasLLMInt32;
               function GemmaThoughtDelta(const aToken:TPasLLMInt32;const aText:TPasLLMUTF8String):TPasLLMUTF8String;
@@ -1641,6 +1647,8 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        procedure ChatOnSideTurn(const aSender:TChatSession;const aSide:TPasLLMUTF8String);
        function GetTemperature:TPasLLMFloat;
        procedure SetTemperature(const aValue:TPasLLMFloat);
+       function GetSnapshotLimit:TPasLLMInt32;
+       procedure SetSnapshotLimit(const aValue:TPasLLMInt32);
 
        function GetTopP:TPasLLMFloat;
        procedure SetTopP(const aValue:TPasLLMFloat);
@@ -1756,6 +1764,12 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        function SaveKeyValueState(const aCountPositions:TPasLLMInt32):TPasLLMKeyValueState;
        procedure RestoreKeyValueState(const aState:TPasLLMKeyValueState);
        procedure TruncateKeyValueState(const aCountPositions:TPasLLMInt32);
+
+       // Snapshots of recurrent decoder state from which a changed prompt resumes: how many are kept at most (0 turns
+       // them off), how many are held and the bytes their copies occupy on the host and the device
+       property SnapshotLimit:TPasLLMInt32 read GetSnapshotLimit write SetSnapshotLimit;
+       function SnapshotCount:TPasLLMInt32;
+       function SnapshotBytes:TPasLLMInt64;
 
        property TokenEmbeddingTable:PPasLLMFloatArray read GetTokenEmbeddingTable; // Vocabulary size rows of model dimension values
        property AllLogits:PPasLLMFloatArray read GetAllLogits; // Vocabulary size values per token
@@ -8544,6 +8558,8 @@ begin
  fCountPlaybackPromptTokens:=0;
  fPlaybackPromptTokenIndex:=0;
  fPromptIndex:=0;
+ fCheckpointPosition:=-1;
+ fCheckpointPinned:=false;
  fNextToken:=0; // Initialize next token
  fPreviousToken:=-1;
  fPreviousOutput:=''; // Initialize previous output
@@ -9421,6 +9437,7 @@ begin
  fToolCallContent:='';
  fInklingHeaderStart:=-1;
  fPromptIndex:=0;
+ fCheckpointPosition:=-1;
  fNextToken:=0; // Reset next token
  fPreviousToken:=-1;
  fPreviousOutput:=''; // Reset previous output
@@ -9715,15 +9732,50 @@ begin
 
 end;
 
+// The tokens of the prompt before its generation prompt, rendered once more without it.
+function TPasLLMModelInferenceInstance.TChatSession.HistoryEnd:TPasLLMInt32;
+var Tokens:TPasLLMInt32DynamicArray;
+    Count:TPasLLMSizeInt;
+begin
+ Tokens:=nil;
+ Count:=min(EncodePromptWithTools(Tokens,false,-1,-1,'',false,false),fCountPromptTokens-1);
+ result:=0;
+ while (result<Count) and (Tokens[result]=fPromptTokens[result]) do begin
+  inc(result);
+ end;
+end;
+
+// End a prompt block at the checkpoint, so the decoder holds exactly that prefix once.
+function TPasLLMModelInferenceInstance.TChatSession.CheckpointBatch(const aBatch:TPasLLMInt32):TPasLLMInt32;
+begin
+ if fCheckpointPosition>fCurrentPosition then begin
+  result:=min(aBatch,fCheckpointPosition-fCurrentPosition);
+ end else begin
+  result:=aBatch;
+ end;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.CheckpointPrompt;
+begin
+ if (fCheckpointPosition>0) and (fCheckpointPosition=fCurrentPosition) and assigned(fOwner.fLanguage) and
+    (fOwner.fLanguage.Count=fCurrentPosition) then begin
+  fOwner.fLanguage.Checkpoint(fCheckpointPinned);
+  fCheckpointPosition:=-1;
+ end;
+end;
+
 procedure TPasLLMModelInferenceInstance.TChatSession.ProcessPromptTokens(const aTool:boolean);
 var Batch,Index:TPasLLMInt32;
     StartTime:TPasLLMUInt64;
 begin
 
+ // Keep the decoder state at the end of the history for a later turn that renders this prompt differently.
+ CheckpointPrompt;
+
  // A changed prompt may require rebuilding recurrent state for tokens already in the history.
  // Yield after each block so the caller can stop or close the chat before the next submission.
  if assigned(fOwner.fLanguage) and (fNextToken<0) and (fCurrentPosition<fPromptIndex) then begin
-  Batch:=fOwner.PromptBatchCount(fPromptIndex-fCurrentPosition,fCurrentPosition);
+  Batch:=CheckpointBatch(fOwner.PromptBatchCount(fPromptIndex-fCurrentPosition,fCurrentPosition));
   StartTime:=GetCurrentTime;
   fOwner.ForwardTokens(copy(fPromptTokens,fCurrentPosition,Batch),fCurrentPosition,[]);
   inc(fPromptAccumulatedTime,GetCurrentTime-StartTime);
@@ -9741,6 +9793,7 @@ begin
    if fMaxSteps>0 then begin
     Batch:=min(Batch,fMaxSteps-fCurrentStep);
    end;
+   Batch:=CheckpointBatch(Batch);
   end;
 
   StartTime:=GetCurrentTime;
@@ -9786,6 +9839,7 @@ begin
  end;
 
  if fPromptIndex=fCountPromptTokens then begin
+  CheckpointPrompt;
   if aTool then begin
    SetState(TState.SetupToolPromptProcessing);
   end else begin
@@ -10242,13 +10296,20 @@ begin
    end;
 
    fPromptIndex:=0;
+   fCheckpointPosition:=-1;
    if assigned(fOwner.fLanguage) then begin
-    // Keep an append-only cache. A changed past turn needs a fresh recurrent state.
+    // Keep the evaluated prefix the prompt shares. A changed past turn resumes from the nearest state kept before it.
     fPromptIndex:=fOwner.fLanguage.CommonPrefix(fPromptTokens,fCountPromptTokens-1);
     if fPromptIndex<fOwner.fLanguage.Count then begin
-     fOwner.fLanguage.Reset;
+     fOwner.fLanguage.Rewind(fPromptIndex);
     end;
     fCurrentPosition:=fOwner.fLanguage.Count;
+
+    // Later turns render the history up to the generation prompt the same way, there the decoder keeps a snapshot.
+    if fOwner.fLanguage.NeedsCheckpoints then begin
+     fCheckpointPosition:=HistoryEnd;
+     fCheckpointPinned:=(fMessages.Count=0) or (fMessages[fMessages.Count-1].Role<>'tool');
+    end;
 
     // The matching tokens remain in the transcript even while the decoder rebuilds them.
     fTokenList.Clear;
@@ -11404,7 +11465,8 @@ end;
 
 function TPasLLMModelInferenceInstance.TChatSession.EncodePromptWithTools(var aTokens:TPasLLMInt32DynamicArray;const aOnlyLastMessage:Boolean;
                                                                          const aMessageIndex,aHistoryStart:TPasLLMInt32;
-                                                                         const aHistorySummary:TPasLLMUTF8String;const aPlayback:boolean):TPasLLMSizeInt;
+                                                                         const aHistorySummary:TPasLLMUTF8String;const aPlayback,
+                                                                         aGenerationPrompt:boolean):TPasLLMSizeInt;
 var ChatTemplateInputs:TPinjaChatTemplateInputs;
     JSONTools:TPasJSONItemArray;
     JSONTool,JSONToolFunction:TPasJSONItemObject;
@@ -11568,7 +11630,7 @@ begin
     if fToolsEnabled then begin 
      ChatTemplateInputs.Tools:=JSONTools.Clone;
     end; 
-    ChatTemplateInputs.AddGenerationPrompt:=true;
+    ChatTemplateInputs.AddGenerationPrompt:=aGenerationPrompt;
     ChatTemplateInputs.ThinkMode:=fThinkMode;
 
     // Set available tools if any are defined
@@ -11968,6 +12030,7 @@ begin
  fRepetitionStart:=fTokenList.Count;
  fLoopPeriod:=0;
  fPromptIndex:=0;
+ fCheckpointPosition:=-1;
  fCurrentPosition:=0;
  fNextToken:=0;
  fPreviousOutput:='';
@@ -13809,6 +13872,40 @@ begin
    fGraphBackend.HostDataChanged(Keys,Bytes);
    fGraphBackend.HostDataChanged(Values,Bytes);
   end;
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.GetSnapshotLimit:TPasLLMInt32;
+begin
+ if assigned(fLanguage) then begin
+  result:=fLanguage.SnapshotLimit;
+ end else begin
+  result:=0;
+ end;
+end;
+
+procedure TPasLLMModelInferenceInstance.SetSnapshotLimit(const aValue:TPasLLMInt32);
+begin
+ if assigned(fLanguage) then begin
+  fLanguage.SnapshotLimit:=aValue;
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.SnapshotCount:TPasLLMInt32;
+begin
+ if assigned(fLanguage) then begin
+  result:=fLanguage.SnapshotCount;
+ end else begin
+  result:=0;
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.SnapshotBytes:TPasLLMInt64;
+begin
+ if assigned(fLanguage) then begin
+  result:=fLanguage.SnapshotBytes;
+ end else begin
+  result:=0;
  end;
 end;
 

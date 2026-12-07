@@ -277,6 +277,9 @@ type EPasLLMBackendGPU=class(Exception);
                               const aGroupsX:TPasLLMUInt32;const aGroupsY:TPasLLMUInt32=1;const aGroupsZ:TPasLLMUInt32=1;
                               const aBarrier:boolean=true);
        procedure RecordSoftCap(const aBuffer:TPasLLMGPUBuffer;const aCount:TPasLLMInt32;const aCap:TPasLLMFloat);
+       // Record a copy between two device buffers within a kernel batch.
+       procedure RecordCopy(const aSource,aDestination:TPasLLMGPUBuffer;const aSourceOffset,aDestinationOffset,aSize:TPasLLMSizeInt;
+                            const aBarrier:boolean=true);
        procedure EndKernelBatch(const aSubmit:boolean);
        function Supports(const aTensor:TPasLLMGraphTensor):Boolean; override;
        procedure Compute(const aTensor:TPasLLMGraphTensor); override;
@@ -1749,6 +1752,15 @@ begin
  Kernel:=fContext.GetKernel('unary',['operation'],[2]);
  RecordKernel(Kernel,[aBuffer,aBuffer],['count','rows','aCount1','aCount2','yCount1','yCount2','parameter'],
               [aCount,1,1,1,1,1,PPasLLMUInt32(@aCap)^],GroupsFor(aCount,256));
+end;
+
+procedure TPasLLMBackendGPU.RecordCopy(const aSource,aDestination:TPasLLMGPUBuffer;const aSourceOffset,aDestinationOffset,aSize:TPasLLMSizeInt;
+                                       const aBarrier:boolean);
+begin
+ CopyBuffer(aSource,aDestination,aSourceOffset,aDestinationOffset,aSize);
+ if aBarrier then begin
+  Barrier;
+ end;
 end;
 
 procedure TPasLLMBackendGPU.EndKernelBatch(const aSubmit:boolean);

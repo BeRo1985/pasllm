@@ -101,6 +101,8 @@ type TPasLLMMinistralLayer=record
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
        procedure Reset; override;
+       function CachedPositions:TPasLLMInt32; override;
+       procedure Truncate(const aPosition:TPasLLMInt32); override;
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                       const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); override;
        procedure StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
@@ -371,6 +373,20 @@ begin
   Layer^.Values:=nil;
  end;
 
+end;
+
+function TPasLLMMinistralDecoder.CachedPositions:TPasLLMInt32;
+begin
+ result:=fLength;
+end;
+
+// Plain attention: the key/value rows before a position describe it completely, later rows are written again.
+procedure TPasLLMMinistralDecoder.Truncate(const aPosition:TPasLLMInt32);
+begin
+ if (aPosition<0) or (aPosition>fLength) then begin
+  raise ERangeError.Create('Ministral decoder cannot extend its cached prefix');
+ end;
+ fLength:=aPosition;
 end;
 
 function TPasLLMMinistralDecoder.Attention(var aLayer:TPasLLMMinistralLayer;const aInput,aRotary,aScales:TPasLLMFloatDynamicArray;

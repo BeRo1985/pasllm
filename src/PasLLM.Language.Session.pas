@@ -73,6 +73,7 @@ type TPasLLMLanguageInput=record
       Rope:TPasLLMLanguagePosition;
       Embedding:TPasLLMFloatDynamicArray;
      end;
+     PPasLLMLanguageInput=^TPasLLMLanguageInput;
 
      TPasLLMLanguageInputs=array of TPasLLMLanguageInput;
 
@@ -85,9 +86,15 @@ type TPasLLMLanguageInput=record
        fCount,fLimit,fWidth:integer;
        fPromptBlockSize:TPasLLMInt32;
        fHidden:TPasLLMFloatDynamicArray;
+       fSnapshots:TList;
+       fSnapshotLimit:TPasLLMInt32;
        procedure Apply(const aInput:TPasLLMLanguageInput);
        procedure AppendEmbedding(const aToken:TPasLLMInt32;const aValues:TPasLLMFloatDynamicArray;const aOffset:TPasLLMSizeInt);
        function NextRope:integer;
+       procedure DropSnapshots(const aPosition:TPasLLMInt32);
+       procedure SetSnapshotLimit(const aValue:TPasLLMInt32);
+       function GetSnapshotCount:TPasLLMInt32;
+       function GetSnapshotBytes:TPasLLMInt64;
       public
        constructor Create(const aFile:TPasLLMLanguageFile;const aWidth,aLimit:integer);
        destructor Destroy; override;
@@ -96,6 +103,9 @@ type TPasLLMLanguageInput=record
        function CommonPrefix(const aTokens:array of TPasLLMInt32;const aLimit:integer):integer;
        procedure Restore(const aInputs:TPasLLMLanguageInputs);
        procedure Seek(const aPosition:integer);
+       function Rewind(const aPosition:TPasLLMInt32):TPasLLMInt32;
+       function NeedsCheckpoints:boolean;
+       procedure Checkpoint(const aPinned:boolean);
        procedure Token(const aToken:integer);
        procedure TokenBlock(const aTokens:array of TPasLLMInt32;out aRows:TPasLLMFloatDynamicArrayDynamicArray);
        procedure Image(const aToken:integer;const aImage:TPasLLMLanguageImage);
@@ -106,6 +116,10 @@ type TPasLLMLanguageInput=record
        property Hidden:TPasLLMFloatDynamicArray read fHidden;
        property PromptBlockSize:TPasLLMInt32 read fPromptBlockSize;
        property Weights:TPasLLMLanguageWeights read fWeights;
+       // Snapshots kept at most, 0 turns them off. The newest pinned one survives the eviction of older ones.
+       property SnapshotLimit:TPasLLMInt32 read fSnapshotLimit write SetSnapshotLimit;
+       property SnapshotCount:TPasLLMInt32 read GetSnapshotCount;
+       property SnapshotBytes:TPasLLMInt64 read GetSnapshotBytes;
      end;
 
 implementation
@@ -137,9 +151,11 @@ begin
   DecoderClass:=TPasLLMInklingDecoder;
  end;
  fDecoder:=DecoderClass.Create(fWeights,fFile.Config);
+ fSnapshots:=TList.Create;
+ fSnapshotLimit:=2;
 
  // Bound the per-position residual banks held during a text prefill.
- if (fDecoder is TPasLLMMinistralDecoder) or
+ if (fDecoder is TPasLLMMinistralDecoder) or (fDecoder is TPasLLMQwenHybridDecoder) or (fDecoder is TPasLLMGemma4Decoder) or
     (((fDecoder is TPasLLMInklingDecoder) or (fDecoder is TPasLLMLFM3Decoder)) and fWeights.GGUF) then begin
   fPromptBlockSize:=32;
  end else begin
@@ -150,6 +166,8 @@ end;
 
 destructor TPasLLMLanguageSession.Destroy;
 begin
+ DropSnapshots(-1);
+ FreeAndNil(fSnapshots);
  fDecoder.Free;
  fWeights.Free;
  inherited Destroy;
@@ -158,10 +176,161 @@ end;
 procedure TPasLLMLanguageSession.Reset;
 begin
 
+ DropSnapshots(-1);
  fDecoder.Reset;
  fInputs:=nil;
  fCount:=0;
  fHidden:=nil;
+
+end;
+
+// Frees the snapshots after aPosition, whose prefix is about to change, and those a placement change invalidated.
+procedure TPasLLMLanguageSession.DropSnapshots(const aPosition:TPasLLMInt32);
+var Index:TPasLLMInt32;
+    Snapshot:TPasLLMLanguageSnapshot;
+begin
+ for Index:=fSnapshots.Count-1 downto 0 do begin
+  Snapshot:=TPasLLMLanguageSnapshot(fSnapshots[Index]);
+  if (Snapshot.Position>aPosition) or (not Snapshot.Valid) then begin
+   fSnapshots.Delete(Index);
+   FreeAndNil(Snapshot);
+  end;
+ end;
+end;
+
+procedure TPasLLMLanguageSession.SetSnapshotLimit(const aValue:TPasLLMInt32);
+begin
+ fSnapshotLimit:=max(0,aValue);
+ while fSnapshots.Count>fSnapshotLimit do begin
+  TPasLLMLanguageSnapshot(fSnapshots[0]).Free;
+  fSnapshots.Delete(0);
+ end;
+end;
+
+function TPasLLMLanguageSession.GetSnapshotCount:TPasLLMInt32;
+begin
+ result:=fSnapshots.Count;
+end;
+
+function TPasLLMLanguageSession.GetSnapshotBytes:TPasLLMInt64;
+var Index:TPasLLMInt32;
+    Snapshot:TPasLLMLanguageSnapshot;
+begin
+ result:=0;
+ for Index:=0 to fSnapshots.Count-1 do begin
+  Snapshot:=TPasLLMLanguageSnapshot(fSnapshots[Index]);
+  inc(result,Snapshot.HostBytes+Snapshot.DeviceBytes);
+ end;
+end;
+
+// Only decoders with state besides their key/value rows need snapshots, plain attention is shortened directly.
+function TPasLLMLanguageSession.NeedsCheckpoints:boolean;
+begin
+ result:=(fSnapshotLimit>0) and (fDecoder.CachedPositions>=0) and (length(fDecoder.MutableStates)>0);
+end;
+
+// Keeps the decoder state of the current position for a later prompt that departs after it.
+procedure TPasLLMLanguageSession.Checkpoint(const aPinned:boolean);
+var Index,Newest,Victim:TPasLLMInt32;
+    Snapshot:TPasLLMLanguageSnapshot;
+begin
+
+ if (fCount<=0) or (fDecoder.CachedPositions<>fCount) or (not NeedsCheckpoints) then begin
+  exit;
+ end;
+
+ // A position already kept needs no second copy.
+ DropSnapshots(fCount);
+ for Index:=0 to fSnapshots.Count-1 do begin
+  Snapshot:=TPasLLMLanguageSnapshot(fSnapshots[Index]);
+  if Snapshot.Position=fCount then begin
+   Snapshot.Pinned:=Snapshot.Pinned or aPinned;
+   exit;
+  end;
+ end;
+
+ Snapshot:=fDecoder.SaveSnapshot;
+ if not assigned(Snapshot) then begin
+  exit;
+ end;
+ Snapshot.Pinned:=aPinned;
+ fSnapshots.Add(Snapshot);
+
+ // Over the limit the oldest one goes, except the newest pinned one.
+ while fSnapshots.Count>fSnapshotLimit do begin
+  Newest:=-1;
+  for Index:=fSnapshots.Count-1 downto 0 do begin
+   if TPasLLMLanguageSnapshot(fSnapshots[Index]).Pinned then begin
+    Newest:=Index;
+    break;
+   end;
+  end;
+  if Newest=0 then begin
+   Victim:=1;
+  end else begin
+   Victim:=0;
+  end;
+  TPasLLMLanguageSnapshot(fSnapshots[Victim]).Free;
+  fSnapshots.Delete(Victim);
+ end;
+
+end;
+
+// Brings the decoder back to the longest prefix of at most aPosition it can resume from without a replay: plain
+// attention shortens its key/value rows, other decoders restore the nearest snapshot or start again at 0. The inputs
+// after the result stay for a replay, the position the decoder resumes from is the result.
+function TPasLLMLanguageSession.Rewind(const aPosition:TPasLLMInt32):TPasLLMInt32;
+var Index:TPasLLMInt32;
+    Snapshot,Candidate:TPasLLMLanguageSnapshot;
+begin
+
+ if (aPosition<0) or (aPosition>fCount) then begin
+  raise ERangeError.Create('Cannot rewind to an unevaluated position');
+ end;
+ if aPosition=fCount then begin
+  result:=fCount;
+  exit;
+ end;
+
+ DropSnapshots(aPosition);
+ fHidden:=nil;
+ try
+
+  // Plain attention keeps every row before the position.
+  if (aPosition>0) and (fDecoder.CachedPositions=fCount) and (length(fDecoder.MutableStates)=0) then begin
+   fDecoder.Truncate(aPosition);
+   fCount:=aPosition;
+   result:=fCount;
+   exit;
+  end;
+
+  // Recurrent and ring states come back from the newest snapshot at or before the position.
+  Snapshot:=nil;
+  for Index:=fSnapshots.Count-1 downto 0 do begin
+   Candidate:=TPasLLMLanguageSnapshot(fSnapshots[Index]);
+   if Candidate.Position<=aPosition then begin
+    Snapshot:=Candidate;
+    break;
+   end;
+  end;
+  if assigned(Snapshot) and (fDecoder.CachedPositions=fCount) then begin
+   fDecoder.RestoreSnapshot(Snapshot);
+   fCount:=Snapshot.Position;
+   result:=fCount;
+   exit;
+  end;
+
+ except
+  // A failed copy may already have changed a recurrent state.
+  Reset;
+  raise;
+ end;
+
+ // Without such a snapshot the decoder starts again at position 0.
+ DropSnapshots(-1);
+ fDecoder.Reset;
+ fCount:=0;
+ result:=0;
 
 end;
 
@@ -173,12 +342,27 @@ begin
  result:=copy(fInputs,0,aCount);
 end;
 
+// Keeps the evaluated prefix that equals the start of the inputs and evaluates the rest. Embedded inputs count as equal
+// only when they share the same values array.
 procedure TPasLLMLanguageSession.Restore(const aInputs:TPasLLMLanguageInputs);
-var Index:integer;
+var Index,Common,Limit:integer;
+    Input:PPasLLMLanguageInput;
 begin
 
- Reset;
- for Index:=0 to high(aInputs) do begin
+ Limit:=min(fCount,length(aInputs));
+ Common:=0;
+ while Common<Limit do begin
+  Input:=@fInputs[Common];
+  if (Input^.Token<>aInputs[Common].Token) or (Input^.Next<>aInputs[Common].Next) or
+     (Input^.Rope[0]<>aInputs[Common].Rope[0]) or (Input^.Rope[1]<>aInputs[Common].Rope[1]) or
+     (Input^.Rope[2]<>aInputs[Common].Rope[2]) or (pointer(Input^.Embedding)<>pointer(aInputs[Common].Embedding)) then begin
+   break;
+  end;
+  inc(Common);
+ end;
+
+ Seek(Common);
+ for Index:=Common to length(aInputs)-1 do begin
   Apply(aInputs[Index]);
  end;
 
@@ -196,11 +380,20 @@ begin
 
 end;
 
+// Resumes from the nearest kept state before aPosition and replays the inputs from there.
 procedure TPasLLMLanguageSession.Seek(const aPosition:integer);
+var Index:integer;
+    Input:TPasLLMLanguageInput;
 begin
 
  if aPosition<>fCount then begin
-  Restore(Save(aPosition));
+  if (aPosition<0) or (aPosition>fCount) then begin
+   raise ERangeError.Create('Cannot seek to an unevaluated position');
+  end;
+  for Index:=Rewind(aPosition) to aPosition-1 do begin
+   Input:=fInputs[Index];
+   Apply(Input);
+  end;
  end;
 
 end;
@@ -277,6 +470,10 @@ begin
    TPasLLMLFM3Decoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
   end else if fDecoder is TPasLLMMinistralDecoder then begin
    TPasLLMMinistralDecoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
+  end else if fDecoder is TPasLLMQwenHybridDecoder then begin
+   TPasLLMQwenHybridDecoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
+  end else if fDecoder is TPasLLMGemma4Decoder then begin
+   TPasLLMGemma4Decoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
   end else begin
    TPasLLMInklingDecoder(fDecoder).StepBlock(aTokens,fCount,aRows);
   end;

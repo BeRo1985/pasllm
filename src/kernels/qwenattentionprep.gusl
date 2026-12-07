@@ -1,4 +1,6 @@
-// Normalize Q and K per head and apply the supplied rotary table to the rotary prefix.
+// Normalize Q and K per head and apply the supplied rotary table to the rotary prefix. The second group dimension
+// selects the position of a prompt block: its raw row, its table with the two norms after it, its query row and its
+// key row each advance by their own stride.
 buffer readonly float raw[];
 buffer readonly float params[];
 buffer writeonly float queries[];
@@ -10,6 +12,10 @@ push uint tableOffset;
 push uint keyOffset;
 push uint rawOffset;
 push float epsilon;
+push uint rawStride;
+push uint tableStride;
+push uint queryStride;
+push uint keyStride;
 spec uint scalarHeadGate = 0;
 shared float squares[128];
 
@@ -24,9 +30,14 @@ float normWeight(uint index) {
 kernel(128) void main() {
   uint head = groupID.x;
   uint lane = localIndex;
+  uint row = groupID.y;
+  uint source = rawOffset + (row * rawStride);
+  uint table = tableOffset + (row * tableStride);
+  uint queryRow = row * queryStride;
+  uint keyRow = keyOffset + (row * keyStride);
   bool isKey = head >= heads;
   uint base = head * (2u * width);
-  uint norm = tableOffset + rotary;
+  uint norm = table + rotary;
   if (isKey) {
     base = (2u * heads * width) + ((head - heads) * width);
     norm += width;
@@ -42,7 +53,7 @@ kernel(128) void main() {
 
   float sum = 0.0;
   for (uint i = lane; i < width; i += 128u) {
-    float value = raw[rawOffset + base + i];
+    float value = raw[source + base + i];
     sum += value * value;
   }
   squares[lane] = sum;
@@ -56,7 +67,7 @@ kernel(128) void main() {
   float scale = 1.0 / sqrt((squares[0] / float(width)) + epsilon);
 
   for (uint i = lane; i < width; i += 128u) {
-    float value = (raw[rawOffset + base + i] * scale) * normWeight(norm + i);
+    float value = (raw[source + base + i] * scale) * normWeight(norm + i);
     if (i < rotary) {
       uint halfWidth = rotary / 2u;
       uint pair = i % halfWidth;
@@ -64,9 +75,9 @@ kernel(128) void main() {
       if (i < halfWidth) {
         other += halfWidth;
       }
-      float paired = (raw[rawOffset + base + other] * scale) * normWeight(norm + other);
-      float sinValue = params[tableOffset + (2u * pair)];
-      float cosValue = params[tableOffset + (2u * pair) + 1u];
+      float paired = (raw[source + base + other] * scale) * normWeight(norm + other);
+      float sinValue = params[table + (2u * pair)];
+      float cosValue = params[table + (2u * pair) + 1u];
       if (i < halfWidth) {
         value = (value * cosValue) - (paired * sinValue);
       } else {
@@ -75,14 +86,14 @@ kernel(128) void main() {
     }
 
     if (isKey) {
-      keys[keyOffset + ((head - heads) * width) + i] = value;
+      keys[keyRow + ((head - heads) * width) + i] = value;
     } else {
       uint gateIndex = base + width + i;
       if (scalarHeadGate != 0u) {
         gateIndex = (heads * width) + head;
       }
-      queries[(head * width) + i] = value;
-      queries[((heads + head) * width) + i] = 1.0 / (1.0 + exp(-raw[rawOffset + gateIndex]));
+      queries[queryRow + (head * width) + i] = value;
+      queries[queryRow + ((heads + head) * width) + i] = 1.0 / (1.0 + exp(-raw[source + gateIndex]));
     }
   }
 }

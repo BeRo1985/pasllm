@@ -140,6 +140,9 @@ type TPasLLMLFM3LayerKind=(Convolution,FullAttention,SlidingAttention);
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
        procedure Reset; override;
+       function CachedPositions:TPasLLMInt32; override;
+       function MutableStates:TPasLLMLanguageStates; override;
+       procedure Truncate(const aPosition:TPasLLMInt32); override;
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                       const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); override;
        procedure StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
@@ -1444,6 +1447,67 @@ begin
  end;
  fPosition:=0;
 
+end;
+
+function TPasLLMLFM3Decoder.CachedPositions:TPasLLMInt32;
+begin
+ result:=fPosition;
+end;
+
+// The ring of every short convolution and the visible rows of every sliding attention ring, full attention keeps only
+// its key/value rows.
+function TPasLLMLFM3Decoder.MutableStates:TPasLLMLanguageStates;
+var Index,Count:TPasLLMInt32;
+    Visible:TPasLLMSizeInt;
+    Layer:PPasLLMLFM3Layer;
+begin
+
+ Count:=0;
+ for Index:=0 to length(fLayers)-1 do begin
+  case fLayers[Index].Kind of
+   TPasLLMLFM3LayerKind.Convolution:begin
+    inc(Count);
+   end;
+   TPasLLMLFM3LayerKind.SlidingAttention:begin
+    inc(Count,2);
+   end;
+   else begin
+   end;
+  end;
+ end;
+
+ result:=nil;
+ SetLength(result,Count);
+ Count:=0;
+ Visible:=(TPasLLMSizeInt(min(fPosition,fWindow))*fKVHeads)*fHeadWidth;
+ for Index:=0 to length(fLayers)-1 do begin
+  Layer:=@fLayers[Index];
+  case Layer^.Kind of
+   TPasLLMLFM3LayerKind.Convolution:begin
+    result[Count].Values:=Layer^.History;
+    result[Count].Count:=length(Layer^.History);
+    inc(Count);
+   end;
+   TPasLLMLFM3LayerKind.SlidingAttention:begin
+    result[Count].Values:=Layer^.Keys;
+    result[Count].Count:=min(Visible,length(Layer^.Keys));
+    result[Count+1].Values:=Layer^.Values;
+    result[Count+1].Count:=min(Visible,length(Layer^.Values));
+    inc(Count,2);
+   end;
+   else begin
+   end;
+  end;
+ end;
+
+end;
+
+procedure TPasLLMLFM3Decoder.Truncate(const aPosition:TPasLLMInt32);
+begin
+ if (aPosition<0) or (aPosition>fPosition) then begin
+  raise ERangeError.Create('LFM3 decoder cannot extend its cached prefix');
+ end;
+ fPosition:=aPosition;
 end;
 
 procedure TPasLLMLFM3Decoder.Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;

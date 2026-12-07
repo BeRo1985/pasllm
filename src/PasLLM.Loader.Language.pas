@@ -120,6 +120,8 @@ type TFileWeights=class(TPasLLMLanguageWeights)
        procedure EnableMappedBF16; override;
        function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
                                 const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean; override;
+       function TryPackedRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aRows:TPasLLMInt32;
+                              out aOutput:TPasLLMFloatDynamicArray):boolean; override;
        function Has(const aName:string):boolean; override;
        function Shape(const aName:string):TPasLLMSafeTensorsShape; override;
        function DataType(const aName:string):string; override;
@@ -693,6 +695,85 @@ begin
   aOutput:=Output;
  end;
 
+ result:=true;
+
+end;
+
+// The rows of a prompt block through the matrix in physical GGUF order on the host, with the same permutation of each
+// input or output row as a single vector.
+function TFileWeights.TryPackedRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aRows:TPasLLMInt32;
+                                    out aOutput:TPasLLMFloatDynamicArray):boolean;
+var Matrix:TPasLLMGGUFLayout;
+    Input,Output:TPasLLMFloatDynamicArray;
+    Index,Physical,Span:TPasLLMInt64;
+    Positions,Position:TPasLLMInt32;
+    Base:TPasLLMSizeInt;
+    PermuteInput,PermuteOutput:boolean;
+begin
+
+ result:=false;
+ if (not fGGUF) or (aWidth<=0) or ((length(aInput) mod aWidth)<>0) then begin
+  exit;
+ end;
+ Matrix:=Layout(aName);
+ if (not assigned(Matrix.Tensor)) or (length(Matrix.Dims)<>2) or (Matrix.Transform<>TPasLLMGGUFTransform.Identity) then begin
+  exit;
+ end;
+
+ PermuteInput:=false;
+ PermuteOutput:=false;
+ case Matrix.Order of
+  TPasLLMGGUFOrder.Plain:begin
+  end;
+  TPasLLMGGUFOrder.ValueHeads:begin
+   PermuteInput:=Matrix.Period=aWidth;
+   PermuteOutput:=(Matrix.Period=(Int64(aRows)*aWidth)) and ((Matrix.HeadSpan mod aWidth)=0) and ((Matrix.PrefixSpan mod aWidth)=0);
+   if not (PermuteInput or PermuteOutput) then begin
+    exit;
+   end;
+  end;
+  else begin
+   exit;
+  end;
+ end;
+
+ // Each input row enters in the physical order of the matrix columns.
+ Positions:=length(aInput) div aWidth;
+ if PermuteInput then begin
+  SetLength(Input,length(aInput));
+  for Position:=0 to Positions-1 do begin
+   Base:=TPasLLMSizeInt(Position)*aWidth;
+   Index:=0;
+   while Index<aWidth do begin
+    QwenHeadSpan(Matrix,Index,Physical,Span);
+    Move(aInput[Base+Index],Input[Base+Physical],Span*SizeOf(TPasLLMFloat));
+    inc(Index,Span);
+   end;
+  end;
+ end else begin
+  Input:=aInput;
+ end;
+
+ if not TryHostRows(Matrix.Tensor,fFile.fLock,Input,aWidth,aRows,Matrix.Base,0.0,Output) then begin
+  exit;
+ end;
+
+ // Each output row returns to the logical order of the checkpoint.
+ if PermuteOutput then begin
+  SetLength(aOutput,length(Output));
+  for Position:=0 to Positions-1 do begin
+   Base:=TPasLLMSizeInt(Position)*aRows;
+   Index:=0;
+   while Index<aRows do begin
+    QwenHeadSpan(Matrix,Index*aWidth,Physical,Span);
+    Span:=Span div aWidth;
+    Move(Output[Base+(Physical div aWidth)],aOutput[Base+Index],Span*SizeOf(TPasLLMFloat));
+    inc(Index,Span);
+   end;
+  end;
+ end else begin
+  aOutput:=Output;
+ end;
  result:=true;
 
 end;

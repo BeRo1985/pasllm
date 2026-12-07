@@ -1,4 +1,5 @@
-// Projected heads arrive in GGUF order. Convolution history and the recurrent state use logical heads.
+// Projected heads arrive in GGUF order. Convolution history and the recurrent state use logical heads. A prompt block
+// advances the history over its positions in order, each position with its own projected and prepared row.
 buffer readonly float projected[];
 buffer readonly float params[];
 buffer float history[];
@@ -8,6 +9,9 @@ push uint valueWidth;
 push uint keyHeads;
 push uint valueHeads;
 push uint taps;
+push uint positions;
+push uint inputStride;
+push uint outputStride;
 shared float squares[128];
 
 kernel(128) void main() {
@@ -31,52 +35,64 @@ kernel(128) void main() {
     physicalBase = (keys * 2u) + (physical * width);
   }
 
-  float value = 0.0;
-  if (lane < width) {
-    uint start = (logicalBase + lane) * taps;
-    for (uint tap = 0u; tap + 1u < taps; tap++) {
-      float old = history[start + tap + 1u];
-      history[start + tap] = old;
-      value += old * params[start + tap];
-    }
-    float current = projected[physicalBase + lane];
-    history[start + taps - 1u] = current;
-    value += current * params[start + taps - 1u];
-    value /= 1.0 + exp(-value);
+  uint count = positions;
+  if (count == 0u) {
+    count = 1u;
   }
+  for (uint row = 0u; row < count; row++) {
+    uint input = row * inputStride;
+    uint output = row * outputStride;
 
-  if (isValue) {
-    if (lane == 0u) {
-      uint alpha = channels + values;
-      uint decay = (channels * taps) + valueWidth;
-      float stepValue = projected[alpha + physical] + params[decay + valueHeads + head];
-      float soft = stepValue;
-      if (stepValue < -10.0) {
-        float x = exp(stepValue);
-        soft = x * (1.0 - (0.5 * x));
-      } else if (stepValue <= 20.0) {
-        soft = log(1.0 + exp(stepValue));
+    float value = 0.0;
+    if (lane < width) {
+      uint start = (logicalBase + lane) * taps;
+      for (uint tap = 0u; tap + 1u < taps; tap++) {
+        float old = history[start + tap + 1u];
+        history[start + tap] = old;
+        value += old * params[start + tap];
       }
-      prepared[channels + head] = exp(-params[decay + head] * soft);
-      prepared[channels + valueHeads + head] = 1.0 / (1.0 + exp(-projected[alpha + valueHeads + physical]));
+      float current = projected[input + physicalBase + lane];
+      history[start + taps - 1u] = current;
+      value += current * params[start + taps - 1u];
+      value /= 1.0 + exp(-value);
     }
-  } else {
-    squares[lane] = value * value;
-    barrier();
-    for (uint stride = 64u; stride > 0u; stride >>= 1u) {
-      if (lane < stride) {
-        squares[lane] += squares[lane + stride];
+
+    if (isValue) {
+      if (lane == 0u) {
+        uint alpha = input + channels + values;
+        uint decay = (channels * taps) + valueWidth;
+        float stepValue = projected[alpha + physical] + params[decay + valueHeads + head];
+        float soft = stepValue;
+        if (stepValue < -10.0) {
+          float x = exp(stepValue);
+          soft = x * (1.0 - (0.5 * x));
+        } else if (stepValue <= 20.0) {
+          soft = log(1.0 + exp(stepValue));
+        }
+        prepared[output + channels + head] = exp(-params[decay + head] * soft);
+        prepared[output + channels + valueHeads + head] = 1.0 / (1.0 + exp(-projected[alpha + valueHeads + physical]));
       }
+    } else {
+      squares[lane] = value * value;
+      barrier();
+      for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+          squares[lane] += squares[lane + stride];
+        }
+        barrier();
+      }
+      float norm = squares[0] + 0.000001;
+      if (group < keyHeads) {
+        norm *= float(keyWidth);
+      }
+      value /= sqrt(norm);
+
+      // The next position reuses the reduction slots.
       barrier();
     }
-    float norm = squares[0] + 0.000001;
-    if (group < keyHeads) {
-      norm *= float(keyWidth);
-    }
-    value /= sqrt(norm);
-  }
 
-  if (lane < width) {
-    prepared[logicalBase + lane] = value;
+    if (lane < width) {
+      prepared[output + logicalBase + lane] = value;
+    }
   }
 }

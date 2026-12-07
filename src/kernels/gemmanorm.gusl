@@ -1,4 +1,6 @@
-// Gemma normalizes each head or residual branch before applying the learned channel weights.
+// Gemma normalizes each head or residual branch before applying the learned channel weights. With tableRows, every
+// tableRows consecutive groups belong to the next position of a prompt block and use its rotary table, tableStride
+// further on.
 buffer readonly float x[];
 buffer readonly float weights[];
 buffer readonly float table[];
@@ -17,12 +19,18 @@ push float multiplier;
 push float inputScale;
 push uint lookupOffset;
 push float lookupScale;
+push uint tableRows;
+push uint tableStride;
 spec uint perLayerInput = 0;
 shared float squares[128];
 
 kernel(128) void main() {
   uint base = groupID.x * width;
   uint target = yOffset + (groupID.x * width);
+  uint rotation = tableOffset;
+  if (tableRows != 0u) {
+    rotation += (groupID.x / tableRows) * tableStride;
+  }
   float sum = 0.0;
   for (uint i = localIndex; i < width; i += 128u) {
     float value = x[base + i];
@@ -57,8 +65,8 @@ kernel(128) void main() {
       if (pair < rotary) {
         uint other = (i + halfWidth) % width;
         float paired = (x[base + other] * scale) * weights[wOffset + other];
-        float sine = table[tableOffset + (pair * 2u)];
-        float cosine = table[tableOffset + (pair * 2u) + 1u];
+        float sine = table[rotation + (pair * 2u)];
+        float cosine = table[rotation + (pair * 2u) + 1u];
         if (i < halfWidth) {
           value = (value * cosine) - (paired * sine);
         } else {

@@ -154,6 +154,24 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
      end;
      TPasLLMExpertBankLayers=array of TPasLLMExpertBankLayer;
 
+     // A mutable state of a decoder: the first Count values of an array the decoder owns.
+     TPasLLMLanguageState=record
+      Values:TPasLLMFloatDynamicArray;
+      Count:TPasLLMSizeInt;
+     end;
+     TPasLLMLanguageStates=array of TPasLLMLanguageState;
+
+     // The copy of one state in a snapshot, on the device when the state lives there.
+     TPasLLMLanguageStateCopy=record
+      Count:TPasLLMSizeInt;
+      Host:TPasLLMFloatDynamicArray;
+      Device:TPasLLMGPUBuffer;
+     end;
+     PPasLLMLanguageStateCopy=^TPasLLMLanguageStateCopy;
+     TPasLLMLanguageStateCopies=array of TPasLLMLanguageStateCopy;
+
+     TPasLLMLanguageSnapshot=class;
+
      { TPasLLMLanguageWeights }
      TPasLLMLanguageWeights=class
       private
@@ -164,6 +182,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fBudget,fClock:Int64;
        fEntries:TList;
        fStates:TList;
+       fSnapshots:TList;
        fDense:TPasLLMStringHashMap<TPasLLMGPUBuffer>;
        fMatrices:TPasLLMStringHashMap<TPasLLMPackedMatrix>;
        fBankLayers:TPasLLMExpertBankLayers;
@@ -177,6 +196,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fStats:TPasLLMLanguagePlacementStats;
        procedure Drop(const aIndex:integer);
        procedure ClearCache(const aPreserveState:boolean=true);
+       function DeviceState(const aMemory:TPasLLMFloatDynamicArray):TPasLLMGPUBuffer;
        procedure PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
                             const aFromIndex,aToIndex:TPasMPNativeInt);
        function TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aOutputs:TPasLLMInt32;
@@ -196,6 +216,10 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function MappedBF16(const aName:string):pointer; virtual;
        function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
                                 const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean; virtual;
+       // Several input rows of width aWidth through the packed rows of a matrix on the host, for checkpoints that store
+       // the matrix under another name or in another row order.
+       function TryPackedRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aRows:TPasLLMInt32;
+                              out aOutput:TPasLLMFloatDynamicArray):boolean; virtual;
        function ProjectPackedGGUF(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32;
                                   const aTensor:TPasLLMGGUFTensor;const aBase:TPasLLMInt64;const aPermutedHeads:boolean;
                                   const aLock:TCriticalSection;const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
@@ -232,9 +256,16 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function TryGatedMLP(const aGateName,aUpName,aDownName:string;const aInput:TPasLLMFloatDynamicArray;
                             out aOutput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32=1):boolean; overload;
        procedure ReleaseState(const aMemory:TPasLLMFloatDynamicArray;const aReadBack:boolean=false);
+       // Copy the states of a position into a new snapshot, device states on the device. Nil when device memory is
+       // short.
+       function SaveStates(const aPosition:TPasLLMInt32;const aStates:TPasLLMLanguageStates):TPasLLMLanguageSnapshot;
+       // Write the copies back into the same states, in the order they were saved.
+       procedure RestoreStates(const aSnapshot:TPasLLMLanguageSnapshot;const aStates:TPasLLMLanguageStates);
        function RunRecurrent(const aDevice:TPasLLMBackendGPU;const aKernel:TPasLLMUTF8String;
                              const aInput,aMemory,aOutput:TPasLLMFloatDynamicArray;const aNames:array of TPasLLMUTF8String;
                              const aValues:array of TPasLLMUInt32;const aGroupsX,aGroupsY:TPasLLMUInt32):boolean;
+       // The worker pool of the host projections, nil without one.
+       function HostPool:TPasMP;
        property Stats:TPasLLMLanguagePlacementStats read fStats;
        property CPUQ8KActivations:boolean read fCPUQ8KActivations write fCPUQ8KActivations;
        function Has(const aName:string):boolean; virtual; abstract;
@@ -252,6 +283,30 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        property GGUF:boolean read fGGUF;
      end;
 
+     { TPasLLMLanguageSnapshot }
+     // The mutable states of a decoder at one position, copied on the device where a state lives there. The key/value
+     // rows before the position are not copied, the decoder keeps them as long as its prefix stays the same. A
+     // placement change of the weights invalidates the snapshot.
+     TPasLLMLanguageSnapshot=class
+      private
+       fWeights:TPasLLMLanguageWeights;
+       fPosition:TPasLLMInt32;
+       fPinned:boolean;
+       fValid:boolean;
+       fCopies:TPasLLMLanguageStateCopies;
+       fHostBytes:TPasLLMInt64;
+       fDeviceBytes:TPasLLMInt64;
+       procedure ReleaseDevice;
+      public
+       constructor Create(const aWeights:TPasLLMLanguageWeights;const aPosition:TPasLLMInt32); reintroduce;
+       destructor Destroy; override;
+       property Position:TPasLLMInt32 read fPosition;
+       property Pinned:boolean read fPinned write fPinned;
+       property Valid:boolean read fValid;
+       property HostBytes:TPasLLMInt64 read fHostBytes;
+       property DeviceBytes:TPasLLMInt64 read fDeviceBytes;
+     end;
+
      { TPasLLMLanguageDecoder }
      TPasLLMLanguageDecoder=class
       protected
@@ -262,6 +317,16 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); virtual;
        destructor Destroy; override;
        procedure Reset; virtual; abstract;
+       // Positions of the prefix the decoder holds, -1 when it cannot shorten it or keep snapshots of it.
+       function CachedPositions:TPasLLMInt32; virtual;
+       // The states a later position depends on besides the key/value rows before it, always in the same order:
+       // recurrent memories, convolution histories and the rings of sliding attention. Empty for plain attention.
+       function MutableStates:TPasLLMLanguageStates; virtual;
+       // Shorten the prefix to aPosition. Without mutable states on its own, else after restoring the states of
+       // aPosition.
+       procedure Truncate(const aPosition:TPasLLMInt32); virtual;
+       function SaveSnapshot:TPasLLMLanguageSnapshot;
+       procedure RestoreSnapshot(const aSnapshot:TPasLLMLanguageSnapshot);
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                       const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); virtual; abstract;
        function EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens; virtual; abstract;
@@ -471,6 +536,7 @@ begin
  fHost:=TPasLLMCondLayers.Create;
  fEntries:=TList.Create;
  fStates:=TList.Create;
+ fSnapshots:=TList.Create;
  fDense:=TPasLLMStringHashMap<TPasLLMGPUBuffer>.Create(nil);
  fMatrices:=TPasLLMStringHashMap<TPasLLMPackedMatrix>.Create(nil);
  fDeviceLayers:=TPasLLMOffload.AllLayers;
@@ -478,9 +544,17 @@ begin
 end;
 
 destructor TPasLLMLanguageWeights.Destroy;
+var Index:TPasLLMInt32;
 begin
 
  ClearCache(false);
+
+ // Snapshots that outlive the weights no longer refer to them.
+ for Index:=0 to fSnapshots.Count-1 do begin
+  TPasLLMLanguageSnapshot(fSnapshots[Index]).fWeights:=nil;
+ end;
+ FreeAndNil(fSnapshots);
+
  FreeAndNil(fMatrices);
  FreeAndNil(fStates);
  FreeAndNil(fDense);
@@ -573,6 +647,11 @@ begin
   end;
  end;
 
+ // Snapshots hold the states of the old placement.
+ for Index:=0 to fSnapshots.Count-1 do begin
+  TPasLLMLanguageSnapshot(fSnapshots[Index]).fValid:=false;
+ end;
+
  if (fOps is TPasLLMCondLayersGPU) then begin
   if fUseMappedBF16 then begin
    fOps.ReleasePacked(self);
@@ -581,6 +660,9 @@ begin
   GPU.Backend.GPUContext.Lock.Acquire;
   try
    GPU.Backend.GPUContext.WaitIdle;
+   for Index:=0 to fSnapshots.Count-1 do begin
+    TPasLLMLanguageSnapshot(fSnapshots[Index]).ReleaseDevice;
+   end;
    // A device or placement change can continue an existing sequence on the host.
    while fStates.Count>0 do begin
     State:=TPasLLMRecurrentState(fStates[fStates.Count-1]);
@@ -641,6 +723,11 @@ begin
 
 end;
 
+function TPasLLMLanguageWeights.HostPool:TPasMP;
+begin
+ result:=fHost.Pool;
+end;
+
 function TPasLLMLanguageWeights.DeviceForLayer(const aName:string):TPasLLMBackendGPU;
 begin
  result:=nil;
@@ -671,6 +758,189 @@ begin
    end;
    break;
   end;
+ end;
+
+end;
+
+// The device buffer that holds a mutable state instead of its host array, nil while the host array is current.
+function TPasLLMLanguageWeights.DeviceState(const aMemory:TPasLLMFloatDynamicArray):TPasLLMGPUBuffer;
+var Index:TPasLLMInt32;
+    State:TPasLLMRecurrentState;
+begin
+ result:=nil;
+ if assigned(aMemory) then begin
+  for Index:=0 to fStates.Count-1 do begin
+   State:=TPasLLMRecurrentState(fStates[Index]);
+   if (pointer(State.fHost)=pointer(aMemory)) and State.fMutable then begin
+    result:=State.fBuffer;
+    break;
+   end;
+  end;
+ end;
+end;
+
+function TPasLLMLanguageWeights.SaveStates(const aPosition:TPasLLMInt32;const aStates:TPasLLMLanguageStates):TPasLLMLanguageSnapshot;
+var Index:TPasLLMInt32;
+    Item:PPasLLMLanguageStateCopy;
+    Bytes:TPasLLMSizeInt;
+    GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Failed:boolean;
+begin
+
+ for Index:=0 to length(aStates)-1 do begin
+  if (aStates[Index].Count<0) or (aStates[Index].Count>length(aStates[Index].Values)) then begin
+   raise ERangeError.Create('Invalid language decoder state');
+  end;
+ end;
+
+ result:=TPasLLMLanguageSnapshot.Create(self,aPosition);
+ try
+  SetLength(result.fCopies,length(aStates));
+
+  // Host states are copied on the host.
+  for Index:=0 to length(aStates)-1 do begin
+   Item:=@result.fCopies[Index];
+   Item^.Count:=aStates[Index].Count;
+   if not assigned(DeviceState(aStates[Index].Values)) then begin
+    Item^.Host:=copy(aStates[Index].Values,0,Item^.Count);
+    inc(result.fHostBytes,TPasLLMInt64(Item^.Count)*SizeOf(TPasLLMFloat));
+   end;
+  end;
+
+  if fOps is TPasLLMCondLayersGPU then begin
+   GPU:=TPasLLMCondLayersGPU(fOps).Backend;
+   Context:=GPU.GPUContext;
+   Failed:=false;
+   Context.Lock.Acquire;
+   try
+
+    // Allocate all device copies before recording, a device short of memory gets no snapshot.
+    for Index:=0 to length(aStates)-1 do begin
+     Item:=@result.fCopies[Index];
+     Bytes:=Item^.Count*SizeOf(TPasLLMFloat);
+     if (Bytes>0) and assigned(DeviceState(aStates[Index].Values)) then begin
+      if Context.CanCacheDeviceBuffer(Bytes) then begin
+       Item^.Device:=Context.TryAllocateDeviceBuffer(Bytes);
+      end;
+      if not assigned(Item^.Device) then begin
+       Failed:=true;
+       break;
+      end;
+      inc(result.fDeviceBytes,Bytes);
+     end;
+    end;
+
+    // One submission copies every device state.
+    if (not Failed) and (result.fDeviceBytes>0) then begin
+     GPU.BeginKernelBatch;
+     try
+      for Index:=0 to length(aStates)-1 do begin
+       Item:=@result.fCopies[Index];
+       if assigned(Item^.Device) then begin
+        GPU.RecordCopy(DeviceState(aStates[Index].Values),Item^.Device,0,0,Item^.Count*SizeOf(TPasLLMFloat),false);
+       end;
+      end;
+     except
+      GPU.EndKernelBatch(false);
+      raise;
+     end;
+     GPU.EndKernelBatch(true);
+    end;
+
+   finally
+    Context.Lock.Release;
+   end;
+   if Failed then begin
+    FreeAndNil(result);
+    exit;
+   end;
+  end;
+
+  fSnapshots.Add(result);
+ except
+  FreeAndNil(result);
+  raise;
+ end;
+
+end;
+
+procedure TPasLLMLanguageWeights.RestoreStates(const aSnapshot:TPasLLMLanguageSnapshot;const aStates:TPasLLMLanguageStates);
+var Index:TPasLLMInt32;
+    Item:PPasLLMLanguageStateCopy;
+    Target:TPasLLMGPUBuffer;
+    Bytes:TPasLLMSizeInt;
+    GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Copies:boolean;
+begin
+
+ if (not aSnapshot.fValid) or (aSnapshot.fWeights<>self) or (length(aStates)<>length(aSnapshot.fCopies)) then begin
+  raise EInvalidOperation.Create('Language snapshot of another decoder state');
+ end;
+ for Index:=0 to length(aStates)-1 do begin
+  if length(aStates[Index].Values)<aSnapshot.fCopies[Index].Count then begin
+   raise ERangeError.Create('Language snapshot exceeds a decoder state');
+  end;
+ end;
+
+ // Without a device every copy is on the host.
+ if not (fOps is TPasLLMCondLayersGPU) then begin
+  for Index:=0 to length(aStates)-1 do begin
+   Item:=@aSnapshot.fCopies[Index];
+   if Item^.Count>0 then begin
+    Move(Item^.Host[0],pointer(aStates[Index].Values)^,Item^.Count*SizeOf(TPasLLMFloat));
+   end;
+  end;
+  exit;
+ end;
+
+ GPU:=TPasLLMCondLayersGPU(fOps).Backend;
+ Context:=GPU.GPUContext;
+ Context.Lock.Acquire;
+ try
+
+  // Each copy goes to where the state lives now, transfers between host and device first.
+  Copies:=false;
+  for Index:=0 to length(aStates)-1 do begin
+   Item:=@aSnapshot.fCopies[Index];
+   Bytes:=Item^.Count*SizeOf(TPasLLMFloat);
+   if Bytes>0 then begin
+    Target:=DeviceState(aStates[Index].Values);
+    if assigned(Target) then begin
+     if assigned(Item^.Device) then begin
+      Copies:=true;
+     end else begin
+      Context.WriteBuffer(Target,0,pointer(Item^.Host),Bytes);
+     end;
+    end else if assigned(Item^.Device) then begin
+     Context.ReadBuffer(Item^.Device,0,pointer(aStates[Index].Values),Bytes);
+    end else begin
+     Move(Item^.Host[0],pointer(aStates[Index].Values)^,Bytes);
+    end;
+   end;
+  end;
+
+  // One submission for the copies from device to device.
+  if Copies then begin
+   GPU.BeginKernelBatch;
+   try
+    for Index:=0 to length(aStates)-1 do begin
+     Item:=@aSnapshot.fCopies[Index];
+     Target:=DeviceState(aStates[Index].Values);
+     if assigned(Target) and assigned(Item^.Device) and (Item^.Count>0) then begin
+      GPU.RecordCopy(Item^.Device,Target,0,0,Item^.Count*SizeOf(TPasLLMFloat),false);
+     end;
+    end;
+   except
+    GPU.EndKernelBatch(false);
+    raise;
+   end;
+   GPU.EndKernelBatch(true);
+  end;
+
+ finally
+  Context.Lock.Release;
  end;
 
 end;
@@ -1357,6 +1627,12 @@ end;
 
 function TPasLLMLanguageWeights.TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
                                                 const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean;
+begin
+ result:=false;
+end;
+
+function TPasLLMLanguageWeights.TryPackedRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aRows:TPasLLMInt32;
+                                              out aOutput:TPasLLMFloatDynamicArray):boolean;
 begin
  result:=false;
 end;
@@ -2104,6 +2380,9 @@ begin
    if TryHostRows(Tensor,Lock,aInput,aWidth,Outputs,Base,aSoftCap,result) then begin
     exit;
    end;
+   if (Rows>1) and (aExpert<0) and (aSoftCap=0.0) and TryPackedRows(aName,aInput,aWidth,Outputs,result) then begin
+    exit;
+   end;
   end else if (Rows>1) and (aExpert<0) and (aSoftCap=0.0) then begin
    if TryDeviceRows(aName,aInput,aWidth,Outputs,result) then begin
     exit;
@@ -2143,6 +2422,57 @@ begin
 
 end;
 
+{ TPasLLMLanguageSnapshot }
+
+constructor TPasLLMLanguageSnapshot.Create(const aWeights:TPasLLMLanguageWeights;const aPosition:TPasLLMInt32);
+begin
+ inherited Create;
+ fWeights:=aWeights;
+ fPosition:=aPosition;
+ fPinned:=false;
+ fValid:=true;
+ fCopies:=nil;
+ fHostBytes:=0;
+ fDeviceBytes:=0;
+end;
+
+destructor TPasLLMLanguageSnapshot.Destroy;
+var Context:TPasLLMGPUContext;
+begin
+
+ // Device copies are freed under the lock of their context.
+ if assigned(fWeights) then begin
+  fWeights.fSnapshots.Remove(self);
+  if (fDeviceBytes>0) and (fWeights.fOps is TPasLLMCondLayersGPU) then begin
+   Context:=TPasLLMCondLayersGPU(fWeights.fOps).Backend.GPUContext;
+   Context.Lock.Acquire;
+   try
+    ReleaseDevice;
+   finally
+    Context.Lock.Release;
+   end;
+  end;
+ end;
+ ReleaseDevice;
+ fCopies:=nil;
+
+ inherited Destroy;
+
+end;
+
+// The caller holds the lock of the device context.
+procedure TPasLLMLanguageSnapshot.ReleaseDevice;
+var Index:TPasLLMInt32;
+begin
+ for Index:=0 to length(fCopies)-1 do begin
+  if assigned(fCopies[Index].Device) then begin
+   FreeAndNil(fCopies[Index].Device);
+   fValid:=false;
+  end;
+ end;
+ fDeviceBytes:=0;
+end;
+
 { TPasLLMLanguageDecoder }
 
 constructor TPasLLMLanguageDecoder.Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject);
@@ -2179,6 +2509,43 @@ begin
  end else begin
   result:=fWeights.Linear('model.embed_tokens.weight',aHidden);
  end;
+end;
+
+function TPasLLMLanguageDecoder.CachedPositions:TPasLLMInt32;
+begin
+ result:=-1;
+end;
+
+function TPasLLMLanguageDecoder.MutableStates:TPasLLMLanguageStates;
+begin
+ result:=nil;
+end;
+
+procedure TPasLLMLanguageDecoder.Truncate(const aPosition:TPasLLMInt32);
+begin
+ raise EInvalidOperation.Create('The selected decoder cannot shorten its cached prefix');
+end;
+
+// Nil when the decoder holds no prefix it could resume from or the device cannot hold the copies.
+function TPasLLMLanguageDecoder.SaveSnapshot:TPasLLMLanguageSnapshot;
+var Position:TPasLLMInt32;
+begin
+ Position:=CachedPositions;
+ if Position>0 then begin
+  result:=fWeights.SaveStates(Position,MutableStates);
+ end else begin
+  result:=nil;
+ end;
+end;
+
+// The key/value rows before the position are still those of the snapshot when the prefix has not changed since.
+procedure TPasLLMLanguageDecoder.RestoreSnapshot(const aSnapshot:TPasLLMLanguageSnapshot);
+begin
+ if (aSnapshot.Position<=0) or (aSnapshot.Position>CachedPositions) then begin
+  raise ERangeError.Create('Language snapshot outside the cached prefix');
+ end;
+ fWeights.RestoreStates(aSnapshot,MutableStates);
+ Truncate(aSnapshot.Position);
 end;
 
 end.

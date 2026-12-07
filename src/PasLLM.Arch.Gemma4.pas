@@ -81,6 +81,16 @@ type TPasLLMGemma4Cache=record
      PPasLLMGemma4Cache=^TPasLLMGemma4Cache;
      TPasLLMGemma4Caches=array of TPasLLMGemma4Cache;
 
+     // The keys and values a prompt block computed for an independent cache, kept apart until every layer of the block
+     // has attended, because a sliding ring would overwrite rows that earlier positions of the block still see.
+     TPasLLMGemma4Pending=record
+      Keys:TPasLLMFloatDynamicArray;
+      Values:TPasLLMFloatDynamicArray;
+      Width:TPasLLMInt32;
+     end;
+     PPasLLMGemma4Pending=^TPasLLMGemma4Pending;
+     TPasLLMGemma4PendingRows=array of TPasLLMGemma4Pending;
+
      { TPasLLMGemma4Decoder }
      TPasLLMGemma4Decoder=class(TPasLLMLanguageDecoder)
       private
@@ -98,15 +108,24 @@ type TPasLLMGemma4Cache=record
        fOutputNorm:TPasLLMFloatDynamicArray;
        function Weight(const aHF,aGG:string):string;
        procedure GrowCache(var aCache:TPasLLMGemma4Cache;const aRow,aWidth:TPasLLMInt32);
-       function DeviceLayers(const aPosition:TPasLLMInt32;const aLookup:TPasLLMFloatDynamicArray;
+       function DeviceLayers(const aPosition,aPositions:TPasLLMInt32;const aLookup:TPasLLMFloatDynamicArray;
                              var aHidden:TPasLLMFloatDynamicArray):boolean;
        function Attend(const aLayer,aPosition:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+       function PromptAttend(const aLayer,aPositions:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                             var aPending:TPasLLMGemma4PendingRows):TPasLLMFloatDynamicArray;
       public
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
        procedure Reset; override;
+       function CachedPositions:TPasLLMInt32; override;
+       function MutableStates:TPasLLMLanguageStates; override;
+       procedure Truncate(const aPosition:TPasLLMInt32); override;
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                       const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); override;
+       // Evaluate up to 32 text tokens from aPosition on and leave the same state as single steps would. The rotary
+       // positions follow the cache positions, as in Step.
+       procedure StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                           out aRows:TPasLLMFloatDynamicArrayDynamicArray);
        function EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens; override;
        function EncodeAudio(const aAudio:TPasLLMLanguageAudio):TPasLLMFloatDynamicArray; override;
        function Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray; override;
@@ -227,6 +246,53 @@ begin
   Cache^.Capacity:=0;
  end;
 
+end;
+
+function TPasLLMGemma4Decoder.CachedPositions:TPasLLMInt32;
+begin
+ result:=fLength;
+end;
+
+// Sliding layers overwrite the oldest row of their ring, so the visible rows of each independent ring belong to the
+// state. Full layers keep every row and need only the truncation.
+function TPasLLMGemma4Decoder.MutableStates:TPasLLMLanguageStates;
+var Index,Count:TPasLLMInt32;
+    Cache:PPasLLMGemma4Cache;
+    Rows:TPasLLMSizeInt;
+begin
+
+ Count:=0;
+ for Index:=0 to length(fCache)-1 do begin
+  if fCache[Index].Sliding and (fCache[Index].Source=Index) then begin
+   inc(Count,2);
+  end;
+ end;
+
+ result:=nil;
+ SetLength(result,Count);
+ Count:=0;
+ for Index:=0 to length(fCache)-1 do begin
+  Cache:=@fCache[Index];
+  if Cache^.Sliding and (Cache^.Source=Index) then begin
+   Rows:=min(fLength,Cache^.Capacity);
+   result[Count].Values:=Cache^.Keys;
+   result[Count+1].Values:=Cache^.Values;
+   if Cache^.Capacity>0 then begin
+    result[Count].Count:=Rows*(length(Cache^.Keys) div Cache^.Capacity);
+    result[Count+1].Count:=Rows*(length(Cache^.Values) div Cache^.Capacity);
+   end;
+   inc(Count,2);
+  end;
+ end;
+
+end;
+
+procedure TPasLLMGemma4Decoder.Truncate(const aPosition:TPasLLMInt32);
+begin
+ if (aPosition<0) or (aPosition>fLength) then begin
+  raise ERangeError.Create('Gemma 4 decoder cannot extend its cached prefix');
+ end;
+ fLength:=aPosition;
 end;
 
 // Preserve live KV rows before reallocating the host arrays of a device-backed cache.
@@ -359,8 +425,143 @@ begin
 
 end;
 
+// Attend the positions of a prompt block on the host. Each position sees the cache rows before the block, from its
+// window on in a sliding layer, and the rows of the block up to its own, which wait in aPending until the block ends.
+function TPasLLMGemma4Decoder.PromptAttend(const aLayer,aPositions:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                                          var aPending:TPasLLMGemma4PendingRows):TPasLLMFloatDynamicArray;
+var HFPrefix,GGUFPrefix:string;
+    Query,Key,Value,Scores,Context:TPasLLMFloatDynamicArray;
+    Cache:PPasLLMGemma4Cache;
+    Pending:PPasLLMGemma4Pending;
+    Keys,Values:PPasLLMFloatArray;
+    Head,Row,HeadWidth,QueryWidth,KVHeads,KVWidth,Source,Position,FirstPosition,Count,PositionIndex,Channel,Offset:TPasLLMInt32;
+    Base,QueryBase:TPasLLMSizeInt;
+    DotProduct:TPasLLMDouble;
+    Sliding:boolean;
+
+ function Name(const aHF,aGG:string):string;
+ begin
+  result:=Weight(HFPrefix+aHF+'.weight',GGUFPrefix+aGG+'.weight');
+ end;
+
+ // The rows of a visible position and the offset of its row: the block rows from the first position of the block on,
+ // else the cache rows.
+ function Locate(const aVisible:TPasLLMInt32;out aKeys,aValues:PPasLLMFloatArray):TPasLLMSizeInt;
+ begin
+  if aVisible>=fLength then begin
+   aKeys:=pointer(Pending^.Keys);
+   aValues:=pointer(Pending^.Values);
+   result:=TPasLLMSizeInt(aVisible-fLength)*KVWidth;
+  end else begin
+   aKeys:=pointer(Cache^.Keys);
+   aValues:=pointer(Cache^.Values);
+   if Sliding then begin
+    result:=TPasLLMSizeInt(aVisible mod fWindow)*KVWidth;
+   end else begin
+    result:=TPasLLMSizeInt(aVisible)*KVWidth;
+   end;
+  end;
+ end;
+
+begin
+
+ // Project and rotate the queries of all positions together.
+ HFPrefix:='layers.'+IntToStr(aLayer)+'.self_attn.';
+ GGUFPrefix:='blk.'+IntToStr(aLayer)+'.';
+ Query:=fWeights.LinearRows(Name('q_proj','attn_q'),aInput,fWidth);
+ QueryWidth:=length(Query) div aPositions;
+ HeadWidth:=QueryWidth div fHeads;
+ if (HeadWidth<=0) or (length(Query)<>((HeadWidth*fHeads)*aPositions)) then begin
+  raise EConvertError.Create('Invalid Gemma 4 query dimensions');
+ end;
+ GemmaNorm(Query,fWeights.Read(Name('q_norm','attn_q_norm')),HeadWidth,fEpsilon);
+
+ Cache:=@fCache[aLayer];
+ Sliding:=Cache^.Sliding;
+ for Row:=0 to aPositions-1 do begin
+  for Head:=0 to fHeads-1 do begin
+   GemmaRotate(Query,(Row*QueryWidth)+(Head*HeadWidth),HeadWidth,fLength+Row,fTheta[Sliding],fFraction[Sliding]);
+  end;
+ end;
+
+ // Shared layers read the rows of the most recent independent cache of the same type.
+ Source:=Cache^.Source;
+ Cache:=@fCache[Source];
+ Pending:=@aPending[Source];
+ fWeights.ReleaseState(Cache^.Keys,true);
+ fWeights.ReleaseState(Cache^.Values,true);
+ if Source=aLayer then begin
+
+  Key:=fWeights.LinearRows(Name('k_proj','attn_k'),aInput,fWidth);
+  Value:=fWeights.LinearRows(Name('v_proj','attn_v'),aInput,fWidth);
+  KVWidth:=length(Key) div aPositions;
+  if (KVWidth<=0) or ((KVWidth mod HeadWidth)<>0) or (length(Key)<>(KVWidth*aPositions)) or (length(Value)<>length(Key)) then begin
+   raise EConvertError.Create('Invalid Gemma 4 key/value dimensions');
+  end;
+  GemmaNorm(Key,fWeights.Read(Name('k_norm','attn_k_norm')),HeadWidth,fEpsilon);
+  GemmaNorm(Value,nil,HeadWidth,fEpsilon);
+  for Row:=0 to aPositions-1 do begin
+   for Head:=0 to (KVWidth div HeadWidth)-1 do begin
+    GemmaRotate(Key,(Row*KVWidth)+(Head*HeadWidth),HeadWidth,fLength+Row,fTheta[Sliding],fFraction[Sliding]);
+   end;
+  end;
+  Pending^.Keys:=Key;
+  Pending^.Values:=Value;
+  Pending^.Width:=KVWidth;
+
+ end;
+
+ KVWidth:=Pending^.Width;
+ KVHeads:=KVWidth div HeadWidth;
+ if (KVHeads<=0) or ((fHeads mod KVHeads)<>0) or ((Cache^.Capacity>0) and ((length(Cache^.Keys) div Cache^.Capacity)<>KVWidth)) then begin
+  raise EConvertError.Create('Incompatible Gemma 4 grouped query heads');
+ end;
+
+ // Normalize the scores of each query head over the visible positions in the order of single steps.
+ SetLength(Context,length(Query));
+ for Row:=0 to aPositions-1 do begin
+
+  Position:=fLength+Row;
+  FirstPosition:=0;
+  if Sliding then begin
+   FirstPosition:=max(0,Position-fWindow+1);
+  end;
+  Count:=Position-FirstPosition+1;
+  SetLength(Scores,Count);
+  QueryBase:=TPasLLMSizeInt(Row)*QueryWidth;
+
+  for Head:=0 to fHeads-1 do begin
+   Offset:=(Head div (fHeads div KVHeads))*HeadWidth;
+   for PositionIndex:=0 to Count-1 do begin
+    Base:=Locate(FirstPosition+PositionIndex,Keys,Values)+Offset;
+    DotProduct:=0.0;
+    for Channel:=0 to HeadWidth-1 do begin
+     DotProduct:=DotProduct+(Query[(QueryBase+(Head*HeadWidth))+Channel]*Keys^[Base+Channel]);
+    end;
+    Scores[PositionIndex]:=DotProduct;
+   end;
+
+   GemmaSoftmax(Scores,Count);
+   for PositionIndex:=0 to Count-1 do begin
+    Base:=Locate(FirstPosition+PositionIndex,Keys,Values)+Offset;
+    for Channel:=0 to HeadWidth-1 do begin
+     Context[(QueryBase+(Head*HeadWidth))+Channel]:=Context[(QueryBase+(Head*HeadWidth))+Channel]+
+                                                    (Scores[PositionIndex]*Values^[Base+Channel]);
+    end;
+   end;
+  end;
+
+ end;
+
+ result:=fWeights.LinearRows(Name('o_proj','attn_output'),Context,QueryWidth);
+
+end;
+
 // Record all resident GGUF decoder layers together so only the token input and final hidden state cross the device boundary.
-function TPasLLMGemma4Decoder.DeviceLayers(const aPosition:TPasLLMInt32;const aLookup:TPasLLMFloatDynamicArray;
+// A prompt block of aPositions positions shares each projection. Its rows enter a full cache directly; a sliding ring
+// keeps its rows until all layers have attended, the block attends a staged copy of the window before it, followed by
+// its own rows, and the ring takes the block rows at the end.
+function TPasLLMGemma4Decoder.DeviceLayers(const aPosition,aPositions:TPasLLMInt32;const aLookup:TPasLLMFloatDynamicArray;
                                           var aHidden:TPasLLMFloatDynamicArray):boolean;
 type TPasLLMGemma4DeviceLayer=record
       Query:TPasLLMPackedMatrix;
@@ -380,6 +581,7 @@ type TPasLLMGemma4DeviceLayer=record
       CacheRow:TPasLLMInt32;
       Visible:TPasLLMInt32;
       AttentionTiles:TPasLLMInt32;
+      Staging:TPasLLMInt32;
      end;
      PPasLLMGemma4DeviceLayer=^TPasLLMGemma4DeviceLayer;
      TPasLLMGemma4DeviceLayers=array of TPasLLMGemma4DeviceLayer;
@@ -392,11 +594,12 @@ var GPU:TPasLLMBackendGPU;
     Input,Scales:TPasLLMFloatDynamicArray;
     ScaleOffset:TPasLLMSizeInt;
     InputProjection:TPasLLMPackedMatrix;
-    PerLayer,PerLayerNorm,OutputNorm:TPasLLMGPUBuffer;
+    PerLayer,PerLayerNorm,OutputNorm,Staging,KeyTarget,ValueTarget:TPasLLMGPUBuffer;
     State,Residual,Normalized,Raw,Other,Queries,TileBuffer,AttentionOutput:TPasLLMGPUBuffer;
     Normalize,Combine,Activate,Attention,TiledAttention,Merge,AttentionKernel:TPasLLMGPUKernel;
-    HeadWidth,PairCount,TableOffset:array[boolean] of TPasLLMInt32;
-    Index,Pair,MaxRaw,MaxOther,MaxQuery,Tiles,MaxTileFloats,GroupsZ:TPasLLMInt32;
+    HeadWidth,PairCount,TableOffset,TableStride:array[boolean] of TPasLLMInt32;
+    Index,Pair,Row,MaxRaw,MaxOther,MaxQuery,Tiles,MaxTileFloats,GroupsZ,LookupSize,Old,StagingFloats:TPasLLMInt32;
+    KeyOffset,ValueOffset:TPasLLMUInt32;
     TileFloats:TPasLLMInt64;
     Phase:TPasLLMDouble;
     Sliding:boolean;
@@ -428,17 +631,53 @@ var GPU:TPasLLMBackendGPU;
 
  procedure ProjectMatrix(const aMatrix:TPasLLMPackedMatrix;const aInput,aOutput:TPasLLMGPUBuffer);
  begin
-  aMatrix.RecordProjection(GPU,aMatrix.ProjectionKernel(Context),aInput,aOutput);
+  if aPositions=1 then begin
+   aMatrix.RecordProjection(GPU,aMatrix.ProjectionKernel(Context),aInput,aOutput);
+  end else begin
+   aMatrix.RecordRows(GPU,aInput,aOutput,aPositions,0,aMatrix.Rows);
+  end;
   inc(Tiles,length(aMatrix.Tiles));
  end;
 
+ // aRows counts the normalized rows of all positions, each position reads its own residual row and rotary table.
  procedure Norm(const aInput,aOutput:TPasLLMGPUBuffer;const aWidth,aRows,aNormOffset:TPasLLMInt32;
                 const aOutputOffset,aPairs:TPasLLMUInt32;const aResidual:boolean=false;const aScale:TPasLLMFloat=1.0);
  begin
-  GPU.RecordKernel(Normalize,[aInput,Layer^.Weights,fWeights.VectorInput,Residual,aOutput],
-                   ['width','yOffset','wOffset','tableOffset','weighted','rotary','addResidual','epsilon','multiplier'],
-                   [aWidth,aOutputOffset,max(0,aNormOffset),TableOffset[Sliding],ord(aNormOffset>=0),aPairs,
-                    ord(aResidual),PPasLLMUInt32(@Epsilon)^,PPasLLMUInt32(@aScale)^],aRows);
+  if aPositions=1 then begin
+   GPU.RecordKernel(Normalize,[aInput,Layer^.Weights,fWeights.VectorInput,Residual,aOutput],
+                    ['width','yOffset','wOffset','tableOffset','weighted','rotary','addResidual','epsilon','multiplier'],
+                    [aWidth,aOutputOffset,max(0,aNormOffset),TableOffset[Sliding],ord(aNormOffset>=0),aPairs,
+                     ord(aResidual),PPasLLMUInt32(@Epsilon)^,PPasLLMUInt32(@aScale)^],aRows);
+  end else begin
+   GPU.RecordKernel(Normalize,[aInput,Layer^.Weights,fWeights.VectorInput,Residual,aOutput],
+                    ['width','yOffset','wOffset','tableOffset','weighted','rotary','addResidual','epsilon','multiplier',
+                     'residualStride','tableRows','tableStride'],
+                    [aWidth,aOutputOffset,max(0,aNormOffset),TableOffset[Sliding],ord(aNormOffset>=0),aPairs,
+                     ord(aResidual),PPasLLMUInt32(@Epsilon)^,PPasLLMUInt32(@aScale)^,aWidth,aRows div aPositions,
+                     TableStride[Sliding]],aRows);
+  end;
+ end;
+
+ // Copy the rows of aCount consecutive positions from aFirst on between a ring and its staging, which holds them from the
+ // float offset aOffset on in the order of the positions.
+ procedure StageRows(const aRing,aStage:TPasLLMGPUBuffer;const aFirst,aCount,aOffset,aWidth:TPasLLMInt32;const aToRing:boolean);
+ var Done,Slot,Count:TPasLLMInt32;
+     RingBytes,StageBytes,Bytes:TPasLLMSizeInt;
+ begin
+  Done:=0;
+  while Done<aCount do begin
+   Slot:=(aFirst+Done) mod fWindow;
+   Count:=min(aCount-Done,fWindow-Slot);
+   RingBytes:=(TPasLLMSizeInt(Slot)*aWidth)*SizeOf(TPasLLMFloat);
+   StageBytes:=(TPasLLMSizeInt(aOffset)+(TPasLLMSizeInt(Done)*aWidth))*SizeOf(TPasLLMFloat);
+   Bytes:=(TPasLLMSizeInt(Count)*aWidth)*SizeOf(TPasLLMFloat);
+   if aToRing then begin
+    GPU.RecordCopy(aStage,aRing,StageBytes,RingBytes,Bytes);
+   end else begin
+    GPU.RecordCopy(aRing,aStage,RingBytes,StageBytes,Bytes);
+   end;
+   inc(Done,Count);
+  end;
  end;
 
  procedure Gate(const aOther:TPasLLMGPUBuffer;const aCount,aOffset:TPasLLMInt32);
@@ -451,24 +690,27 @@ begin
 
  result:=false;
  GPU:=fWeights.DeviceForLayer('blk.0.');
- if (not assigned(GPU)) or (not fWeights.GGUF) then begin
+ if (not assigned(GPU)) or (not fWeights.GGUF) or (aPositions<1) or ((length(aLookup) mod aPositions)<>0) then begin
   exit;
  end;
+ LookupSize:=length(aLookup) div aPositions;
+ Old:=aPosition-max(0,(aPosition-fWindow)+1);
  Context:=GPU.GPUContext;
  Context.Lock.Acquire;
  try
   InputProjection:=fWeights.CachedMatrix('per_layer_model_proj.weight');
-  if not Matches(InputProjection,fWidth,length(aLookup)) then begin
+  if not Matches(InputProjection,fWidth,LookupSize) then begin
    exit;
   end;
 
   SetLength(Layers,fDepth);
   HeadWidth[false]:=0;
   HeadWidth[true]:=0;
-  MaxRaw:=max(fWidth,length(aLookup));
+  MaxRaw:=max(fWidth,LookupSize);
   MaxOther:=0;
   MaxQuery:=0;
   MaxTileFloats:=0;
+  StagingFloats:=0;
 
   // The scalar path populates the packed matrix cache on first use and handles partial placement.
   for Index:=0 to length(Layers)-1 do begin
@@ -516,16 +758,38 @@ begin
 
    Layer^.CacheRow:=aPosition;
    Layer^.Visible:=aPosition+1;
+   Layer^.Staging:=-1;
    if Sliding then begin
     Layer^.CacheRow:=aPosition mod fWindow;
     Layer^.Visible:=min(aPosition+1,fWindow);
    end;
-   if (TPasLLMInt64(Layer^.Visible)*Layer^.KVWidth)>high(TPasLLMUInt32) then begin
+
+   // A block appends to a full cache and grows a ring up to its highest row. Each independent ring stages the window
+   // before the block and the rows of the block, shared layers attend the staging of their source.
+   if aPositions>1 then begin
+    Layer^.CacheRow:=(aPosition+aPositions)-1;
+    Layer^.Visible:=aPosition+aPositions;
+    if Sliding then begin
+     Layer^.CacheRow:=((aPosition+aPositions)-1) mod fWindow;
+     if (aPosition div fWindow)<>(((aPosition+aPositions)-1) div fWindow) then begin
+      Layer^.CacheRow:=fWindow-1;
+     end;
+     Layer^.Visible:=Old+aPositions;
+     if Cache^.Source=Index then begin
+      Layer^.Staging:=StagingFloats;
+      inc(StagingFloats,(2*Layer^.Visible)*Layer^.KVWidth);
+     end else begin
+      Layer^.Staging:=Layers[Cache^.Source].Staging;
+     end;
+    end;
+   end;
+   if ((TPasLLMInt64(Layer^.Visible)*Layer^.KVWidth)>high(TPasLLMUInt32)) or
+      ((TPasLLMInt64(StagingFloats)*SizeOf(TPasLLMFloat))>high(TPasLLMInt32)) then begin
     exit;
    end;
 
    // Wide heads read consecutive channels within each subgroup. Bound the partial-softmax workspace.
-   if TGUSLCapability.SubgroupShuffle in Context.Capabilities then begin
+   if (aPositions=1) and (TGUSLCapability.SubgroupShuffle in Context.Capabilities) then begin
     Layer^.AttentionTiles:=1+((Layer^.Visible-1) div 32);
     TileFloats:=(TPasLLMInt64(Layer^.AttentionTiles)*fHeads)*(Layer^.HeadWidth+2);
     if (Layer^.AttentionTiles<=65535) and (TileFloats<=(8 shl 20)) then begin
@@ -591,10 +855,11 @@ begin
 
   end;
 
-  // Every layer of the same attention type uses the same rotary table for this position.
-  SetLength(Input,fWidth+length(aLookup));
-  Move(aHidden[0],Input[0],fWidth*SizeOf(TPasLLMFloat));
-  Move(aLookup[0],Input[fWidth],length(aLookup)*SizeOf(TPasLLMFloat));
+  // Every layer of the same attention type uses the same rotary table for a position, one table per position after
+  // the hidden and the lookup rows.
+  SetLength(Input,(fWidth*aPositions)+length(aLookup));
+  Move(aHidden[0],Input[0],(fWidth*aPositions)*SizeOf(TPasLLMFloat));
+  Move(aLookup[0],Input[fWidth*aPositions],length(aLookup)*SizeOf(TPasLLMFloat));
   for Sliding:=false to true do begin
 
    TableOffset[Sliding]:=length(Input);
@@ -603,23 +868,30 @@ begin
       ((HeadWidth[Sliding]>0) and (fTheta[Sliding]<=0.0)) then begin
     raise EConvertError.Create('Invalid Gemma 4 rotary dimensions');
    end;
-   SetLength(Input,length(Input)+(PairCount[Sliding]*2));
-   for Pair:=0 to PairCount[Sliding]-1 do begin
-    Phase:=aPosition*power(fTheta[Sliding],-Pair/(HeadWidth[Sliding] div 2));
-    Input[TableOffset[Sliding]+(Pair*2)]:=sin(Phase);
-    Input[TableOffset[Sliding]+(Pair*2)+1]:=cos(Phase);
+   TableStride[Sliding]:=PairCount[Sliding]*2;
+   SetLength(Input,length(Input)+(TableStride[Sliding]*aPositions));
+   for Row:=0 to aPositions-1 do begin
+    for Pair:=0 to PairCount[Sliding]-1 do begin
+     Phase:=(aPosition+Row)*power(fTheta[Sliding],-Pair/(HeadWidth[Sliding] div 2));
+     Input[(TableOffset[Sliding]+(Row*TableStride[Sliding]))+(Pair*2)]:=sin(Phase);
+     Input[(TableOffset[Sliding]+(Row*TableStride[Sliding]))+(Pair*2)+1]:=cos(Phase);
+    end;
    end;
 
   end;
 
   // Reserve the shared workspace and resolve all non-projection pipelines before recording.
   fWeights.PrepareVectors(Context,Input,aHidden);
-  State:=fWeights.Scratch(Context,0,fWidth);
-  Normalized:=fWeights.Scratch(Context,1,fWidth);
-  Raw:=fWeights.Scratch(Context,2,MaxRaw);
-  Other:=fWeights.Scratch(Context,3,MaxOther);
-  Queries:=fWeights.Scratch(Context,4,MaxQuery);
+  State:=fWeights.Scratch(Context,0,fWidth*aPositions);
+  Normalized:=fWeights.Scratch(Context,1,fWidth*aPositions);
+  Raw:=fWeights.Scratch(Context,2,MaxRaw*aPositions);
+  Other:=fWeights.Scratch(Context,3,MaxOther*aPositions);
+  Queries:=fWeights.Scratch(Context,4,MaxQuery*aPositions);
   PerLayer:=fWeights.Scratch(Context,6,length(aLookup));
+  Staging:=nil;
+  if StagingFloats>0 then begin
+   Staging:=fWeights.Scratch(Context,7,StagingFloats);
+  end;
   Activate:=Context.GetKernel('gated',['activation'],[1]);
   Normalize:=Context.GetKernel('gemmanorm',[],[]);
   Combine:=Context.GetKernel('gemmanorm',['perLayerInput'],[1]);
@@ -643,24 +915,58 @@ begin
    ProjectMatrix(InputProjection,fWeights.VectorInput,Raw);
    GPU.RecordKernel(Combine,[Raw,PerLayerNorm,fWeights.VectorInput,fWeights.VectorInput,PerLayer],
                     ['width','weighted','epsilon','inputScale','lookupOffset','lookupScale'],
-                    [fPerLayer,1,PPasLLMUInt32(@Epsilon)^,PPasLLMUInt32(@InputScale)^,fWidth,PPasLLMUInt32(@LookupScale)^],fDepth);
+                    [fPerLayer,1,PPasLLMUInt32(@Epsilon)^,PPasLLMUInt32(@InputScale)^,fWidth*aPositions,PPasLLMUInt32(@LookupScale)^],
+                    fDepth*aPositions);
+
+   // The window before a block moves from each independent ring into its staging, in the order of the positions.
+   if assigned(Staging) then begin
+    for Index:=0 to length(Layers)-1 do begin
+     Layer:=@Layers[Index];
+     if (Layer^.Staging>=0) and (fCache[Index].Source=Index) then begin
+      StageRows(Layer^.Keys,Staging,aPosition-Old,Old,Layer^.Staging,Layer^.KVWidth,false);
+      StageRows(Layer^.Values,Staging,aPosition-Old,Old,Layer^.Staging+(Layer^.Visible*Layer^.KVWidth),Layer^.KVWidth,false);
+     end;
+    end;
+   end;
 
    for Index:=0 to length(Layers)-1 do begin
     Layer:=@Layers[Index];
     Cache:=@fCache[Index];
     Sliding:=Cache^.Sliding;
 
-    // Independent layers append normalized keys and values. Shared layers attend the same physical ring.
-    Norm(Residual,Normalized,fWidth,1,0,0,0);
+    // Independent layers append normalized keys and values, a block with a sliding ring to its staging. Shared layers
+    // attend the same physical rows.
+    Norm(Residual,Normalized,fWidth,aPositions,0,0,0);
     ProjectMatrix(Layer^.Query,Normalized,Raw);
-    Norm(Raw,Queries,Layer^.HeadWidth,fHeads,5*fWidth,0,PairCount[Sliding]);
+    Norm(Raw,Queries,Layer^.HeadWidth,fHeads*aPositions,5*fWidth,0,PairCount[Sliding]);
+    KeyTarget:=Layer^.Keys;
+    ValueTarget:=Layer^.Values;
+    KeyOffset:=TPasLLMUInt32(Layer^.CacheRow)*TPasLLMUInt32(Layer^.KVWidth);
+    ValueOffset:=KeyOffset;
+    if Layer^.Staging>=0 then begin
+     KeyTarget:=Staging;
+     ValueTarget:=Staging;
+     KeyOffset:=Layer^.Staging;
+     ValueOffset:=TPasLLMUInt32(Layer^.Staging+(Layer^.Visible*Layer^.KVWidth));
+    end else if aPositions>1 then begin
+     KeyOffset:=TPasLLMUInt32(aPosition)*TPasLLMUInt32(Layer^.KVWidth);
+     ValueOffset:=KeyOffset;
+    end;
     if Cache^.Source=Index then begin
      ProjectMatrix(Layer^.Key,Normalized,Raw);
-     Norm(Raw,Layer^.Keys,Layer^.HeadWidth,Layer^.KVWidth div Layer^.HeadWidth,(5*fWidth)+Layer^.HeadWidth,
-          TPasLLMUInt32(Layer^.CacheRow)*TPasLLMUInt32(Layer^.KVWidth),PairCount[Sliding]);
-     ProjectMatrix(Layer^.Value,Normalized,Raw);
-     Norm(Raw,Layer^.Values,Layer^.HeadWidth,Layer^.KVWidth div Layer^.HeadWidth,-1,
-          TPasLLMUInt32(Layer^.CacheRow)*TPasLLMUInt32(Layer^.KVWidth),0);
+     if Layer^.Staging>=0 then begin
+      Norm(Raw,KeyTarget,Layer^.HeadWidth,(Layer^.KVWidth div Layer^.HeadWidth)*aPositions,(5*fWidth)+Layer^.HeadWidth,
+           KeyOffset+TPasLLMUInt32(Old*Layer^.KVWidth),PairCount[Sliding]);
+      ProjectMatrix(Layer^.Value,Normalized,Raw);
+      Norm(Raw,ValueTarget,Layer^.HeadWidth,(Layer^.KVWidth div Layer^.HeadWidth)*aPositions,-1,
+           ValueOffset+TPasLLMUInt32(Old*Layer^.KVWidth),0);
+     end else begin
+      Norm(Raw,KeyTarget,Layer^.HeadWidth,(Layer^.KVWidth div Layer^.HeadWidth)*aPositions,(5*fWidth)+Layer^.HeadWidth,
+           TPasLLMUInt32(KeyOffset),PairCount[Sliding]);
+      ProjectMatrix(Layer^.Value,Normalized,Raw);
+      Norm(Raw,ValueTarget,Layer^.HeadWidth,(Layer^.KVWidth div Layer^.HeadWidth)*aPositions,-1,
+           TPasLLMUInt32(ValueOffset),0);
+     end;
     end;
 
     // Merge the normalized contributions from all visible key tiles for each query head.
@@ -672,41 +978,76 @@ begin
      AttentionOutput:=TileBuffer;
      GroupsZ:=Layer^.AttentionTiles;
     end;
-    GPU.RecordKernel(AttentionKernel,[Queries,Layer^.Keys,Layer^.Values,AttentionOutput],
-                     ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','kStride','vStride'],
-                     [Layer^.HeadWidth,fHeads,Layer^.KVWidth div Layer^.HeadWidth,Layer^.Visible-1,Layer^.Visible,1,1,
-                      Layer^.KVWidth,Layer^.KVWidth],fHeads,1,GroupsZ);
+    if aPositions=1 then begin
+     GPU.RecordKernel(AttentionKernel,[Queries,Layer^.Keys,Layer^.Values,AttentionOutput],
+                      ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','kStride','vStride'],
+                      [Layer^.HeadWidth,fHeads,Layer^.KVWidth div Layer^.HeadWidth,Layer^.Visible-1,Layer^.Visible,1,1,
+                       Layer^.KVWidth,Layer^.KVWidth],fHeads,1,GroupsZ);
+    end else if Layer^.Staging>=0 then begin
+     GPU.RecordKernel(AttentionKernel,[Queries,Staging,Staging,AttentionOutput],
+                      ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','kOffset',
+                       'kStride','vOffset','vStride','qStride','yStride','sliding','windowType','slidingWindow'],
+                      [Layer^.HeadWidth,fHeads,Layer^.KVWidth div Layer^.HeadWidth,Old,Layer^.Visible,1,aPositions,KeyOffset,
+                       Layer^.KVWidth,ValueOffset,Layer^.KVWidth,Layer^.Query.Rows,Layer^.Query.Rows,1,1,fWindow],
+                      fHeads,aPositions,GroupsZ);
+    end else begin
+     GPU.RecordKernel(AttentionKernel,[Queries,Layer^.Keys,Layer^.Values,AttentionOutput],
+                      ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','kStride',
+                       'vStride','qStride','yStride'],
+                      [Layer^.HeadWidth,fHeads,Layer^.KVWidth div Layer^.HeadWidth,aPosition,Layer^.Visible,1,aPositions,
+                       Layer^.KVWidth,Layer^.KVWidth,Layer^.Query.Rows,Layer^.Query.Rows],fHeads,aPositions,GroupsZ);
+    end;
     if Layer^.AttentionTiles>0 then begin
      GPU.RecordKernel(Merge,[TileBuffer,Other],['headDim','heads','count'],[Layer^.HeadWidth,fHeads,Layer^.AttentionTiles],fHeads);
     end;
     ProjectMatrix(Layer^.Output,Other,Raw);
-    Norm(Raw,State,fWidth,1,fWidth,0,0,true);
+    Norm(Raw,State,fWidth,aPositions,fWidth,0,0,true);
     Residual:=State;
 
     // Feed-forward and per-layer embedding branches each restore the residual after normalization.
-    Norm(State,Normalized,fWidth,1,2*fWidth,0,0);
+    Norm(State,Normalized,fWidth,aPositions,2*fWidth,0,0);
     ProjectMatrix(Layer^.Gate,Normalized,Raw);
     ProjectMatrix(Layer^.Up,Normalized,Other);
-    Gate(Other,Layer^.Gate.Rows,0);
+    Gate(Other,Layer^.Gate.Rows*aPositions,0);
     ProjectMatrix(Layer^.Down,Raw,Normalized);
-    Norm(Normalized,State,fWidth,1,3*fWidth,0,0,true);
+    Norm(Normalized,State,fWidth,aPositions,3*fWidth,0,0,true);
 
     ProjectMatrix(Layer^.InputGate,State,Raw);
-    Gate(PerLayer,fPerLayer,Index*fPerLayer);
+    if aPositions=1 then begin
+     Gate(PerLayer,fPerLayer,Index*fPerLayer);
+    end else begin
+     GPU.RecordKernel(Activate,[Raw,PerLayer,Raw],
+                      ['rows','count','aCount1','aCount2','aStride1','bOffset','bCount1','bCount2','bStride1','yCount1','yCount2',
+                       'yStride1'],
+                      [aPositions,fPerLayer,aPositions,1,fPerLayer,Index*fPerLayer,aPositions,1,LookupSize,aPositions,1,fPerLayer],
+                      (fPerLayer+255) div 256,aPositions);
+    end;
     ProjectMatrix(Layer^.Projection,Raw,Normalized);
-    Norm(Normalized,State,fWidth,1,4*fWidth,0,0,true,Cache^.OutputScale);
+    Norm(Normalized,State,fWidth,aPositions,4*fWidth,0,0,true,Cache^.OutputScale);
 
    end;
 
    GPU.RecordKernel(Normalize,[State,OutputNorm,fWeights.VectorInput,State,fWeights.VectorOutput],['width','weighted','epsilon'],
-                    [fWidth,1,PPasLLMUInt32(@Epsilon)^],1);
+                    [fWidth,1,PPasLLMUInt32(@Epsilon)^],aPositions);
+
+   // Every layer has attended, the rings take the rows of the block.
+   if assigned(Staging) then begin
+    for Index:=0 to length(Layers)-1 do begin
+     Layer:=@Layers[Index];
+     if (Layer^.Staging>=0) and (fCache[Index].Source=Index) then begin
+      StageRows(Layer^.Keys,Staging,aPosition,aPositions,Layer^.Staging+(Old*Layer^.KVWidth),Layer^.KVWidth,true);
+      StageRows(Layer^.Values,Staging,aPosition,aPositions,(Layer^.Staging+(Layer^.Visible*Layer^.KVWidth))+(Old*Layer^.KVWidth),
+                Layer^.KVWidth,true);
+     end;
+    end;
+   end;
   except
    GPU.EndKernelBatch(false);
    raise;
   end;
   GPU.EndKernelBatch(true);
 
-  Context.ReadBuffer(fWeights.VectorOutput,0,pointer(aHidden),fWidth*SizeOf(TPasLLMFloat));
+  Context.ReadBuffer(fWeights.VectorOutput,0,pointer(aHidden),(fWidth*aPositions)*SizeOf(TPasLLMFloat));
   fWeights.CountResident(Tiles);
   result:=true;
  finally
@@ -767,7 +1108,7 @@ begin
  if length(Lookup)<>LookupSize then begin
   raise EConvertError.Create('Invalid Gemma 4 per-layer embedding');
  end;
- if DeviceLayers(aPosition,Lookup,Hidden) then begin
+ if DeviceLayers(aPosition,1,Lookup,Hidden) then begin
   aHidden:=Hidden;
   inc(fLength);
   exit;
@@ -832,6 +1173,238 @@ begin
  GemmaNorm(Hidden,fOutputNorm,fWidth,fEpsilon);
  aHidden:=Hidden;
  inc(fLength);
+
+end;
+
+procedure TPasLLMGemma4Decoder.StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                        out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+var First,Positions,Position,Layer,Index,Row,CacheRow,Vocabulary,LookupSize:TPasLLMInt32;
+    Hidden,Lookups,PerLayer,Norm,Branch,Gate,Up,Scale,Values:TPasLLMFloatDynamicArray;
+    Pendings:TPasLLMGemma4PendingRows;
+    Pending:PPasLLMGemma4Pending;
+    Cache:PPasLLMGemma4Cache;
+    Factor:TPasLLMDouble;
+    HFPrefix,GGUFPrefix:string;
+
+ function Name(const aHF,aGG:string):string;
+ begin
+  result:=Weight(HFPrefix+aHF+'.weight',GGUFPrefix+aGG+'.weight');
+ end;
+
+ procedure Normalize(var aValues:TPasLLMFloatDynamicArray;const aHF,aGG:string);
+ begin
+  GemmaNorm(aValues,fWeights.Read(Name(aHF,aGG)),fWidth,fEpsilon);
+ end;
+
+ // Layers on the device run a block only with resident matrices, the first scalar visit puts them there.
+ function Ready:boolean;
+ const Suffixes:array[0..8] of string=('attn_q','attn_output','ffn_gate','ffn_up','ffn_down','inp_gate','proj','attn_k','attn_v');
+ var LayerIndex,Suffix,Count:TPasLLMInt32;
+ begin
+  result:=true;
+  if fWeights.GGUF then begin
+   if assigned(fWeights.DeviceForLayer('per_layer_model_proj.weight')) and
+      (not assigned(fWeights.CachedMatrix('per_layer_model_proj.weight'))) then begin
+    result:=false;
+    exit;
+   end;
+   for LayerIndex:=0 to fDepth-1 do begin
+    if assigned(fWeights.DeviceForLayer('blk.'+IntToStr(LayerIndex)+'.')) then begin
+     Count:=length(Suffixes)-2;
+     if fCache[LayerIndex].Source=LayerIndex then begin
+      Count:=length(Suffixes);
+     end;
+     for Suffix:=0 to Count-1 do begin
+      if not assigned(fWeights.CachedMatrix(('blk.'+IntToStr(LayerIndex)+'.')+Suffixes[Suffix]+'.weight')) then begin
+       result:=false;
+       exit;
+      end;
+     end;
+    end;
+   end;
+  end;
+ end;
+
+ procedure SingleStep;
+ var Rope:TPasLLMLanguagePosition;
+     Axis:TPasLLMInt32;
+ begin
+  for Axis:=0 to length(Rope)-1 do begin
+   Rope[Axis]:=aRoPE+First;
+  end;
+  Step(aTokens[First],aPosition+First,Rope,nil,aRows[First]);
+  inc(First);
+ end;
+
+begin
+
+ // Check the whole block before the first cache changes.
+ Positions:=length(aTokens);
+ if (aPosition<>fLength) or (Positions<1) or (Positions>32) or (aPosition>(high(TPasLLMInt32)-Positions)) then begin
+  raise EArgumentException.Create('Invalid Gemma 4 prompt block');
+ end;
+ Vocabulary:=TPasJSON.GetInt64(fConfig.Properties['vocab_size'],0);
+ for Position:=0 to Positions-1 do begin
+  if (aTokens[Position]<0) or ((Vocabulary>0) and (aTokens[Position]>=Vocabulary)) then begin
+   raise EArgumentException.Create('Invalid Gemma 4 prompt token');
+  end;
+ end;
+
+ SetLength(aRows,Positions);
+ First:=0;
+ try
+
+  // Streaming device placements keep their bounded single steps.
+  if not Ready then begin
+   SingleStep;
+   if (First<Positions) and (not Ready) then begin
+    while First<Positions do begin
+     SingleStep;
+    end;
+   end;
+  end;
+  dec(Positions,First);
+  if Positions<=1 then begin
+   if Positions=1 then begin
+    SingleStep;
+   end;
+   exit;
+  end;
+
+  // The scaled text rows and the per-layer lookup rows of all positions.
+  if not assigned(fPerLayerNorm) then begin
+   fPerLayerNorm:=fWeights.Read(Weight('per_layer_projection_norm.weight','per_layer_proj_norm.weight'));
+   fOutputNorm:=fWeights.Read(Weight('norm.weight','output_norm.weight'));
+  end;
+  if (length(fPerLayerNorm)<>fPerLayer) or (length(fOutputNorm)<>fWidth) then begin
+   raise EConvertError.Create('Invalid Gemma 4 input or output normalization shape');
+  end;
+  LookupSize:=fDepth*fPerLayer;
+  SetLength(Hidden,TPasLLMSizeInt(Positions)*fWidth);
+  SetLength(Lookups,TPasLLMSizeInt(Positions)*LookupSize);
+  Factor:=sqrt(fWidth);
+  for Position:=0 to Positions-1 do begin
+   Values:=fWeights.Slice(Weight('embed_tokens.weight','token_embd.weight'),TPasLLMInt64(aTokens[First+Position])*fWidth,fWidth);
+   if length(Values)<>fWidth then begin
+    raise EConvertError.Create('Invalid Gemma 4 input embedding');
+   end;
+   for Index:=0 to fWidth-1 do begin
+    Hidden[(Position*fWidth)+Index]:=Values[Index]*Factor;
+   end;
+   Values:=fWeights.Slice(Weight('embed_tokens_per_layer.weight','per_layer_token_embd.weight'),
+                          TPasLLMInt64(aTokens[First+Position])*LookupSize,LookupSize);
+   if length(Values)<>LookupSize then begin
+    raise EConvertError.Create('Invalid Gemma 4 per-layer embedding');
+   end;
+   Move(Values[0],Lookups[TPasLLMSizeInt(Position)*LookupSize],LookupSize*SizeOf(TPasLLMFloat));
+  end;
+
+  // A completely resident model runs the block in one submission.
+  if not DeviceLayers(fLength,Positions,Lookups,Hidden) then begin
+
+   // Per-layer inputs combine the lookup rows with a context projection of the actual embeddings.
+   PerLayer:=fWeights.LinearRows(Weight('per_layer_model_projection.weight','per_layer_model_proj.weight'),Hidden,fWidth);
+   if length(PerLayer)<>length(Lookups) then begin
+    raise EConvertError.Create('Invalid Gemma 4 per-layer projection');
+   end;
+   Factor:=1.0/sqrt(fWidth);
+   for Index:=0 to length(PerLayer)-1 do begin
+    PerLayer[Index]:=PerLayer[Index]*Factor;
+   end;
+   GemmaNorm(PerLayer,fPerLayerNorm,fPerLayer,fEpsilon);
+   Factor:=sqrt(fPerLayer);
+   for Index:=0 to length(PerLayer)-1 do begin
+    PerLayer[Index]:=(PerLayer[Index]+(Lookups[Index]*Factor))*0.7071067811865475;
+   end;
+
+   SetLength(Pendings,fDepth);
+   for Layer:=0 to fDepth-1 do begin
+
+    // Add the attention output to the running hidden rows.
+    HFPrefix:='layers.'+IntToStr(Layer)+'.';
+    GGUFPrefix:='blk.'+IntToStr(Layer)+'.';
+    Norm:=copy(Hidden);
+    Normalize(Norm,'input_layernorm','attn_norm');
+    Branch:=PromptAttend(Layer,Positions,Norm,Pendings);
+    Normalize(Branch,'post_attention_layernorm','post_attention_norm');
+    GemmaResidual(Hidden,Branch);
+
+    // Apply the gated MLP to all rows and restore the residual.
+    Norm:=copy(Hidden);
+    Normalize(Norm,'pre_feedforward_layernorm','ffn_norm');
+    Gate:=fWeights.LinearRows(Name('mlp.gate_proj','ffn_gate'),Norm,fWidth);
+    Up:=fWeights.LinearRows(Name('mlp.up_proj','ffn_up'),Norm,fWidth);
+    if (length(Up)<>length(Gate)) or ((length(Gate) mod Positions)<>0) then begin
+     raise EConvertError.Create('Invalid Gemma 4 feed-forward dimensions');
+    end;
+    for Index:=0 to length(Gate)-1 do begin
+     Gate[Index]:=GemmaGELU(Gate[Index])*Up[Index];
+    end;
+    Branch:=fWeights.LinearRows(Name('mlp.down_proj','ffn_down'),Gate,length(Gate) div Positions);
+    Normalize(Branch,'post_feedforward_layernorm','post_ffw_norm');
+    GemmaResidual(Hidden,Branch);
+
+    // Mix the layer-specific embedding of each position before applying the learned output scale.
+    Gate:=fWeights.LinearRows(Name('per_layer_input_gate','inp_gate'),Hidden,fWidth);
+    if length(Gate)<>(fPerLayer*Positions) then begin
+     raise EConvertError.Create('Invalid Gemma 4 per-layer input gate');
+    end;
+    for Position:=0 to Positions-1 do begin
+     for Index:=0 to fPerLayer-1 do begin
+      Row:=(Position*fPerLayer)+Index;
+      Gate[Row]:=GemmaGELU(Gate[Row])*PerLayer[((TPasLLMSizeInt(Position)*LookupSize)+(Layer*fPerLayer))+Index];
+     end;
+    end;
+    Branch:=fWeights.LinearRows(Name('per_layer_projection','proj'),Gate,fPerLayer);
+    Normalize(Branch,'post_per_layer_input_norm','post_norm');
+    GemmaResidual(Hidden,Branch);
+
+    Scale:=fWeights.Read(Weight(HFPrefix+'layer_scalar',GGUFPrefix+'layer_output_scale.weight'));
+    for Index:=0 to length(Hidden)-1 do begin
+     Hidden[Index]:=Hidden[Index]*Scale[0];
+    end;
+
+   end;
+
+   // Every layer has attended, the caches take the rows of the block.
+   for Layer:=0 to fDepth-1 do begin
+    Pending:=@Pendings[Layer];
+    if assigned(Pending^.Keys) then begin
+     Cache:=@fCache[Layer];
+     Row:=(fLength+Positions)-1;
+     if Cache^.Sliding then begin
+      Row:=Row mod fWindow;
+      if (fLength div fWindow)<>(((fLength+Positions)-1) div fWindow) then begin
+       Row:=fWindow-1;
+      end;
+     end;
+     GrowCache(Cache^,Row,Pending^.Width);
+     for Position:=0 to Positions-1 do begin
+      CacheRow:=fLength+Position;
+      if Cache^.Sliding then begin
+       CacheRow:=CacheRow mod fWindow;
+      end;
+      Move(Pending^.Keys[Position*Pending^.Width],Cache^.Keys[TPasLLMSizeInt(CacheRow)*Pending^.Width],
+           Pending^.Width*SizeOf(TPasLLMFloat));
+      Move(Pending^.Values[Position*Pending^.Width],Cache^.Values[TPasLLMSizeInt(CacheRow)*Pending^.Width],
+           Pending^.Width*SizeOf(TPasLLMFloat));
+     end;
+    end;
+   end;
+
+   GemmaNorm(Hidden,fOutputNorm,fWidth,fEpsilon);
+
+  end;
+
+  for Position:=0 to Positions-1 do begin
+   aRows[First+Position]:=copy(Hidden,Position*fWidth,fWidth);
+  end;
+  inc(fLength,Positions);
+
+ except
+  Reset;
+  raise;
+ end;
 
 end;
 
