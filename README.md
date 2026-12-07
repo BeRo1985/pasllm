@@ -95,7 +95,13 @@ The unit `PasLLM.Arch.HTDemucs` separates music into stems with HTDemucs-ft for 
 # Generate with half of the transformer layers on Vulkan
 ./bin/pasllmcli generate --model=bin/models/smollm2_135m_instruct_q80.safetensors \
   --backend=vulkan --device-layers=half --prompt="A short story" --steps=32 --quit-after-prompt
+
+# Download a model repository from Hugging Face
+./bin/pasllmcli download HuggingFaceTB/SmolLM2-135M-Instruct --include="*.json,*.safetensors" \
+  --output=bin/models/smollm2-135m-instruct
 ```
+
+`download` resumes an interrupted file and checks each file against the SHA-256 or Git blob ID that the Hub lists before it replaces the local copy. Gated repositories need an access token in `HF_TOKEN`. Downloads need a server that supports TLS 1.3.
 
 The CLI accepts a native model file, a supported GGUF file or a local Hugging Face model directory. Qwen hybrid, Inkling, Ministral 3, Liquid LFM3 and Gemma 4 E4B read the source weights directly. The conversion path for older architectures caches its output beside the source. The LCL, VCL and FMX applications discover these sources in the `models` directory beside the executable.
 

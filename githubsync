@@ -54,7 +54,6 @@ public_patterns=(
     '^src/[^/]+\.(pas|inc)$'
     '^src/kernels/'
     '^src/pasllm[^/]*/'
-    '^src/synapse/'
     '^tools/kernels/embed\.sh$'
     '^docs/acestep_yue2_setup\.md$'
 )

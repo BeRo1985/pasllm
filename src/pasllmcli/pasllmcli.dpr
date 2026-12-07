@@ -25,6 +25,7 @@ uses
   PasLLM.Application,
   PasLLM.CLI.Image,
   PasLLM.CLI.Audio,
+  PasLLM.Hub,
   Pinja;
 
 type { TPasLLMCLIInstance }
@@ -41,7 +42,8 @@ type { TPasLLMCLIInstance }
               None,
               Chat,
               Generate,
-              Study
+              Study,
+              Download
              );
       private
        fArguments:TArguments;
@@ -73,11 +75,20 @@ type { TPasLLMCLIInstance }
        fPath:TPasLLMUTF8String;
        fSteps:TPasLLMSizeInt;
        fContextSize:TPasLLMSizeInt;
+       fRepository:TPasLLMUTF8String;
+       fRevision:TPasLLMUTF8String;
+       fIncludes:TPasLLMUTF8String;
+       fOutput:TPasLLMUTF8String;
+       fDownloadPercent:TPasLLMInt64;
+       fDownloadCompleted:TPasLLMUTF8String;
        function DefaultOnInput(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String;
        procedure DefaultOnSideTurn(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aSide:TPasLLMUTF8String);
        procedure ParseArguments;
        procedure GenerateMedia;
        procedure LoadToolConfiguration;
+       function DownloadProgress(const aSender:TPasLLMHub;const aFile:TPasLLMHubFile;
+                                 const aFileDone,aFileTotal,aDone,aTotal:TPasLLMInt64):boolean;
+       procedure DownloadRepository;
       public
        constructor Create;
        destructor Destroy; override;
@@ -105,9 +116,15 @@ begin
  fPath:='';
  fSteps:=0;
  fContextSize:=4096;
+ fRepository:='';
+ fRevision:='';
+ fIncludes:='';
+ fOutput:='';
+ fDownloadPercent:=-1;
+ fDownloadCompleted:='';
  fOptions:=TPasLLMApplicationOptions.FromEnvironment;
  ParseArguments;
- if fHelp then begin
+ if fHelp or (fMode=TMode.Download) then begin
   exit;
  end;
  if length(fModel)=0 then begin
@@ -233,9 +250,17 @@ begin
         fMode:=TMode.Generate;
        end else if Name='study' then begin
         fMode:=TMode.Study;
+       end else if Name='download' then begin
+        fMode:=TMode.Download;
        end else begin
         fMode:=TMode.Chat; // Default to chat
        end;
+      end else if fMode=TMode.Download then begin
+       // Repository to download
+       if length(fRepository)>0 then begin
+        raise EArgumentException.Create('download takes one repository');
+       end;
+       fRepository:=ArgumentString;
       end else begin
        // Prompt
        if length(fPrompt)>0 then begin
@@ -369,6 +394,16 @@ begin
    end;
   end else if Argument^.Name='path' then begin
    fPath:=Argument^.Value;
+  end else if Argument^.Name='revision' then begin
+   fRevision:=Argument^.Value;
+  end else if Argument^.Name='include' then begin
+   if length(fIncludes)>0 then begin
+    fIncludes:=(fIncludes+',')+Argument^.Value;
+   end else begin
+    fIncludes:=Argument^.Value;
+   end;
+  end else if Argument^.Name='output' then begin
+   fOutput:=Argument^.Value;
   end else if (Argument^.Name='help') or (Argument^.Name='h') or (Argument^.Name='?') then begin
    Writeln('PasLLM Command Line Interface');
    Writeln('Usage: pasllmcli [options] [mode] ([prompt])');
@@ -376,6 +411,7 @@ begin
    Writeln('  chat                      Start an interactive chat session (default)');
    Writeln('  generate                  Generate text from a prompt');
    Writeln('  study                     Study text files in a directory');
+   Writeln('  download REPO             Download files of a Hugging Face model repository (token from HF_TOKEN)');
    Writeln('Options:');
    Writeln('  -model=FILE               Model file to use');
    Writeln('  -steps=N                  Number of steps/tokens to generate (default: 0 = until end)');
@@ -397,6 +433,9 @@ begin
    Writeln('  -penalty-frequency=FLOAT  Penalty frequency factor (default: 0.0)');
    Writeln('  -penalty-presence=FLOAT   Penalty presence factor (default: 0.0)');
    Writeln('  -path=DIR                 File path for study mode');
+   Writeln('  --revision=NAME           Branch, tag or commit for download mode (default: main)');
+   Writeln('  --include=PATTERN,...     Files for download mode, * and ? as wildcards (default: all files)');
+   Writeln('  --output=DIR              Folder for download mode (default: the repository with / as --)');
    Writeln('  -help / -h / -?           Show this help message');
    Halt(0);
   end;
@@ -458,6 +497,72 @@ end;
 procedure TPasLLMCLIInstance.DefaultOnSideTurn(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aSide:TPasLLMUTF8String);
 begin
 
+end;
+
+// Shows the percentage of the current file on the error output, and every file once when it is complete
+function TPasLLMCLIInstance.DownloadProgress(const aSender:TPasLLMHub;const aFile:TPasLLMHubFile;
+                                             const aFileDone,aFileTotal,aDone,aTotal:TPasLLMInt64):boolean;
+var Percent:TPasLLMInt64;
+begin
+ if aFileDone>=aFileTotal then begin
+  if aFile.Path<>fDownloadCompleted then begin
+   WriteLn(ErrOutput,#13,aFile.Path,': ',aFileTotal,' bytes');
+   fDownloadCompleted:=aFile.Path;
+  end;
+  fDownloadPercent:=-1;
+ end else begin
+  Percent:=(aFileDone*100) div aFileTotal;
+  if Percent<>fDownloadPercent then begin
+   Write(ErrOutput,#13,aFile.Path,': ',Percent,' %');
+   fDownloadPercent:=Percent;
+  end;
+ end;
+ result:=true;
+end;
+
+// Downloads the selected files of a Hugging Face model repository, by default into a folder named after it
+procedure TPasLLMCLIInstance.DownloadRepository;
+var Hub:TPasLLMHub;
+    Files:TPasLLMHubFileDynamicArray;
+    Patterns:TStringList;
+    Index:TPasLLMInt32;
+begin
+ if length(fRepository)=0 then begin
+  raise EArgumentException.Create('download requires a repository such as HuggingFaceTB/SmolLM2-135M');
+ end;
+ Hub:=TPasLLMHub.Create;
+ try
+
+  // Revision, folder and patterns from the command line, endpoint and token from the environment
+  if length(fRevision)>0 then begin
+   Hub.Revision:=fRevision;
+  end;
+  if length(fOutput)>0 then begin
+   Hub.Directory:=fOutput;
+  end else begin
+   Hub.Directory:=TPasLLMUTF8String(StringReplace(string(fRepository),'/','--',[rfReplaceAll]));
+  end;
+  Patterns:=TStringList.Create;
+  try
+   Patterns.StrictDelimiter:=true;
+   Patterns.Delimiter:=',';
+   Patterns.DelimitedText:=string(fIncludes);
+   for Index:=0 to Patterns.Count-1 do begin
+    if length(Trim(Patterns[Index]))>0 then begin
+     Hub.AddInclude(TPasLLMUTF8String(Trim(Patterns[Index])));
+    end;
+   end;
+  finally
+   FreeAndNil(Patterns);
+  end;
+
+  Hub.OnProgress:=DownloadProgress;
+  Files:=Hub.Download(fRepository);
+  WriteLn(length(Files),' files of ',fRepository,' in ',Hub.Directory);
+
+ finally
+  FreeAndNil(Hub);
+ end;
 end;
 
 procedure TPasLLMCLIInstance.GenerateMedia;
@@ -555,6 +660,13 @@ begin
   writeln('          [--placement-stats]');
   writeln('  generate [--image=FILE] [--audio=FILE] [--prompt=TEXT]');
   writeln('           Repeat image and audio options in the desired prompt order.');
+  writeln('pasllmcli download REPO [--revision=NAME] [--include=PATTERN,...] [--output=DIR]');
+  writeln('          Downloads from a Hugging Face model repository, with the token from HF_TOKEN.');
+  exit;
+ end;
+
+ if fMode=TMode.Download then begin
+  DownloadRepository;
   exit;
  end;
 

@@ -147,10 +147,9 @@ type TPasLLMLMPhase=(Metadata,Codes);
 
 implementation
 
-{uses PasLLM.Loader.Native,synacode;}
 uses PasLLM.Loader.Native;
 
-// Decodes standard Base64 text with optional padding, so that hosts without Synapse can load TikToken vocabularies.
+// Decodes standard Base64 text with optional padding, for the TikToken vocabularies.
 class function TPasLLMBPEVocabulary.DecodeBase64(const aText:RawByteString):RawByteString;
 var Index,Count,Bits,Value:TPasLLMInt32;
     Character:AnsiChar;
