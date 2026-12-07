@@ -96,8 +96,7 @@ uses {$ifdef Unix}
      PasLLM.Language.Session,
      PasLLM.Language.Tokenizer,
 {$ifdef UseMCP}
-     httpsend,
-     ssl_openssl3,
+     RNL,
 {$endif}
      Pinja,
      PinjaChatTemplate;
@@ -1113,6 +1112,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
                    TMCPClient=class
                     private
                      fServer:TMCPServer;
+                     fTrustedCertificateFile:TPasLLMUTF8String; // Certificates trusted for HTTPS next to the roots of the system
                      function InternalHTTPPostJSON(const aRequestJSON:TPasJSONItemObject;out aResponseJSON:TPasJSONItemObject):Boolean;
                      function NextID:TPasLLMUTF8String;
                     public
@@ -1123,6 +1123,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
                      function CallTool(const aToolName:TPasLLMUTF8String;const aArguments:TPasJSONItem;out aIsError:Boolean):TPasJSONItem; // returns tool call result (arbitrary JSON)
                     published
                      property Server:TMCPServer read fServer;
+                     property TrustedCertificateFile:TPasLLMUTF8String read fTrustedCertificateFile write fTrustedCertificateFile;
                    end;
 
                    { TMCPToolBinding }
@@ -1396,6 +1397,10 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
 
               // Tavily
               fTavilyKey:TPasLLMUTF8String;
+              fTavilyEndpoint:TPasLLMUTF8String;
+
+              // Certificates trusted for HTTPS next to the roots of the system
+              fTrustedCertificateFile:TPasLLMUTF8String;
 
               // Internal methods
               procedure SetState(const aNewState:TState); // Set state and fire change event
@@ -1544,6 +1549,11 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
 
               // Tavily
               property TavilyKey:TPasLLMUTF8String read fTavilyKey write fTavilyKey;
+              property TavilyEndpoint:TPasLLMUTF8String read fTavilyEndpoint write fTavilyEndpoint;
+
+              // A PEM or DER file whose certificates the HTTPS requests of this session (MCP servers, web search) trust
+              // next to the roots of the system; empty for the system roots alone
+              property TrustedCertificateFile:TPasLLMUTF8String read fTrustedCertificateFile write fTrustedCertificateFile;
 
               // Performance tracking
               property PromptAccumulatedTime:TPasLLMUInt64 read fPromptAccumulatedTime write fPromptAccumulatedTime;
@@ -7732,6 +7742,67 @@ begin
 
 end;
 
+{$if declared(TRNLHTTPClient)}
+// Sends one request over HTTP or over HTTPS with TLS 1.3 and returns the body of the response, whatever its status
+// code. Redirects are not followed. The server certificate has to chain up to a root of the system or to a
+// certificate from aTrustedCertificateFile. False when no complete response arrived.
+function PasLLMHTTPRequest(const aMethod,aURL,aUserAgent,aHeaders,aBody:TPasLLMRawByteString;
+                           const aTimeoutMilliseconds:TPasLLMInt32;const aTrustedCertificateFile:TPasLLMUTF8String;
+                           out aResponseBody:TPasLLMRawByteString):boolean;
+var Client:TRNLHTTPClient;
+    TrustStore:TRNLX509TrustStore;
+    BodyStream,ResponseStream:TMemoryStream;
+    Response:TRNLHTTPResponse;
+begin
+ result:=false;
+ aResponseBody:='';
+ TrustStore:=nil;
+ BodyStream:=nil;
+ ResponseStream:=nil;
+ Client:=TRNLHTTPClient.Create;
+ try
+
+  // One timeout for connecting and for every read and write, and a redirect is the response itself
+  Client.Timeout:=aTimeoutMilliseconds;
+  Client.MaximumRedirects:=0;
+  Client.UserAgent:=aUserAgent;
+
+  // Certificates of the caller's own servers next to the roots of the system
+  if length(aTrustedCertificateFile)>0 then begin
+   TrustStore:=TRNLX509TrustStore.Create;
+   TrustStore.AddSystemRoots;
+   if TrustStore.AddFile(String(aTrustedCertificateFile))=0 then begin
+    exit;
+   end;
+   Client.UseTrustStore(TrustStore);
+  end;
+
+  // The request body, if there is one
+  if length(aBody)>0 then begin
+   BodyStream:=TMemoryStream.Create;
+   BodyStream.WriteBuffer(aBody[1],length(aBody));
+   BodyStream.Position:=0;
+  end;
+
+  // The exchange
+  ResponseStream:=TMemoryStream.Create;
+  if Client.Request(aMethod,aURL,aHeaders,BodyStream,ResponseStream,Response) then begin
+   SetLength(aResponseBody,ResponseStream.Size);
+   if ResponseStream.Size>0 then begin
+    System.Move(ResponseStream.Memory^,aResponseBody[1],ResponseStream.Size);
+   end;
+   result:=true;
+  end;
+
+ finally
+  FreeAndNil(Client);
+  FreeAndNil(TrustStore);
+  FreeAndNil(ResponseStream);
+  FreeAndNil(BodyStream);
+ end;
+end;
+{$ifend}
+
 { TPasLLMModelInferenceInstance.TChatSession.TMCPServer }
 
 constructor TPasLLMModelInferenceInstance.TChatSession.TMCPServer.Create(const aID,aEndpoint,aAuthorization:TPasLLMUTF8String;const aTimeoutMilliseconds:TPasLLMInt32);
@@ -7754,6 +7825,7 @@ constructor TPasLLMModelInferenceInstance.TChatSession.TMCPClient.Create(const a
 begin
  inherited Create;
  fServer:=aServer;
+ fTrustedCertificateFile:='';
 end;
 
 destructor TPasLLMModelInferenceInstance.TChatSession.TMCPClient.Destroy;
@@ -7769,44 +7841,26 @@ begin
 end;
 
 function TPasLLMModelInferenceInstance.TChatSession.TMCPClient.InternalHTTPPostJSON(const aRequestJSON:TPasJSONItemObject;out aResponseJSON:TPasJSONItemObject):Boolean;
-{$if declared(THTTPSend)}
-var HTTPSenderInstance:THTTPSend;
-    RequestBodyRaw,ResponseBodyRaw:RawByteString;
+{$if declared(TRNLHTTPClient)}
+var Headers,RequestBodyRaw,ResponseBodyRaw:RawByteString;
     ResponseJSON:TPasJSONItem;
 begin
  aResponseJSON:=nil;
  result:=false;
- HTTPSenderInstance:=THTTPSend.Create;
- try
-  HTTPSenderInstance.Timeout:=fServer.fTimeoutMilliseconds;
-  HTTPSenderInstance.UserAgent:='PasLLM-MCP/1.0';
-  HTTPSenderInstance.MimeType:='application/json';
-  if length(fServer.fAuthorization)>0 then begin
-   HTTPSenderInstance.Headers.Add('Authorization: '+fServer.fAuthorization);
+ Headers:='Content-Type: application/json'#13#10;
+ if length(fServer.fAuthorization)>0 then begin
+  Headers:=((Headers+'Authorization: ')+fServer.fAuthorization)+#13#10;
+ end;
+ RequestBodyRaw:=TPasJSON.Stringify(aRequestJSON,false,[]);
+ if PasLLMHTTPRequest('POST',fServer.fEndpoint,'PasLLM-MCP/1.0',Headers,RequestBodyRaw,fServer.fTimeoutMilliseconds,fTrustedCertificateFile,ResponseBodyRaw) then begin
+  ResponseJSON:=TPasJSON.Parse(ResponseBodyRaw,[TPasJSONModeFlag.Comments],TPasJSONEncoding.UTF8);
+  if assigned(ResponseJSON) and (ResponseJSON is TPasJSONItemObject) then begin
+   aResponseJSON:=TPasJSONItemObject(ResponseJSON);
+   result:=true;
+  end else begin
+   FreeAndNil(ResponseJSON);
+   result:=false;
   end;
-  RequestBodyRaw:=TPasJSON.Stringify(aRequestJSON,false,[]);
-  HTTPSenderInstance.Document.Size:=0;
-  if length(RequestBodyRaw)>0 then begin
-   HTTPSenderInstance.Document.WriteBuffer(RequestBodyRaw[1],length(RequestBodyRaw));
-   HTTPSenderInstance.Document.Seek(0,soBeginning);
-  end;
-  if HTTPSenderInstance.HTTPMethod('POST',fServer.fEndpoint) then begin
-   SetLength(ResponseBodyRaw,HTTPSenderInstance.Document.Size);
-   if HTTPSenderInstance.Document.Size>0 then begin
-    HTTPSenderInstance.Document.Seek(0,soBeginning);
-    HTTPSenderInstance.Document.ReadBuffer(ResponseBodyRaw[1],length(ResponseBodyRaw));
-   end;
-   ResponseJSON:=TPasJSON.Parse(ResponseBodyRaw);
-   if assigned(ResponseJSON) and (ResponseJSON is TPasJSONItemObject) then begin
-    aResponseJSON:=TPasJSONItemObject(ResponseJSON);
-    result:=true;
-   end else begin
-    FreeAndNil(ResponseJSON);
-    result:=false;
-   end;
-  end;
- finally
-  FreeAndNil(HTTPSenderInstance);
  end;
 end;
 {$else}
@@ -8504,6 +8558,8 @@ begin
  fToolResults:=TToolResults.Create(true);
  fAvailableTools:=TPasJSONItemArray.Create;
  fTavilyKey:='';
+ fTavilyEndpoint:='https://api.tavily.com/search';
+ fTrustedCertificateFile:='';
  fPromptAccumulatedTime:=0;
  fPromptAccumulatedTokens:=0;
  fOutputAccumulatedTime:=0;
@@ -8586,11 +8642,12 @@ begin
 end;
 
 function TPasLLMModelInferenceInstance.TChatSession.ExecuteWebSearch(const aQuery:TPasLLMUTF8String;const aToolResult:TToolResult):boolean;
-{$if declared(THTTPSend)}
+{$if declared(TRNLHTTPClient)}
 {$undef UseDuckDuckGo}
+const WebSearchUserAgent='Mozilla/4.0 (compatible; PasLLM)';
+      WebSearchTimeoutMilliseconds=90000;
 {$if defined(UseDuckDuckGo)}
-var HTTPSender:THTTPSend;
-    RawByteStringData,URL,IAJSON,HTMLDocument:RawByteString;
+var RawByteStringData,URL,IAJSON,HTMLDocument:RawByteString;
 
  function URLEncode(const aValue:RawByteString):RawByteString;
  const HexChars:array[0..15] of AnsiChar=('0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f');
@@ -8862,54 +8919,31 @@ begin
 
   try
 
-   HTTPSender:=THTTPSend.Create;
-   try
-
-    // 1) Try DuckDuckGo Instant Answer JSON API
-    HTTPSender.MimeType:='application/json';
-    HTTPSender.Headers.Add('Accept: application/json');
-    URL:='https://api.duckduckgo.com/?q='+URLEncode(aQuery)+'&format=json&no_html=1&no_redirect=1&skip_disambig=1';
-    HTTPSender.Document.Clear;
-    if HTTPSender.HTTPMethod('GET',UTF8Encode(URL)) then begin
-     IAJSON:='';
-     if HTTPSender.Document.Size>0 then begin
-      SetLength(IAJSON,HTTPSender.Document.Size);
-      System.Move(HTTPSender.Document.Memory^,IAJSON[1],HTTPSender.Document.Size);
-     end;
-     if not LooksEmptyIA(IAJSON) then begin
+   // 1) Try DuckDuckGo Instant Answer JSON API
+   URL:='https://api.duckduckgo.com/?q='+URLEncode(aQuery)+'&format=json&no_html=1&no_redirect=1&skip_disambig=1';
+   if PasLLMHTTPRequest('GET',UTF8Encode(URL),WebSearchUserAgent,'Accept: application/json'#13#10,'',WebSearchTimeoutMilliseconds,fTrustedCertificateFile,IAJSON) then begin
+    if not LooksEmptyIA(IAJSON) then begin
 {$if declared(UTF8Decode) and not defined(fpc)}
-      aToolResult.Content:=UTF8Decode(IAJSON);
+     aToolResult.Content:=UTF8Decode(IAJSON);
 {$else}
-      aToolResult.Content:=IAJSON;
+     aToolResult.Content:=IAJSON;
 {$ifend}
-      result:=true;
-     end;
+     result:=true;
     end;
+   end;
 
-    // 2) Fallback: scrape HTML search results page
-    if not result then begin
-     HTTPSender.Headers.Clear;
-     HTTPSender.MimeType:='text/html';
-     HTTPSender.Headers.Add('Accept: text/html');
-     URL:='https://html.duckduckgo.com/html/?q='+URLEncode(aQuery);
-     HTTPSender.Document.Clear;
-     if HTTPSender.HTTPMethod('GET',UTF8Encode(URL)) then begin
-      HTMLDocument:='';
-      if HTTPSender.Document.Size>0 then begin
-       SetLength(HTMLDocument,HTTPSender.Document.Size);
-       System.Move(HTTPSender.Document.Memory^,HTMLDocument[1],HTTPSender.Document.Size);
-      end;
-      RawByteStringData:=ParseDuckDuckGoHTMLToJSON(HTMLDocument,aQuery);
+   // 2) Fallback: scrape HTML search results page
+   if not result then begin
+    URL:='https://html.duckduckgo.com/html/?q='+URLEncode(aQuery);
+    if PasLLMHTTPRequest('GET',UTF8Encode(URL),WebSearchUserAgent,'Accept: text/html'#13#10,'',WebSearchTimeoutMilliseconds,fTrustedCertificateFile,HTMLDocument) then begin
+     RawByteStringData:=ParseDuckDuckGoHTMLToJSON(HTMLDocument,aQuery);
 {$if declared(UTF8Decode) and not defined(fpc)}
-      aToolResult.Content:=UTF8Decode(RawByteStringData);
+     aToolResult.Content:=UTF8Decode(RawByteStringData);
 {$else}
-      aToolResult.Content:=RawByteStringData;
+     aToolResult.Content:=RawByteStringData;
 {$ifend}
-      result:=true;
-     end;
+     result:=true;
     end;
-   finally
-    FreeAndNil(HTTPSender);
    end;
 
   finally
@@ -8924,43 +8958,28 @@ begin
 
 end;
 {$else}
-var HTTPSender:THTTPSend;
-    JSONItemObject:TPasJSONItemObject;
-    RawByteStringData:RawByteString;
+var JSONItemObject:TPasJSONItemObject;
+    RequestBodyRaw,RawByteStringData:RawByteString;
 begin
  result:=false;
  if (length(fTavilyKey)>0) and (length(aQuery)>0) then begin
   try
-   HTTPSender:=THTTPSend.Create;
+   JSONItemObject:=TPasJSONItemObject.Create;
    try
-//  HTTPSender.Headers.Add('Content-Type: application/json');
-    HTTPSender.MimeType:='application/json';
-    HTTPSender.Headers.Add('Authorization: Bearer '+fTavilyKey);
-    JSONItemObject:=TPasJSONItemObject.Create;
-    try
-     JSONItemObject.Add('query',TPasJSONItemString.Create(aQuery));
-     JSONItemObject.Add('include_answer',TPasJSONItemString.Create('basic'));
-     JSONItemObject.Add('search_depth',TPasJSONItemString.Create('basic'));
-     HTTPSender.Document.Clear;
-     TPasJSON.StringifyToStream(HTTPSender.Document,JSONItemObject);
-    finally
-     FreeAndNil(JSONItemObject);
-    end;
-    if HTTPSender.HTTPMethod('POST','https://api.tavily.com/search') then begin
-     RawByteStringData:='';
-     if HTTPSender.Document.Size>0 then begin
-      SetLength(RawByteStringData,HTTPSender.Document.Size);
-      System.Move(HTTPSender.Document.Memory^,RawByteStringData[1],HTTPSender.Document.Size);
-     end;
-{$if declared(UTF8Decode) and not defined(fpc)}
-     aToolResult.Content:=UTF8Decode(RawByteStringData);
-{$else}
-     aToolResult.Content:=RawByteStringData;
-{$ifend}
-     result:=true;
-    end;
+    JSONItemObject.Add('query',TPasJSONItemString.Create(aQuery));
+    JSONItemObject.Add('include_answer',TPasJSONItemString.Create('basic'));
+    JSONItemObject.Add('search_depth',TPasJSONItemString.Create('basic'));
+    RequestBodyRaw:=TPasJSON.Stringify(JSONItemObject,false,[]);
    finally
-    FreeAndNil(HTTPSender);
+    FreeAndNil(JSONItemObject);
+   end;
+   if PasLLMHTTPRequest('POST',fTavilyEndpoint,WebSearchUserAgent,('Content-Type: application/json'#13#10'Authorization: Bearer '+fTavilyKey)+#13#10,RequestBodyRaw,WebSearchTimeoutMilliseconds,fTrustedCertificateFile,RawByteStringData) then begin
+{$if declared(UTF8Decode) and not defined(fpc)}
+    aToolResult.Content:=UTF8Decode(RawByteStringData);
+{$else}
+    aToolResult.Content:=RawByteStringData;
+{$ifend}
+    result:=true;
    end;
   finally
    if not result then begin
@@ -9111,6 +9130,7 @@ begin
   MCPClientInstance:=TMCPClient.Create(TargetMCPServer);
   try
 
+   MCPClientInstance.fTrustedCertificateFile:=fTrustedCertificateFile;
    JSONToolsArray:=MCPClientInstance.ListTools;
    if assigned(JSONToolsArray) then begin
 
@@ -9258,6 +9278,7 @@ begin
      MCPClientInstance:=TMCPClient.Create(TargetMCPServer);
      try
 
+      MCPClientInstance.fTrustedCertificateFile:=fTrustedCertificateFile;
       RawResultJSONItem:=MCPClientInstance.CallTool(LocalToolBinding.RemoteToolName,ArgumentsJSONObject,IsError);
       if assigned(RawResultJSONItem) then begin
 

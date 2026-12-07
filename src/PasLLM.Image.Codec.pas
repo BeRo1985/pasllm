@@ -93,6 +93,10 @@ function PasLLMImageFileFormatFromData(const aData:TPasLLMPointer;const aDataSiz
 // Picks the format from the extension of a file name.
 function PasLLMImageFileFormatFromFileName(const aFileName:string):TPasLLMImageFileFormat;
 
+// Picks the format for writing: only extensions whose content the encoders write. The PNM encoder writes colour PPM,
+// so .pgm and .pbm give unknown.
+function PasLLMImageOutputFileFormatFromFileName(const aFileName:string):TPasLLMImageFileFormat;
+
 // Decodes a PNG, JPEG, BMP, QOI, PBM/PGM/PPM or PAM stream, detected by its content. Sixteen-bit PNG, PGM, PPM and PAM
 // images also fill RGBA16. Raises EPasLLMImage for data in no supported format.
 function PasLLMDecodeImage(const aData:TPasLLMPointer;const aDataSize:TPasLLMSizeInt):TPasLLMImagePixels;
@@ -192,6 +196,17 @@ begin
   result:=TPasLLMImageFileFormat.PAM;
  end else begin
   result:=TPasLLMImageFileFormat.Unknown;
+ end;
+end;
+
+function PasLLMImageOutputFileFormatFromFileName(const aFileName:string):TPasLLMImageFileFormat;
+var Extension:string;
+begin
+ Extension:=LowerCase(ExtractFileExt(aFileName));
+ if (Extension='.pgm') or (Extension='.pbm') then begin
+  result:=TPasLLMImageFileFormat.Unknown;
+ end else begin
+  result:=PasLLMImageFileFormatFromFileName(aFileName);
  end;
 end;
 
@@ -637,9 +652,9 @@ var Format:TPasLLMImageFileFormat;
     Stream:TFileStream;
 begin
 
- Format:=PasLLMImageFileFormatFromFileName(aFileName);
+ Format:=PasLLMImageOutputFileFormatFromFileName(aFileName);
  if Format=TPasLLMImageFileFormat.Unknown then begin
-  raise EPasLLMImage.Create('Unsupported image file extension: '+aFileName);
+  raise EPasLLMImage.Create('Unsupported image output extension: '+aFileName);
  end;
  Data:=PasLLMEncodeImage(aPixels,Format,aQuality,aSixteenBits);
 

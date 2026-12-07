@@ -48,7 +48,7 @@ with `-O3`.
 
 ```bash
 mkdir -p build/music
-fpc -O3 -Fisrc -Fusrc -Fusrc/synapse -Fuexternals/pinja/src -Fuexternals/pasdblstrutils/src \
+fpc -O3 -Fisrc -Fusrc -Fuexternals/rnl/src -Fuexternals/pinja/src -Fuexternals/pasdblstrutils/src \
   -Fuexternals/pasjson/src -Fuexternals/pasmp/src -Fuexternals/flre/src -Fuexternals/gusl/src \
   -FUbuild/music -FEbin src/pasllmmusic/pasllmmusic.dpr
 ./bin/pasllmmusic --help

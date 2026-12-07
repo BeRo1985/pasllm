@@ -324,7 +324,7 @@ Pascal applications can call `PasLLM.Music` to render ACE-Step, YuE2, HeartMuLa,
 
 ```bash
 mkdir -p build/music
-fpc -O3 -Fisrc -Fusrc -Fusrc/synapse -Fuexternals/pinja/src -Fuexternals/pasdblstrutils/src \
+fpc -O3 -Fisrc -Fusrc -Fuexternals/rnl/src -Fuexternals/pinja/src -Fuexternals/pasdblstrutils/src \
   -Fuexternals/pasjson/src -Fuexternals/pasmp/src -Fuexternals/flre/src -Fuexternals/gusl/src \
   -FUbuild/music -FEbin src/pasllmmusic/pasllmmusic.dpr
 export ACESTEP_CHECKPOINTS=/path/to/ACE-Step-1.5/checkpoints
@@ -441,7 +441,7 @@ The requested length is fixed at 1–120 seconds, with 120 seconds, 50 Euler ste
 ```bash
 git submodule update --init --recursive
 mkdir -p build/cli
-fpc -O3 -Fisrc -Fusrc -Fusrc/synapse -Fuexternals/pinja/src -Fuexternals/pasdblstrutils/src \
+fpc -O3 -Fisrc -Fusrc -Fuexternals/rnl/src -Fuexternals/pinja/src -Fuexternals/pasdblstrutils/src \
   -Fuexternals/pasjson/src -Fuexternals/pasmp/src -Fuexternals/flre/src -Fuexternals/gusl/src \
   -FUbuild/cli -FEbin src/pasllmcli/pasllmcli.dpr
 ```

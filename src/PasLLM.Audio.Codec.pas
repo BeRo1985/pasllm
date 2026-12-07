@@ -119,6 +119,10 @@ function PasLLMAudioFileFormatFromData(const aData:TPasLLMPointer;const aSize:TP
 // The format a file name names by its extension: .wav, .aif/.aiff/.aifc, .flac/.oga, .mp3/.mp2/.mp1, .ogg, .opus.
 function PasLLMAudioFileFormatFromFileName(const aFileName:string):TPasLLMAudioFileFormat;
 
+// The format a file name names for writing: only the extensions whose content the encoders write, .wav, .aif/.aiff,
+// .flac, .mp3, .ogg (Vorbis) and .opus; unknown for the others, such as .aifc, .oga or .mp2.
+function PasLLMAudioOutputFileFormatFromFileName(const aFileName:string):TPasLLMAudioFileFormat;
+
 // The name of a format, for messages.
 function PasLLMAudioFileFormatName(const aFormat:TPasLLMAudioFileFormat):string;
 
@@ -142,7 +146,8 @@ procedure PasLLMSaveAudioFileAs(const aFileName:string;const aFormat:TPasLLMAudi
 
 implementation
 
-uses Classes,
+uses {$ifdef windows}Windows,{$endif}
+     Classes,
      Math,
      PasLLM.Audio.Ogg,
      PasLLM.Audio.WAV,
@@ -266,6 +271,18 @@ begin
   result:=TPasLLMAudioFileFormat.Vorbis;
  end else if Extension='.opus' then begin
   result:=TPasLLMAudioFileFormat.Opus;
+ end else begin
+  result:=TPasLLMAudioFileFormat.Unknown;
+ end;
+end;
+
+function PasLLMAudioOutputFileFormatFromFileName(const aFileName:string):TPasLLMAudioFileFormat;
+var Extension:string;
+begin
+ Extension:=LowerCase(ExtractFileExt(aFileName));
+ if (Extension='.wav') or (Extension='.aif') or (Extension='.aiff') or (Extension='.flac') or (Extension='.mp3') or
+    (Extension='.ogg') or (Extension='.opus') then begin
+  result:=PasLLMAudioFileFormatFromFileName(aFileName);
  end else begin
   result:=TPasLLMAudioFileFormat.Unknown;
  end;
@@ -440,12 +457,24 @@ begin
 
 end;
 
+// Moves aSource to aTarget in one step that replaces aTarget where it exists: rename on POSIX systems, MoveFileEx with
+// MOVEFILE_REPLACE_EXISTING on Windows. A file already at aTarget stays untouched where the step fails.
+function ReplaceFile(const aSource,aTarget:string):boolean;
+begin
+ {$ifdef windows}
+ result:=MoveFileExW(PWideChar(UnicodeString(aSource)),PWideChar(UnicodeString(aTarget)),
+                     MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH);
+ {$else}
+ result:=RenameFile(aSource,aTarget);
+ {$endif}
+end;
+
 procedure PasLLMSaveAudioFile(const aFileName:string;const aAudio:TPasLLMAudioSamples;const aOptions:TPasLLMAudioEncodeOptions);
 var Format:TPasLLMAudioFileFormat;
 begin
- Format:=PasLLMAudioFileFormatFromFileName(aFileName);
+ Format:=PasLLMAudioOutputFileFormatFromFileName(aFileName);
  if Format=TPasLLMAudioFileFormat.Unknown then begin
-  raise EPasLLMAudio.Create('Unknown audio file extension: '+aFileName);
+  raise EPasLLMAudio.Create('No audio output format for the extension of '+aFileName);
  end;
  PasLLMSaveAudioFileAs(aFileName,Format,aAudio,aOptions);
 end;
@@ -483,15 +512,14 @@ begin
   finally
    FreeAndNil(Stream);
   end;
-  if FileExists(aFileName) and (not DeleteFile(aFileName)) then begin
-   raise EPasLLMAudio.Create('Could not replace '+aFileName);
-  end;
-  if not RenameFile(Temporary,aFileName) then begin
-   raise EPasLLMAudio.Create('Could not rename '+Temporary+' to '+aFileName);
+
+  // One atomic step replaces a file already there, which stays as it was where that step fails
+  if not ReplaceFile(Temporary,aFileName) then begin
+   raise EPasLLMAudio.Create('Could not replace '+aFileName+' by '+Temporary);
   end;
  except
   if FileExists(Temporary) then begin
-   DeleteFile(Temporary);
+   SysUtils.DeleteFile(Temporary);
   end;
   raise;
  end;

@@ -183,9 +183,7 @@ uses {$if defined(Unix)}
      {$endif}
      Generics.Collections,{$ifndef FMX}Types,{$endif}Math,
      PasMP,PasLLM,PasLLM.Application,
-     PasHTMLDown,PasHTMLDownCanvasRenderer,
-     httpsend,
-     ssl_openssl3;
+     PasHTMLDown,PasHTMLDownCanvasRenderer;
 
 type { TPasLLMChatControl }
      TPasLLMChatControl=class({$ifdef FMX}FMX.Controls.TControl{$else}{$ifdef fpc}TCustomControl{$else}TCustomControl{$endif}{$endif})

@@ -267,7 +267,7 @@ begin
   raise Exception.Create('Supply --refiner-config DIR for this single-file refiner');
  end;
 
- OutputFormat:=PasLLMImageFileFormatFromFileName(OutputName);
+ OutputFormat:=PasLLMImageOutputFileFormatFromFileName(OutputName);
  if OutputFormat=TPasLLMImageFileFormat.Unknown then begin
   raise Exception.Create('Unsupported output file extension');
  end;

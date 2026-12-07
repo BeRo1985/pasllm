@@ -78,7 +78,9 @@ type TPasLLMLanguageTokenizer=class
        // Takes ownership of a byte-level vocabulary from a separate vocab/merges distribution.
        constructor CreateQwenVocabulary(const aVocabulary:TPasLLMBPEVocabulary);
        destructor Destroy; override;
-       function Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean=true):TPasLLMInt32DynamicArray;
+       // The tokens of a text; with aLimit above zero only its first aLimit tokens, the same as those of the whole text,
+       // without encoding the rest.
+       function Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean=true;const aLimit:TPasLLMInt32=0):TPasLLMInt32DynamicArray;
        property Vocabulary:TPasLLMBPEVocabulary read fVocabulary;
      end;
 
@@ -140,7 +142,7 @@ begin
  inherited Destroy;
 end;
 
-function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean):TPasLLMInt32DynamicArray;
+function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean;const aLimit:TPasLLMInt32):TPasLLMInt32DynamicArray;
 const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
       Prefix='[^\r\n\p{L}\p{N}]?';
       Upper='[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]';
@@ -197,7 +199,7 @@ var Pattern:TFLRE;
    Piece:=PUCUUTF8Normalize(aPiece,true);
   end;
   Posn:=1;
-  while Posn<=length(Piece) do begin
+  while (Posn<=length(Piece)) and ((aLimit<=0) or (Used<aLimit)) do begin
    if not Pattern.Match(Piece,Captures,Posn) or (Captures[0].Start<>Posn) or (Captures[0].Length<1) then begin
     raise EConvertError.Create('Failed to split UTF-8 language input');
    end;
@@ -250,7 +252,7 @@ begin
   First:=1;
   Next:=1;
   Used:=0;
-  while aAllowSpecial and (Next<=length(aText)) do begin
+  while aAllowSpecial and (Next<=length(aText)) and ((aLimit<=0) or (Used<aLimit)) do begin
    ID:=fVocabulary.LiteralAt(aText,Next,Size);
    if ID<0 then begin
     inc(Next);
@@ -262,7 +264,13 @@ begin
    end;
   end;
 
-  Ordinary(copy(aText,First,MaxInt));
+  // The rest of the text, and with a limit only as many tokens as it allows
+  if (aLimit<=0) or (Used<aLimit) then begin
+   Ordinary(copy(aText,First,MaxInt));
+  end;
+  if (aLimit>0) and (Used>aLimit) then begin
+   Used:=aLimit;
+  end;
   SetLength(Output,Used);
   result:=Output;
  finally

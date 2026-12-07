@@ -105,6 +105,8 @@ type TPasLLMEmbeddingBackend=(CPU,Vulkan);
        procedure CheckCancelled;
        procedure CheckDimensions(const aDimensions:TPasLLMInt32);
        procedure LayerDone(const aName:string;const aRows,aWidth:TPasLLMInt32;const aValues:TPasLLMFloatDynamicArray);
+       function Run(const aIDs:TPasLLMInt32DynamicArray;const aDimensions:TPasLLMInt32;
+                    const aCheckCancelled:boolean):TPasLLMFloatDynamicArray;
        procedure SetMaxTokens(const aMaxTokens:TPasLLMInt32);
        function GetVulkanValidationMessages:TPasLLMInt32;
       public
@@ -279,8 +281,8 @@ end;
 function TPasLLMTextEmbedding.Tokenize(const aText:TPasLLMUTF8String):TPasLLMInt32DynamicArray;
 begin
 
- // Special tokens written in the text stay special, as in the model's tokenizer.
- result:=fTokenizer.Encode(aText,true);
+ // Special tokens written in the text stay special, as in the model's tokenizer; only the tokens that fit are encoded.
+ result:=fTokenizer.Encode(aText,true,fMaxTokens-1);
 
  // The end token is appended after the text has been cut to leave room for it.
  if length(result)>=fMaxTokens then begin
@@ -291,7 +293,10 @@ begin
 
 end;
 
-function TPasLLMTextEmbedding.EmbedIDs(const aIDs:TPasLLMInt32DynamicArray;const aDimensions:TPasLLMInt32):TPasLLMFloatDynamicArray;
+// The vector of a token sequence; aCheckCancelled asks for cancellation before the stack, where the caller has not just
+// done so.
+function TPasLLMTextEmbedding.Run(const aIDs:TPasLLMInt32DynamicArray;const aDimensions:TPasLLMInt32;
+                                  const aCheckCancelled:boolean):TPasLLMFloatDynamicArray;
 var States:TPasLLMFloatDynamicArray;
 begin
 
@@ -299,7 +304,9 @@ begin
   raise EArgumentException.Create('Invalid token count for the text embedding');
  end;
  CheckDimensions(aDimensions);
- CheckCancelled;
+ if aCheckCancelled then begin
+  CheckCancelled;
+ end;
 
  // The whole sequence passes the causal stack; its last row has seen every token.
  ModelLock.Acquire;
@@ -314,14 +321,25 @@ begin
 
 end;
 
-function TPasLLMTextEmbedding.EmbedDocument(const aText:TPasLLMUTF8String;const aDimensions:TPasLLMInt32):TPasLLMFloatDynamicArray;
+function TPasLLMTextEmbedding.EmbedIDs(const aIDs:TPasLLMInt32DynamicArray;const aDimensions:TPasLLMInt32):TPasLLMFloatDynamicArray;
 begin
- result:=EmbedIDs(Tokenize(aText),aDimensions);
+ result:=Run(aIDs,aDimensions,true);
 end;
 
+// A cancelled embedding stops before the text is tokenized.
+function TPasLLMTextEmbedding.EmbedDocument(const aText:TPasLLMUTF8String;const aDimensions:TPasLLMInt32):TPasLLMFloatDynamicArray;
+begin
+ CheckDimensions(aDimensions);
+ CheckCancelled;
+ result:=Run(Tokenize(aText),aDimensions,false);
+end;
+
+// A cancelled embedding stops before the query is tokenized.
 function TPasLLMTextEmbedding.EmbedQuery(const aQuery,aTask:TPasLLMUTF8String;const aDimensions:TPasLLMInt32):TPasLLMFloatDynamicArray;
 begin
- result:=EmbedIDs(Tokenize(QueryText(aQuery,aTask)),aDimensions);
+ CheckDimensions(aDimensions);
+ CheckCancelled;
+ result:=Run(Tokenize(QueryText(aQuery,aTask)),aDimensions,false);
 end;
 
 function TPasLLMTextEmbedding.EmbedDocuments(const aTexts:array of TPasLLMUTF8String;const aDimensions:TPasLLMInt32):TPasLLMFloatDynamicArrayDynamicArray;

@@ -350,7 +350,7 @@ begin
  end;
 
  // Validate the requested generation before opening the large checkpoints.
- OutputFormat:=PasLLMAudioFileFormatFromFileName(result.OutputFile);
+ OutputFormat:=PasLLMAudioOutputFileFormatFromFileName(result.OutputFile);
  if OutputFormat=TPasLLMAudioFileFormat.Unknown then begin
   raise EArgumentException.Create('Supply --output=FILE with .wav, .aif, .aiff, .flac, .mp3, .ogg or .opus');
  end;
