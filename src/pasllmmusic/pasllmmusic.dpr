@@ -2,13 +2,14 @@ program pasllmmusic;
 {$i PasLLM.inc}
 
 uses {$ifdef unix}cthreads,{$endif}
-     SysUtils,Classes,Math,PasLLM.Types,PasLLM.Music,PasLLM.Music.Score,PasLLM.Music.MIDI,PasLLMMusicIO;
+     SysUtils,Classes,Math,PasLLM.Types,PasLLM.Music,PasLLM.Music.Score,PasLLM.Music.MIDI,PasLLM.Audio.Codec,PasLLMMusicIO;
 
 type TPasLLMMusicOptions=record
       Request:TPasLLMMusicRequest;
       Settings:TPasLLMMusicSettings;
       OutputFile:string;
       LatentFile:string;
+      Encode:TPasLLMAudioEncodeOptions;
      end;
 
      { TPasLLMConsoleProgress }
@@ -103,6 +104,9 @@ end;
 procedure Help;
 begin
  writeln('pasllmmusic --prompt="music description" --output=song.wav [options]');
+ writeln('  --output=FILE       .wav, .aif/.aiff, .flac, .mp3, .ogg (Vorbis) or .opus by the extension');
+ writeln('  --bits=16|24|32     Sample bits of WAV, AIFF and FLAC output (default 16)');
+ writeln('  --quality=N         MP3 and Opus bit rate in kbit/s (default 192 and 128), Vorbis quality -1..10 (default 6)');
  writeln('  --checkpoints=DIR   ACE-Step checkpoints or parent of YuE2-3B and YuE2-Vae (default: local HF cache for YuE2)');
 {writeln('  --model=NAME        turbo (default), xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');}
  writeln('  --model=NAME        turbo (default), xl-turbo, xl-base, xl-sft, yue2, heartmula, mulacover, minimax-music3 or stable-audio-3');
@@ -132,6 +136,16 @@ begin
  writeln('  --cfg-scale=N       Guidance scale, minimum 1 (HeartMuLa 3.0, MuLaCover 1.5, Stable Audio 3 Small Music Base 7.0)');
  writeln('  --language=CODE     ACE-Step vocal language (default en). For other models use --prompt.');
  writeln('  --bpm=N             ACE-Step tempo. For other models describe the tempo in --prompt.');
+ writeln('  ACE-Step only, audio files in any supported format, resampled to 48 kHz:');
+ writeln('  --source=FILE       Source song of a task; it sets the length of the song');
+ writeln('  --timbre=FILE       Timbre reference');
+ writeln('  --task=NAME         text (default), repaint, cover, lego, extract or complete (the last four need --source)');
+ writeln('  --repaint-start=S   Start of the range of repaint and lego in seconds (default 0)');
+ writeln('  --repaint-end=S     End of that range in seconds (default: end of the source)');
+ writeln('  --seam=MODE         How a repainted range meets the source: balanced (default), conservative or aggressive');
+ writeln('  --cover-strength=N  Share of the cover steps that follow the source, 0..1 (default: all)');
+ writeln('  --cover-noise-strength=N  How close to the source a cover starts, 0..1 (default 0, pure noise)');
+ writeln('  --track=NAME        Instrument of lego and extract; repeat for the instruments of complete');
 end;
 
 // Read the song lyrics from the supplied text or file.
@@ -164,8 +178,27 @@ end;
 function ReadOptions:TPasLLMMusicOptions;
 var Index,Separator:TPasLLMInt32;
     Argument,Name,Value,LyricsFile,ABCFile,Model,Backend,Plan:string;
-    MelodyFile,ChordFile,DrumFile:string;
-    HasMetadata,HasTiming:boolean;
+    MelodyFile,ChordFile,DrumFile,SourceFile,TimbreFile,Task,Seam:string;
+    HasMetadata,HasTiming,HasBits,HasQuality,HasTaskOptions:boolean;
+    OutputFormat:TPasLLMAudioFileFormat;
+
+ // A finite number from 0 to 1 of an option
+ function Strength(const aName,aValue:string):TPasLLMFloat;
+ var Number:TPasLLMDouble;
+ begin
+  if (not TryStrToFloat(aValue,Number,TFormatSettings.Invariant)) or (not (Number>=0.0)) or (not (Number<=1.0)) then begin
+   raise EArgumentException.Create('Expected --'+aName+'=0..1');
+  end;
+  result:=Number;
+ end;
+
+ // A finite number of seconds, zero or more, of an option
+ function Seconds(const aName,aValue:string):TPasLLMDouble;
+ begin
+  if (not TryStrToFloat(aValue,result,TFormatSettings.Invariant)) or (not (result>=0.0)) or IsInfinite(result) then begin
+   raise EArgumentException.Create('Expected --'+aName+' in seconds, 0 or more');
+  end;
+ end;
 
  function MIDI(const aFile:string;const aDrums:boolean):TPasLLMMusicNoteTrack;
  var Stream:TFileStream;
@@ -190,9 +223,18 @@ begin
 
  result.Settings.VulkanDevice:=GetEnvironmentVariable('PASLLM_VULKAN_DEVICE');
  result.Request.Seed:=TThread.GetTickCount64;
+ result.Encode:=PasLLMAudioDefaultEncodeOptions;
+ result.Encode.Tags.Software:='PasLLM';
  LyricsFile:='';
  HasMetadata:=false;
  HasTiming:=false;
+ HasBits:=false;
+ HasQuality:=false;
+ HasTaskOptions:=false;
+ SourceFile:='';
+ TimbreFile:='';
+ Task:='';
+ Seam:='';
 
  // Parse named options without losing spaces, line breaks or equals signs in the text.
  for Index:=1 to ParamCount do begin
@@ -265,6 +307,42 @@ begin
    end;
   end else if Name='backend' then begin
    Backend:=Value;
+  end else if Name='bits' then begin
+   HasBits:=true;
+   if (not TryStrToInt(Value,result.Encode.Bits)) or (not (result.Encode.Bits in [16,24,32])) then begin
+    raise EArgumentException.Create('Expected --bits=16, 24 or 32');
+   end;
+  end else if Name='quality' then begin
+   HasQuality:=true;
+   if (not TryStrToFloat(Value,result.Encode.Quality,TFormatSettings.Invariant)) or IsNan(result.Encode.Quality) or
+      IsInfinite(result.Encode.Quality) then begin
+    raise EArgumentException.Create('Expected a numeric --quality');
+   end;
+  end else if Name='source' then begin
+   SourceFile:=Value;
+  end else if Name='timbre' then begin
+   TimbreFile:=Value;
+  end else if Name='task' then begin
+   Task:=Value;
+  end else if Name='repaint-start' then begin
+   HasTaskOptions:=true;
+   result.Request.RepaintStart:=Seconds(Name,Value);
+  end else if Name='repaint-end' then begin
+   HasTaskOptions:=true;
+   result.Request.RepaintEnd:=Seconds(Name,Value);
+  end else if Name='seam' then begin
+   HasTaskOptions:=true;
+   Seam:=Value;
+  end else if Name='cover-strength' then begin
+   HasTaskOptions:=true;
+   result.Request.CoverStrength:=Strength(Name,Value);
+  end else if Name='cover-noise-strength' then begin
+   HasTaskOptions:=true;
+   result.Request.CoverNoiseStrength:=Strength(Name,Value);
+  end else if Name='track' then begin
+   HasTaskOptions:=true;
+   SetLength(result.Request.Tracks,length(result.Request.Tracks)+1);
+   result.Request.Tracks[length(result.Request.Tracks)-1]:=TPasLLMUTF8String(Value);
   end else begin
    raise EArgumentException.Create('Unknown option --'+Name);
   end;
@@ -272,12 +350,31 @@ begin
  end;
 
  // Validate the requested generation before opening the large checkpoints.
- if not SameText(ExtractFileExt(result.OutputFile),'.wav') then begin
-  raise EArgumentException.Create('Supply --output=FILE.wav');
+ OutputFormat:=PasLLMAudioFileFormatFromFileName(result.OutputFile);
+ if OutputFormat=TPasLLMAudioFileFormat.Unknown then begin
+  raise EArgumentException.Create('Supply --output=FILE with .wav, .aif, .aiff, .flac, .mp3, .ogg or .opus');
+ end;
+
+ if HasBits and (not (OutputFormat in [TPasLLMAudioFileFormat.WAV,TPasLLMAudioFileFormat.AIFF,TPasLLMAudioFileFormat.FLAC])) then begin
+  raise EArgumentException.Create('--bits applies to WAV, AIFF and FLAC output');
+ end;
+
+ if HasQuality and (not (OutputFormat in [TPasLLMAudioFileFormat.MPEG,TPasLLMAudioFileFormat.Vorbis,TPasLLMAudioFileFormat.Opus])) then begin
+  raise EArgumentException.Create('--quality applies to MP3, Vorbis and Opus output');
+ end;
+
+ if HasQuality and (OutputFormat in [TPasLLMAudioFileFormat.MPEG,TPasLLMAudioFileFormat.Opus]) and
+    ((result.Encode.Quality<6.0) or (result.Encode.Quality>512.0)) then begin
+  raise EArgumentException.Create('Expected --quality=6..512 kbit/s for MP3 and Opus');
+ end;
+
+ if HasQuality and (OutputFormat=TPasLLMAudioFileFormat.Vorbis) and
+    ((result.Encode.Quality<-1.0) or (result.Encode.Quality>10.0) or (result.Encode.Quality=0.0)) then begin
+  raise EArgumentException.Create('Expected --quality=-1..10 other than 0 for Vorbis');
  end;
 
  if (result.LatentFile='') and (Trim(result.Request.Caption)='') and (Model<>'heartmula') and (Model<>'mulacover') then begin
-  raise EArgumentException.Create('Supply --prompt=TEXT and --output=FILE.wav');
+  raise EArgumentException.Create('Supply --prompt=TEXT and --output=FILE');
  end;
 
  if not DirectoryExists(ExtractFileDir(ExpandFileName(result.OutputFile))) then begin
@@ -392,6 +489,47 @@ begin
 
  end;
 
+ // Tasks on a source and the timbre reference belong to ACE-Step; their audio files are read once the model is known
+ if (SourceFile<>'') or (TimbreFile<>'') or (Task<>'') or HasTaskOptions then begin
+  if not (result.Request.Model in [TPasLLMMusicModel.ACEStepTurbo,TPasLLMMusicModel.ACEStepXLTurbo,TPasLLMMusicModel.ACEStepXLBase,
+                                   TPasLLMMusicModel.ACEStepXLSFT]) then begin
+   raise EArgumentException.Create('--source, --timbre and --task with its options require an ACE-Step model');
+  end;
+  if (Task='') or (Task='text') then begin
+   result.Request.Task:=TPasLLMMusicTask.TextToMusic;
+  end else if Task='repaint' then begin
+   result.Request.Task:=TPasLLMMusicTask.Repaint;
+  end else if Task='cover' then begin
+   result.Request.Task:=TPasLLMMusicTask.Cover;
+  end else if Task='lego' then begin
+   result.Request.Task:=TPasLLMMusicTask.Lego;
+  end else if Task='extract' then begin
+   result.Request.Task:=TPasLLMMusicTask.Extract;
+  end else if Task='complete' then begin
+   result.Request.Task:=TPasLLMMusicTask.Complete;
+  end else begin
+   raise EArgumentException.Create('Expected --task=text, repaint, cover, lego, extract or complete');
+  end;
+  if (Seam='') or (Seam='balanced') then begin
+   result.Request.Seam:=TPasLLMMusicSeam.Balanced;
+  end else if Seam='conservative' then begin
+   result.Request.Seam:=TPasLLMMusicSeam.Conservative;
+  end else if Seam='aggressive' then begin
+   result.Request.Seam:=TPasLLMMusicSeam.Aggressive;
+  end else begin
+   raise EArgumentException.Create('Expected --seam=balanced, conservative or aggressive');
+  end;
+  if (result.Request.Task<>TPasLLMMusicTask.TextToMusic) and (SourceFile='') then begin
+   raise EArgumentException.Create('--task='+Task+' requires --source=FILE');
+  end;
+  if SourceFile<>'' then begin
+   result.Request.Source:=ReadMusicAudio(SourceFile,48000,result.Request.SourceChannels);
+  end;
+  if TimbreFile<>'' then begin
+   result.Request.Timbre:=ReadMusicAudio(TimbreFile,48000,result.Request.TimbreChannels);
+  end;
+ end;
+
  if (result.Request.GuidanceScale<>0.0) and
     (not (TPasLLMMusicFeature.GuidanceScale in PasLLMMusicFeatures(result.Request.Model))) then begin
   raise EArgumentException.Create('--cfg-scale requires --model=heartmula, --model=mulacover or --model=stable-audio-3');
@@ -430,7 +568,7 @@ begin
   FreeAndNil(Progress);
  end;
 
- WriteStereoWAV(aOptions.OutputFile,Audio.Samples,Audio.SampleRate);
+ WriteMusicAudio(aOptions.OutputFile,Audio.Samples,Audio.Channels,Audio.SampleRate,aOptions.Encode);
  writeln(aOptions.OutputFile);
 
 end;

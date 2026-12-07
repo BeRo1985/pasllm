@@ -1,7 +1,7 @@
 ﻿(******************************************************************************
  *                                    PasLLM                                  *
  ******************************************************************************
- *                        Version 2025-10-11-13-19-0000                       *
+ *                         Version see PasLLM.Version.inc                     *
  ******************************************************************************
  *                                   License                                  *
  *============================================================================*
@@ -66,14 +66,24 @@ unit PasLLMMusicIO;
 
 interface
 
-uses PasLLM.Types;
+uses PasLLM.Types,PasLLM.Audio.Codec;
 
 function LoadYuE2Latents(const aFile:string):TPasLLMFloatDynamicArray;
+
+// Write channel-major samples in the format of the extension of aFile.
+procedure WriteMusicAudio(const aFile:string;const aAudio:TPasLLMFloatDynamicArray;const aChannels,aSampleRate:TPasLLMInt32;
+                          const aOptions:TPasLLMAudioEncodeOptions);
+
+// Write channel-major stereo samples as a 16-bit PCM WAVE file.
 procedure WriteStereoWAV(const aFile:string;const aAudio:TPasLLMFloatDynamicArray;const aSampleRate:TPasLLMInt32);
+
+// Read an audio file of any supported format as channel-major samples at aSampleRate with one or two channels, more
+// channels mixed down to stereo.
+function ReadMusicAudio(const aFile:string;const aSampleRate:TPasLLMInt32;out aChannels:TPasLLMInt32):TPasLLMFloatDynamicArray;
 
 implementation
 
-uses SysUtils,Classes,Math,FLRE,FPWavWriter;
+uses SysUtils,Classes,Math,FLRE,PasLLM.Audio,PasLLM.Audio.Resample;
 
 // Load the acoustic latent sequence from the reference container.
 function LoadYuE2Latents(const aFile:string):TPasLLMFloatDynamicArray;
@@ -174,87 +184,64 @@ begin
 end;
 
 
-// Write interleaved stereo samples as a PCM WAVE file.
-procedure WriteStereoWAV(const aFile:string;const aAudio:TPasLLMFloatDynamicArray;const aSampleRate:TPasLLMInt32);
-var Writer:TWavWriter;
-    PCM:array[0..8191] of TPasLLMInt16;
-    Frames,First,Count,Index,Channel:TPasLLMInt32;
-    Value:TPasLLMFloat;
-    ID:TGUID;
-    Temporary:string;
+// Write channel-major samples in the format of the extension of aFile, through a temporary file in its folder.
+procedure WriteMusicAudio(const aFile:string;const aAudio:TPasLLMFloatDynamicArray;const aChannels,aSampleRate:TPasLLMInt32;
+                          const aOptions:TPasLLMAudioEncodeOptions);
+var Audio:TPasLLMAudioSamples;
 begin
 
- Frames:=length(aAudio) div 2;
+ if (aChannels<1) or (length(aAudio)=0) or ((length(aAudio) mod aChannels)<>0) then begin
+  raise EWriteError.Create('Expected complete audio channels');
+ end;
 
- if (Frames=0) or ((length(aAudio) mod 2)<>0) then begin
+ Audio.SampleRate:=aSampleRate;
+ Audio.Channels:=aChannels;
+ Audio.Frames:=length(aAudio) div aChannels;
+ Audio.Samples:=aAudio;
+ PasLLMSaveAudioFile(aFile,Audio,aOptions);
+
+end;
+
+// Write channel-major stereo samples as a 16-bit PCM WAVE file, whatever the extension of aFile.
+procedure WriteStereoWAV(const aFile:string;const aAudio:TPasLLMFloatDynamicArray;const aSampleRate:TPasLLMInt32);
+var Audio:TPasLLMAudioSamples;
+begin
+
+ if (length(aAudio)=0) or ((length(aAudio) mod 2)<>0) then begin
   raise EWriteError.Create('Expected two complete audio channels');
  end;
 
- // Finalize the RIFF header before publishing the new file in the output directory.
- if CreateGUID(ID)<>0 then begin
-  raise EWriteError.Create('Could not allocate a temporary WAV name');
+ Audio.SampleRate:=aSampleRate;
+ Audio.Channels:=2;
+ Audio.Frames:=length(aAudio) div 2;
+ Audio.Samples:=aAudio;
+ PasLLMSaveAudioFileAs(aFile,TPasLLMAudioFileFormat.WAV,Audio,PasLLMAudioDefaultEncodeOptions);
+
+end;
+
+// Read an audio file at aSampleRate with one or two channels.
+function ReadMusicAudio(const aFile:string;const aSampleRate:TPasLLMInt32;out aChannels:TPasLLMInt32):TPasLLMFloatDynamicArray;
+var Audio:TPasLLMAudioSamples;
+    Index:TPasLLMSizeInt;
+begin
+
+ Audio:=PasLLMLoadAudioFile(aFile);
+ if Audio.Frames=0 then begin
+  raise EReadError.Create('No audio in '+aFile);
+ end;
+ for Index:=0 to length(Audio.Samples)-1 do begin
+  if IsNan(Audio.Samples[Index]) or IsInfinite(Audio.Samples[Index]) then begin
+   raise EReadError.Create('Non-finite audio sample in '+aFile);
+  end;
  end;
 
- Temporary:=((aFile+'.')+GUIDToString(ID))+'.tmp';
-
- try
-
-  Writer:=TWavWriter.Create;
-
-  try
-
-   Writer.fmt.Channels:=2;
-   Writer.fmt.SampleRate:=aSampleRate;
-   Writer.fmt.BitsPerSample:=16;
-   Writer.fmt.BlockAlign:=4;
-   Writer.fmt.ByteRate:=aSampleRate*4;
-
-   if not Writer.StoreToFile(Temporary) then begin
-    raise EWriteError.Create('Could not open '+Temporary);
-   end;
-
-   // Interleave the planar VAE output in bounded blocks of signed PCM samples.
-   First:=0;
-
-   while First<Frames do begin
-
-    Count:=min(Frames-First,length(PCM) div 2);
-
-    for Index:=0 to Count-1 do begin
-     for Channel:=0 to 1 do begin
-
-      Value:=aAudio[((Channel*Frames)+First)+Index];
-
-      if IsNan(Value) or IsInfinite(Value) then begin
-       raise EWriteError.Create('Non-finite sample in VAE output');
-      end;
-
-      PCM[(Index*2)+Channel]:=NtoLE(TPasLLMInt16(EnsureRange(round(Value*32768),-32768,32767)));
-
-     end;
-    end;
-
-    if Writer.WriteBuf(PCM,Count*4)<>(Count*4) then begin
-     raise EWriteError.Create('Incomplete WAV write');
-    end;
-
-    inc(First,Count);
-
-   end;
-
-  finally
-   FreeAndNil(Writer);
-  end;
-
-  if not RenameFile(Temporary,aFile) then begin
-   raise EWriteError.Create('Could not install WAV file '+aFile);
-  end;
-
- finally
-  if FileExists(Temporary) then begin
-   DeleteFile(Temporary);
-  end;
+ // More than two channels down to stereo, then the rate of the model
+ if Audio.Channels>2 then begin
+  Audio:=PasLLMAudioRemix(Audio,2);
  end;
+ Audio:=PasLLMAudioResample(Audio,aSampleRate);
+ aChannels:=Audio.Channels;
+ result:=Audio.Samples;
 
 end;
 

@@ -386,7 +386,7 @@ begin
    Writeln('  -system-prompt=TEXT       System prompt for chat mode (default: "You are a helpful assistant.")');
    Writeln('  -prompt=TEXT              Prompt for generate mode or initial prompt for chat mode');
    Writeln('  --image=FILE              Image for generate mode, repeat for multiple images');
-   Writeln('  --audio=FILE              PCM or float WAV for Gemma 4, up to 30 seconds per clip');
+   Writeln('  --audio=FILE              WAV, AIFF, FLAC, MP3, Ogg Vorbis or Opus for Gemma 4, up to 30 seconds per clip');
    Writeln('  -quit-after-prompt        Quit after initial prompt in chat mode');
    Writeln('  -tools                    Enable tools in chat mode (default: disabled, when enabled, tools.json is used if present)');
    Writeln('  -temperature=FLOAT        Sampling temperature (0.0 to 1.0, default: 0.6)');
@@ -553,7 +553,7 @@ begin
   writeln('          [--cpu-activations=f32|q8_k] (default: q8_k)');
   writeln('          [--language-placement=layers|tiered] [--expert-cache-mib=N] [--dense-cache-mib=auto|N] [--mmproj=FILE]');
   writeln('          [--placement-stats]');
-  writeln('  generate [--image=FILE] [--audio=FILE.wav] [--prompt=TEXT]');
+  writeln('  generate [--image=FILE] [--audio=FILE] [--prompt=TEXT]');
   writeln('           Repeat image and audio options in the desired prompt order.');
   exit;
  end;

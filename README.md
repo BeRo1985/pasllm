@@ -19,6 +19,7 @@ Inference runs on the CPU, on a Vulkan compute device, or on an Apple GPU throug
 - **Multiple Architectures** - Support for Llama, Qwen, Phi, Gemma, Mixtral, and more
 - **Image generation and editing** - Generate images from text, edit a reference image, repaint a masked region or split an image into transparent layers. [Image CLI and Pascal API](#generate-and-edit-images)
 - **Native image codecs** - BMP, PNG (8 and 16 bits per channel), JPEG (baseline and progressive) and QOI decoders and encoders in Pascal, plus PBM/PGM/PPM and PAM, for image input to the language models and for generated images. [Image files](#image-files)
+- **Native audio codecs** - WAV, AIFF, FLAC, MP3, Ogg Vorbis and Ogg Opus decoders and encoders in Pascal, with WAV and AIFF metadata and a sinc resampler, for audio input to the language models and for generated music. [Audio files](#audio-files)
 - **Advanced Quantization** - Custom Q4*NL formats (Q40NL, Q41NL, Q42NL, Q43NL) with superior tail reconstruction
 - **Optimized Performance** - Native Pascal implementation with platform-specific optimizations
 - **CLI and GUI** - Both command-line interface and visual applications (FMX, VCL, LCL)
@@ -147,7 +148,7 @@ the same Q8_K path with `CPUQ8KActivations:=true` before creating the inference 
 | Liquid LFM3-1.7B | Text | None |
 | Gemma 4 E4B-it | Text, images and audio | Matching Gemma 4 multimodal projector for images and audio |
 
-These models accept local Hugging Face SafeTensors directories and quantized GGUF checkpoints. The desktop model selector opens them for text chat and tool calls. The CLI accepts ordered image and audio attachments with `generate`. Gemma reads the first 30 seconds of each PCM or float32 WAV.
+These models accept local Hugging Face SafeTensors directories and quantized GGUF checkpoints. The desktop model selector opens them for text chat and tool calls. The CLI accepts ordered image and audio attachments with `generate`. Gemma reads the first 30 seconds of each audio file (WAV, AIFF, FLAC, MP3, Ogg Vorbis or Opus), mixed down to mono.
 
 ```bash
 ./bin/pasllmcli generate --model="$GEMMA4_GGUF" --backend=vulkan \
@@ -293,9 +294,31 @@ decoding uses a TurboJPEG library found at runtime, otherwise Free Pascal's `FPR
 Pascal decoder. Define `PasLLMPureImageCodecs` to use only the Pascal code paths, which give the same pixels on
 every target.
 
+#### Audio files
+
+`PasLLM.Audio.Codec` reads and writes audio files as `TPasLLMAudioSamples`: 32-bit float samples stored channel by
+channel, like the buffers of `PasLLM.Music`. `PasLLMLoadAudioFile` detects the format from the file content and
+decodes WAV (also RF64 and BW64, integer, float, A-law, mu-law and IMA ADPCM), AIFF and AIFF-C, FLAC (native and in
+Ogg), MPEG audio Layer 1 to 3 with gapless trimming, Ogg Vorbis and Ogg Opus. `PasLLMSaveAudioFile` takes the format
+from the extension: `.wav`, `.aif`/`.aiff`, `.flac`, `.mp3`, `.ogg` (Vorbis) or `.opus`. Set `Bits` (and `Float`) of
+the options for WAV, AIFF and FLAC, and `Quality` for the lossy formats: the bit rate in kbit/s for MP3 and Opus, the
+quality from -1 to 10 for Vorbis. `PasLLMDecodeAudio` and `PasLLMEncodeAudio` work in memory.
+
+```pascal
+Audio:=PasLLMLoadAudioFile('take.mp3');
+Options:=PasLLMAudioDefaultEncodeOptions;
+Options.Bits:=24;
+PasLLMSaveAudioFile('take.flac',Audio,Options);
+```
+
+`PasLLM.Audio.Resample` converts the sample rate with a Kaiser-windowed sinc and changes the channel count, mixing
+surround layouts down to stereo. `PasLLM.Audio.Metadata` reads and writes cue points, sampler loops, acid and bext
+chunks and the tags of WAV and AIFF files. The codec units `PasLLM.Audio.WAV`, `.AIFF`, `.FLAC`, `.MPEG`, `.Vorbis`
+and `.Opus` can also be used on their own.
+
 ### Generate music with ACE-Step
 
-`pasllmmusic` turns a description into a 48 kHz stereo WAV using ACE-Step 1.5. On Linux, build with Free Pascal and the project submodules. Set `ACESTEP_CHECKPOINTS` to the directory containing `Qwen3-Embedding-0.6B/`, `vae/` and the chosen model's directory with its weights and `silence_latent.pt`.
+`pasllmmusic` turns a description into a 48 kHz stereo audio file using ACE-Step 1.5. On Linux, build with Free Pascal and the project submodules. Set `ACESTEP_CHECKPOINTS` to the directory containing `Qwen3-Embedding-0.6B/`, `vae/` and the chosen model's directory with its weights and `silence_latent.pt`.
 
 Pascal applications can call `PasLLM.Music` to render ACE-Step, YuE2, HeartMuLa, MuLaCover, MiniMax Music 3 or Stable Audio 3 Small Music Base into a stereo buffer. The returned `SampleRate` gives the playback rate. YuE2 also accepts a piano-roll score in musical ticks or ABC text. [Pascal host API and example](docs/acestep_yue2_setup.md#pascal-host-api)
 
@@ -324,7 +347,24 @@ Omit `--duration` to let the local 5-Hz language model predict the song length f
   --prompt="Warm electric piano, upright bass and brushed drums" --output=jazz-xl-sft.wav
 ```
 
-By default the CLI generates an instrumental on the CPU. For vocals, add `--lyrics-file=lyrics.txt --language=de` or pass the lyrics directly with `--lyrics="..."`. The CLI prints the seed and reports each completed diffusion step and the elapsed diffusion time on stderr. A successful run replaces the requested WAV and prints its path on stdout.
+By default the CLI generates an instrumental on the CPU. For vocals, add `--lyrics-file=lyrics.txt --language=de` or pass the lyrics directly with `--lyrics="..."`. The CLI prints the seed and reports each completed diffusion step and the elapsed diffusion time on stderr. A successful run replaces the requested file and prints its path on stdout.
+
+The extension of `--output` selects the format for every model: `.wav`, `.aif`/`.aiff`, `.flac`, `.mp3`, `.ogg` (Vorbis)
+or `.opus`. WAV, AIFF and FLAC are written with 16 bits unless `--bits=24` or `--bits=32` asks for more. `--quality` sets the bit rate of MP3 (default 192 kbit/s) and Opus (default 128 kbit/s) and the quality of
+Vorbis (-1 to 10, default 6).
+
+ACE-Step also works on existing songs. `--source=FILE` takes a song in any of the formats above, resampled to 48 kHz
+and mixed down to stereo, and `--task` selects what happens to it: `repaint` regenerates the range from
+`--repaint-start` to `--repaint-end` seconds, with `--seam=balanced`, `conservative` or `aggressive` for the way it
+meets the rest; `cover` renders the song in the described style, `--cover-strength` and `--cover-noise-strength` set
+how closely it follows the source; `lego` adds the instrument of `--track=NAME` in the range, `extract` isolates it,
+and `complete` adds the instruments of repeated `--track` options. Every ACE-Step model repaints and covers; only
+`xl-base` also does lego, extract and complete. `--timbre=FILE` gives a timbre reference for any task.
+
+```bash
+./bin/pasllmmusic --prompt="Same song with a brass section" --source=song.flac --task=repaint \
+  --repaint-start=20 --repaint-end=35 --output=song-brass.flac
+```
 
 ### Generate music with YuE2
 
@@ -418,6 +458,7 @@ src/
   ├── PasLLM.pas              # Core inference engine
   ├── PasLLMChatControl.pas   # Chat interface control
   ├── PasLLM.Image.Codec.pas  # Image files: BMP, PNG, JPEG, QOI, PNM and PAM
+  ├── PasLLM.Audio.Codec.pas  # Audio files: WAV, AIFF, FLAC, MP3, Ogg Vorbis and Opus
   ├── pasllmcli/              # Command-line interface
   ├── pasllmimage/            # Image generation and editing CLI
   ├── pasllmappfmx/           # FireMonkey GUI app
