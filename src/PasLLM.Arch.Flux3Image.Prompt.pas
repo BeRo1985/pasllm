@@ -75,33 +75,15 @@ function Flux3ExpandPrompt(const aDirectory:string;const aPrompt:TPasLLMUTF8Stri
 implementation
 
 uses Classes,SysUtils,Math,PasJSON,PUCU,PinjaChatTemplate,PasLLM.ChatTemplate,PasLLM.Loader.Language,
-     PasLLM.Image.Prompt,PasLLM.Image.Resize,PasLLM.Arch.Flux3Image.Layout
-     {$if defined(fpc)},FPImage,FPReadJPEG,FPWriteJPEG{$elseif defined(MSWINDOWS)},Vcl.Graphics,Vcl.Imaging.jpeg
-     {$elseif defined(MACOS) or defined(ANDROID)},FMX.Graphics,FMX.Surfaces,System.UITypes{$ifend};
+     PasLLM.Image.Prompt,PasLLM.Image.Resize,PasLLM.Image.JPEG,PasLLM.Arch.Flux3Image.Layout;
 
 function Flux3PreparePromptReference(const aImage:TPasLLMImagePixels;const aCount:TPasLLMInt32):TPasLLMLanguageImage;
-var Width,Height,Limit,Channel,X,Y:TPasLLMInt32;
+var Width,Height,Limit,Channel,DecodedWidth,DecodedHeight:TPasLLMInt32;
     Index:TPasLLMSizeInt;
     Alpha:TPasLLMInt32;
     Scale:TPasLLMDouble;
     RGB:TPasLLMImagePixels;
-    Stream:TMemoryStream;
-    {$if defined(fpc)}
-    Bitmap:TFPMemoryImage;
-    Writer:TFPWriterJPEG;
-    Reader:TFPReaderJPEG;
-    Color:TFPColor;
-    {$elseif defined(MSWINDOWS)}
-    Bitmap:TBitmap;
-    JPEG:TJPEGImage;
-    Row:PByte;
-    {$elseif defined(MACOS) or defined(ANDROID)}
-    Bitmap:TBitmap;
-    Surface:TBitmapSurface;
-    Data:TBitmapData;
-    Params:TBitmapCodecSaveParams;
-    Color:TAlphaColor;
-    {$ifend}
+    Encoded,Decoded:TPasLLMUInt8DynamicArray;
 begin
 
  aImage.Validate;
@@ -143,146 +125,17 @@ begin
  result.Height:=Height;
  SetLength(result.RGB,PasLLMImageValueCount(Width,Height,3,1));
 
- Stream:=TMemoryStream.Create;
- try
-  {$if defined(fpc)}
-  Bitmap:=TFPMemoryImage.Create(Width,Height);
-  try
-   for Y:=0 to Height-1 do begin
-    for X:=0 to Width-1 do begin
-     Index:=(TPasLLMSizeInt(Y)*Width)+X;
-     Color.Red:=RGB.RGBA[Index*4]*257;
-     Color.Green:=RGB.RGBA[Index*4+1]*257;
-     Color.Blue:=RGB.RGBA[Index*4+2]*257;
-     Color.Alpha:=65535;
-     Bitmap.Colors[X,Y]:=Color;
-    end;
-   end;
-
-   Writer:=TFPWriterJPEG.Create;
-   try
-    Writer.CompressionQuality:=92;
-    Bitmap.SaveToStream(Stream,Writer);
-   finally
-    FreeAndNil(Writer);
-   end;
-   Stream.Position:=0;
-   Reader:=TFPReaderJPEG.Create;
-   try
-    Reader.Performance:=jpBestQuality;
-    Bitmap.LoadFromStream(Stream,Reader);
-   finally
-    FreeAndNil(Reader);
-   end;
-
-   for Y:=0 to Height-1 do begin
-    for X:=0 to Width-1 do begin
-     Index:=((TPasLLMSizeInt(Y)*Width)+X)*3;
-     Color:=Bitmap.Colors[X,Y];
-     result.RGB[Index]:=Color.Red shr 8;
-     result.RGB[Index+1]:=Color.Green shr 8;
-     result.RGB[Index+2]:=Color.Blue shr 8;
-    end;
-   end;
-  finally
-   FreeAndNil(Bitmap);
-  end;
-  {$elseif defined(MSWINDOWS)}
-  Bitmap:=TBitmap.Create;
-  try
-   Bitmap.PixelFormat:=pf24bit;
-   Bitmap.SetSize(Width,Height);
-   for Y:=0 to Height-1 do begin
-    Row:=Bitmap.ScanLine[Y];
-    for X:=0 to Width-1 do begin
-     Index:=((TPasLLMSizeInt(Y)*Width)+X)*4;
-     Row[0]:=RGB.RGBA[Index+2];
-     Row[1]:=RGB.RGBA[Index+1];
-     Row[2]:=RGB.RGBA[Index];
-     inc(Row,3);
-    end;
-   end;
-
-   JPEG:=TJPEGImage.Create;
-   try
-    JPEG.CompressionQuality:=92;
-    JPEG.Assign(Bitmap);
-    JPEG.SaveToStream(Stream);
-    Stream.Position:=0;
-    JPEG.LoadFromStream(Stream);
-    Bitmap.Assign(JPEG);
-   finally
-    FreeAndNil(JPEG);
-   end;
-   Bitmap.PixelFormat:=pf24bit;
-   for Y:=0 to Height-1 do begin
-    Row:=Bitmap.ScanLine[Y];
-    for X:=0 to Width-1 do begin
-     Index:=((TPasLLMSizeInt(Y)*Width)+X)*3;
-     result.RGB[Index]:=Row[2];
-     result.RGB[Index+1]:=Row[1];
-     result.RGB[Index+2]:=Row[0];
-     inc(Row,3);
-    end;
-   end;
-  finally
-   FreeAndNil(Bitmap);
-  end;
-  {$elseif defined(MACOS) or defined(ANDROID)}
-  Bitmap:=TBitmap.Create(Width,Height);
-  try
-   if not Bitmap.Map(TMapAccess.Write,Data) then begin
-    raise EPasLLMImage.Create('Unable to access FLUX 3 reference pixels');
-   end;
-   try
-    for Y:=0 to Height-1 do begin
-     for X:=0 to Width-1 do begin
-      Index:=((TPasLLMSizeInt(Y)*Width)+X)*4;
-      Data.SetPixel(X,Y,$ff000000 or (TPasLLMUInt32(RGB.RGBA[Index]) shl 16) or
-                          (TPasLLMUInt32(RGB.RGBA[Index+1]) shl 8) or RGB.RGBA[Index+2]);
-     end;
-    end;
-   finally
-    Bitmap.Unmap(Data);
-   end;
-
-   Surface:=TBitmapSurface.Create;
-   try
-    Surface.Assign(Bitmap);
-    Params:=Default(TBitmapCodecSaveParams);
-    Params.Quality:=92;
-    if not TBitmapCodecManager.SaveToStream(Stream,Surface,'.jpg',@Params) then begin
-     raise EPasLLMImage.Create('Unable to encode FLUX 3 JPEG reference');
-    end;
-   finally
-    FreeAndNil(Surface);
-   end;
-   Stream.Position:=0;
-   Bitmap.LoadFromStream(Stream);
-   if not Bitmap.Map(TMapAccess.Read,Data) then begin
-    raise EPasLLMImage.Create('Unable to read FLUX 3 decoded JPEG');
-   end;
-   try
-    for Y:=0 to Height-1 do begin
-     for X:=0 to Width-1 do begin
-      Index:=((TPasLLMSizeInt(Y)*Width)+X)*3;
-      Color:=Data.GetPixel(X,Y);
-      result.RGB[Index]:=(Color shr 16) and $ff;
-      result.RGB[Index+1]:=(Color shr 8) and $ff;
-      result.RGB[Index+2]:=Color and $ff;
-     end;
-    end;
-   finally
-    Bitmap.Unmap(Data);
-   end;
-  finally
-   FreeAndNil(Bitmap);
-  end;
-  {$else}
-  raise EPasLLMImage.Create('This target requires a JPEG codec for FLUX 3 prompt upsampler image input');
-  {$ifend}
- finally
-  FreeAndNil(Stream);
+ // The round trip encodes like PIL with libjpeg at quality 92 and decodes with the own libjpeg-equal decoder, the
+ // same on every target
+ if not PasLLMSaveJPEGImage(@RGB.RGBA[0],Width,Height,Encoded,92,false,-1,true) then begin
+  raise EPasLLMImage.Create('Unable to encode FLUX 3 JPEG reference');
+ end;
+ if (not PasLLMLoadJPEGImage(@Encoded[0],length(Encoded),Decoded,DecodedWidth,DecodedHeight,false,false)) or
+    (DecodedWidth<>Width) or (DecodedHeight<>Height) then begin
+  raise EPasLLMImage.Create('Unable to read FLUX 3 decoded JPEG');
+ end;
+ for Index:=0 to (TPasLLMSizeInt(Width)*Height)-1 do begin
+  Move(Decoded[Index*4],result.RGB[Index*3],3);
  end;
 
 end;

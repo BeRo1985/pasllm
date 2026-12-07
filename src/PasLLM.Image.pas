@@ -75,6 +75,8 @@ type EPasLLMImage=class(Exception);
       Width:TPasLLMInt32;
       Height:TPasLLMInt32;
       RGBA:TPasLLMUInt8DynamicArray;
+      // The same pixels with sixteen bits per channel where the producer keeps more precision, otherwise empty
+      RGBA16:TPasLLMUInt16DynamicArray;
       procedure Validate;
       class function FromDecoder(const aRGB:TPasLLMFloatDynamicArray;const aWidth,aHeight:TPasLLMInt32;
                                  const aChannels:TPasLLMInt32=3;const aTruncate:boolean=false):TPasLLMImagePixels; static;
@@ -133,6 +135,9 @@ begin
  if length(RGBA)<>PasLLMImageValueCount(Width,Height,4,1) then begin
   raise EPasLLMImage.Create('RGBA buffer does not match image dimensions');
  end;
+ if (length(RGBA16)<>0) and (length(RGBA16)<>length(RGBA)) then begin
+  raise EPasLLMImage.Create('RGBA16 buffer does not match image dimensions');
+ end;
 end;
 
 class function TPasLLMImagePixels.FromDecoder(const aRGB:TPasLLMFloatDynamicArray;const aWidth,aHeight,aChannels:TPasLLMInt32;
@@ -150,17 +155,21 @@ begin
  result.Width:=aWidth;
  result.Height:=aHeight;
  SetLength(result.RGBA,PasLLMImageValueCount(aWidth,aHeight,4,1));
+ SetLength(result.RGBA16,length(result.RGBA));
  Pixels:=length(result.RGBA) div 4;
 
  // Diffusers rounds to the nearest byte. The original FLUX pipeline truncates to uint8.
+ // The sixteen-bit copy rounds the same values to the nearest of 65536 levels.
  for Pixel:=0 to Pixels-1 do begin
   result.RGBA[(Pixel*4)+3]:=255;
+  result.RGBA16[(Pixel*4)+3]:=65535;
   for Channel:=0 to aChannels-1 do begin
    Value:=aRGB[(Pixel*aChannels)+Channel];
    if IsNan(Value) or IsInfinite(Value) then begin
     raise EPasLLMImage.Create('Non-finite decoder output');
    end;
    Value:=Max(-1.0,Min(1.0,Value));
+   result.RGBA16[(Pixel*4)+Channel]:=TPasLLMUInt16(round((TPasLLMDouble(Value)+1.0)*32767.5));
    if aTruncate then begin
     Value:=(Value+1.0)*127.5;
     result.RGBA[(Pixel*4)+Channel]:=trunc(Value);
@@ -174,6 +183,7 @@ end;
 
 function TPasLLMImagePixels.WithHardMask(const aSource:TPasLLMImagePixels;const aMask:TPasLLMUInt8DynamicArray):TPasLLMImagePixels;
 var Pixel:TPasLLMSizeInt;
+    Channel:TPasLLMInt32;
 begin
 
  Validate;
@@ -185,12 +195,23 @@ begin
  result.Width:=Width;
  result.Height:=Height;
  result.RGBA:=copy(RGBA);
+ result.RGBA16:=copy(RGBA16);
 
  // A white pixel grants the model permission to repaint all four channels.
+ // The sixteen-bit copy takes the sixteen-bit source where it exists and the widened eight-bit source otherwise.
  for Pixel:=0 to length(aMask)-1 do begin
   case aMask[Pixel] of
    0:begin
     Move(aSource.RGBA[Pixel*4],result.RGBA[Pixel*4],4);
+    if length(result.RGBA16)>0 then begin
+     if length(aSource.RGBA16)>0 then begin
+      Move(aSource.RGBA16[Pixel*4],result.RGBA16[Pixel*4],4*SizeOf(TPasLLMUInt16));
+     end else begin
+      for Channel:=0 to 3 do begin
+       result.RGBA16[(Pixel*4)+Channel]:=TPasLLMUInt16(aSource.RGBA[(Pixel*4)+Channel]*257);
+      end;
+     end;
+    end;
    end;
    255:begin
    end;

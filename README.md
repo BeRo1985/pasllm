@@ -18,6 +18,7 @@ Inference runs on the CPU, on a Vulkan compute device, or on an Apple GPU throug
 - **Cross-Platform** - Compatible with Delphi ≥11.2 and FreePascal ≥3.3.1
 - **Multiple Architectures** - Support for Llama, Qwen, Phi, Gemma, Mixtral, and more
 - **Image generation and editing** - Generate images from text, edit a reference image, repaint a masked region or split an image into transparent layers. [Image CLI and Pascal API](#generate-and-edit-images)
+- **Native image codecs** - BMP, PNG (8 and 16 bits per channel), JPEG (baseline and progressive) and QOI decoders and encoders in Pascal, plus PBM/PGM/PPM and PAM, for image input to the language models and for generated images. [Image files](#image-files)
 - **Advanced Quantization** - Custom Q4*NL formats (Q40NL, Q41NL, Q42NL, Q43NL) with superior tail reconstruction
 - **Optimized Performance** - Native Pascal implementation with platform-specific optimizations
 - **CLI and GUI** - Both command-line interface and visual applications (FMX, VCL, LCL)
@@ -171,6 +172,8 @@ Qwen4-35B-A3B loads from the original BF16 or FP8 checkpoint, or from quantized 
   --image=photo.jpg --prompt="Describe the scene." --steps=48
 ```
 
+`--image` reads PNG, JPEG, BMP, QOI, PBM/PGM/PPM and PAM files on every target, Delphi included. Like the Hugging Face image processors, the CLI composites transparent pixels onto white before encoding the image.
+
 * **Layer split.** `layers` places the linear projections of the requested suffix of decoder layers on the GPU. Earlier layers use the CPU. Routing, recurrent updates and attention bookkeeping run on the host. The dense cache retains eligible projection weights on the device up to its budget. Setting its size to zero streams dense weights in tiles.
 * **Tiered experts.** `tiered` uses the same layer boundary. The CPU processes cold routed expert tiles. Repeatedly requested tiles enter a bounded least-recently-used cache and use the device assigned to the layer. The expert budget counts decoded FP32 weights in RAM. GPU-placed expert tiles can also occupy up to that amount of VRAM. A zero expert budget keeps routed expert calculations on the CPU and lets eligible dense projections use the GPU. The Flash n-gram lookup reads the selected rows from the checkpoint in both modes.
 
@@ -182,8 +185,10 @@ For Pascal callers, set `BackendType`, `DeviceLayers`, `LanguagePlacement`, `Exp
 
 ### Generate and edit images
 
-`pasllmimage` reads local model weights. The Free Pascal CLI accepts PNG or JPEG as input and writes
-PNG or RGBA PAM. On Linux, build it from the checkout root, then list the engines and options.
+`pasllmimage` reads local model weights. It accepts PNG, JPEG, BMP, QOI, PBM/PGM/PPM and PAM input images.
+The extension of `--output` selects the format: PNG, JPEG, BMP, QOI, PPM or RGBA PAM. `--quality` sets the
+JPEG quality (default 95). `--bits 16` writes a PNG with 16 bits per channel that keeps the decoder's precision
+instead of rounding to 8 bits. On Linux, build it from the checkout root, then list the engines and options.
 
 ```bash
 git submodule update --init --recursive
@@ -261,11 +266,32 @@ end;
 ```
 
 Each image contains `Width`, `Height` and a top-to-bottom `RGBA` byte array with straight alpha.
+`RGBA16` holds the same pixels with 16 bits per channel, rounded from the decoder output.
 For Qwen-Image-Layered, keep the full array returned by `PasLLMGenerateImage`.
 The host owns the worker pool and GPU backends in `TPasLLMImageExecution`. A `nil` backend selects
 the CPU for that component. Return `false` from the optional `Progress` callback to cancel generation.
 For comparisons with another renderer, set `InitialNoise` or pass `--noise` with a SafeTensors file
 containing the interleaved height × width × channels tensor `noise`.
+
+#### Image files
+
+`PasLLM.Image.Codec` reads and writes image files as `TPasLLMImagePixels`. `PasLLMLoadImageFile` detects
+the format from the file content; 16-bit PNG, PGM, PPM and PAM images also fill `RGBA16`.
+`PasLLMSaveImageFile` takes the format from the extension. Its `aQuality` sets the JPEG quality and
+`aSixteenBits` writes a 16-bit PNG. `PasLLMDecodeImage` and `PasLLMEncodeImage` do the same in memory.
+
+```pascal
+Pixels:=PasLLMLoadImageFile('photo.jpg');
+PasLLMSaveImageFile('photo.png',Pixels);
+```
+
+The units `PasLLM.Image.BMP`, `PasLLM.Image.PNG`, `PasLLM.Image.JPEG` and `PasLLM.Image.QOI` provide the
+individual codecs on raw RGBA8 buffers; the PNG codec also handles 16 bits per channel. The JPEG decoder
+supports baseline and progressive files, and the encoder has an option to encode the way PIL does with libjpeg.
+Where available, PNG compression uses zlib (Free Pascal on Linux and Android, Delphi's `System.ZLIB`). JPEG
+decoding uses a TurboJPEG library found at runtime, otherwise Free Pascal's `FPReadJPEG` or, under Delphi, the
+Pascal decoder. Define `PasLLMPureImageCodecs` to use only the Pascal code paths, which give the same pixels on
+every target.
 
 ### Generate music with ACE-Step
 
@@ -391,6 +417,7 @@ Open `src/pasllmcli/pasllmcli.dproj` in Delphi IDE and build.
 src/
   ├── PasLLM.pas              # Core inference engine
   ├── PasLLMChatControl.pas   # Chat interface control
+  ├── PasLLM.Image.Codec.pas  # Image files: BMP, PNG, JPEG, QOI, PNM and PAM
   ├── pasllmcli/              # Command-line interface
   ├── pasllmimage/            # Image generation and editing CLI
   ├── pasllmappfmx/           # FireMonkey GUI app

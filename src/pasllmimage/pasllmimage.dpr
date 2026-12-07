@@ -2,9 +2,9 @@ program pasllmimage;
 {$i PasLLM.inc}
 
 uses {$ifdef unix}cthreads,{$endif}
-     Classes,SysUtils,StrUtils,PasMP,PasLLM.Types,PasLLM.Image,PasLLM.Image.Generation,
+     Classes,SysUtils,StrUtils,PasMP,PasLLM.Types,PasLLM.Image,PasLLM.Image.Codec,PasLLM.Image.Generation,
      PasLLM.Backend.GPU,{$ifdef darwin}PasLLM.Backend.Metal,{$endif}
-     {$ifdef fpc}FPImage,FPReadPNG,FPReadJPEG,FPWritePNG,{$endif}PasLLM.Backend.Vulkan,PasLLM.SafeTensors;
+     PasLLM.Backend.Vulkan,PasLLM.SafeTensors;
 
 type TConsoleProgress=class
       public
@@ -23,46 +23,6 @@ begin
 
  writeln(ErrOutput,Names[aStage],' ',aCompleted,'/',aTotal,' (',(TThread.GetTickCount64-Started) div 1000,' s)');
  Flush(ErrOutput);
-end;
-
-function LoadReference(const aPath:string):TPasLLMImagePixels;
-{$ifdef fpc}
-var Bitmap:TFPCompactImgRGBA8Bit;
-    Color:TFPColor;
-    X,Y:TPasLLMInt32;
-    Offset:TPasLLMSizeInt;
-{$endif}
-begin
-
- result:=Default(TPasLLMImagePixels);
- {$ifdef fpc}
- Bitmap:=TFPCompactImgRGBA8Bit.Create(0,0);
- try
-  if not Bitmap.LoadFromFile(aPath) then begin
-   raise EReadError.Create('Cannot load reference image '+aPath);
-  end;
-  result.Width:=Bitmap.Width;
-  result.Height:=Bitmap.Height;
-  SetLength(result.RGBA,PasLLMImageValueCount(result.Width,result.Height,4,1));
-
-  Offset:=0;
-  for Y:=0 to result.Height-1 do begin
-   for X:=0 to result.Width-1 do begin
-    Color:=Bitmap.Colors[X,Y];
-    result.RGBA[Offset]:=Color.Red shr 8;
-    result.RGBA[Offset+1]:=Color.Green shr 8;
-    result.RGBA[Offset+2]:=Color.Blue shr 8;
-    result.RGBA[Offset+3]:=Color.Alpha shr 8;
-    inc(Offset,4);
-   end;
-  end;
- finally
-  Bitmap.Free;
- end;
- {$else}
- raise EReadError.Create('Use an FPC build to decode PNG/JPEG reference files');
- {$endif}
-
 end;
 
 function ReadPrompt(const aPath:string):TPasLLMUTF8String;
@@ -85,65 +45,6 @@ begin
 
 end;
 
-procedure SaveImage(const aPath:string;const aPixels:TPasLLMImagePixels);
-var Stream:TFileStream;
-    Header:AnsiString;
-    {$ifdef fpc}
-    Bitmap:TFPCompactImgRGBA8Bit;
-    Writer:TFPWriterPNG;
-    Color:TFPColor;
-    X,Y:TPasLLMInt32;
-    Offset:TPasLLMSizeInt;
-    {$endif}
-begin
-
- aPixels.Validate;
- {$ifdef fpc}
- if SameText(ExtractFileExt(aPath),'.png') then begin
-  Bitmap:=TFPCompactImgRGBA8Bit.Create(aPixels.Width,aPixels.Height);
-  try
-   Offset:=0;
-   for Y:=0 to aPixels.Height-1 do begin
-    for X:=0 to aPixels.Width-1 do begin
-     Color.Red:=aPixels.RGBA[Offset]*257;
-     Color.Green:=aPixels.RGBA[Offset+1]*257;
-     Color.Blue:=aPixels.RGBA[Offset+2]*257;
-     Color.Alpha:=aPixels.RGBA[Offset+3]*257;
-     Bitmap.Colors[X,Y]:=Color;
-     inc(Offset,4);
-    end;
-   end;
-
-   Writer:=TFPWriterPNG.Create;
-   try
-    Writer.UseAlpha:=true;
-    Writer.WordSized:=false;
-    Bitmap.SaveToFile(aPath,Writer);
-   finally
-    Writer.Free;
-   end;
-  finally
-   Bitmap.Free;
-  end;
-  exit;
- end;
- {$endif}
-
- if not SameText(ExtractFileExt(aPath),'.pam') then begin
-  raise Exception.Create('Expected a .pam output file or an FPC build for .png');
- end;
- Header:='P7'#10'WIDTH '+AnsiString(IntToStr(aPixels.Width))+#10'HEIGHT '+AnsiString(IntToStr(aPixels.Height))+
-         #10'DEPTH 4'#10'MAXVAL 255'#10'TUPLTYPE RGB_ALPHA'#10'ENDHDR'#10;
- Stream:=TFileStream.Create(aPath,fmCreate);
- try
-  Stream.WriteBuffer(Header[1],length(Header));
-  Stream.WriteBuffer(aPixels.RGBA[0],length(aPixels.RGBA));
- finally
-  Stream.Free;
- end;
-
-end;
-
 procedure Run;
 var Model:TPasLLMImageModel;
     Matched:boolean;
@@ -159,12 +60,13 @@ var Model:TPasLLMImageModel;
     Context:TPasLLMGPUContext;
     GPU:TPasLLMBackendGPU;
     Format:TFormatSettings;
-    Index:TPasLLMInt32;
+    Index,Quality,Bits:TPasLLMInt32;
     Pixel:TPasLLMSizeInt;
+    OutputFormat:TPasLLMImageFileFormat;
 begin
 
  if (ParamCount=0) or (ParamStr(1)='--help') then begin
-  writeln('pasllmimage ENGINE --model DIR --prompt TEXT --output FILE.png');
+  writeln('pasllmimage ENGINE --model DIR --prompt TEXT --output FILE.png|.jpg|.bmp|.qoi|.ppm|.pam');
   write('  Engines:');
   for Model:=low(TPasLLMImageModel) to high(TPasLLMImageModel) do begin
    write(' ',PasLLMImageModelNames[Model]);
@@ -177,7 +79,7 @@ begin
   writeln('  --upsampler DIR       FLUX.3 PUP or Qwen-Image 2.1 text/edit prompt enhancer');
   writeln('  --config DIR          Config, tokenizers and any external encoders for a single-file SD/SDXL/SD3 --model FILE');
   writeln('  --refiner-config DIR  Config and tokenizer directory for a single-file SDXL --refiner FILE');
-  writeln('  --reference IMAGE     PNG/JPEG; repeat for multiple input images');
+  writeln('  --reference IMAGE     PNG/JPEG/BMP/QOI/PNM/PAM; repeat for multiple input images');
   writeln('  --layers N            Qwen Image Layered output count; files are numbered from 1');
   writeln('  --caption-language zh|en  Layered automatic caption language when --prompt is omitted (default zh)');
   writeln('  --resolution N        Qwen reference resolution (Layered: 640, 1024, or 0 for input size)');
@@ -192,7 +94,9 @@ begin
   writeln('  --lora FILE --lora-strength N    Stable Diffusion LoRA and scale (default 1)');
   writeln('  --noise FILE.safetensors    Use the HWC tensor named noise as the initial latent.');
   writeln('                         SD3.5 ControlNet also accepts control_posterior (batch, height, width, channels).');
-  writeln('  The output may also be FILE.pam.');
+  writeln('  --quality N           JPEG output quality 1-100 (default ',PasLLMImageDefaultJPEGQuality,')');
+  writeln('  --bits 8|16           Bits per channel of a PNG output (default 8); 16 keeps the decoder precision');
+  writeln('  The output format follows the extension of FILE.');
   exit;
  end;
 
@@ -212,6 +116,8 @@ begin
  CPUDecoder:=false;
  OutputName:='';
  NoiseName:='';
+ Quality:=PasLLMImageDefaultJPEGQuality;
+ Bits:=8;
  Format:=TFormatSettings.Invariant;
  Format.DecimalSeparator:='.';
  Index:=2;
@@ -251,7 +157,7 @@ begin
    Request.UpsamplerDirectory:=Value;
   end else if Option='--reference' then begin
    SetLength(Request.References,length(Request.References)+1);
-   Request.References[high(Request.References)]:=LoadReference(Value);
+   Request.References[high(Request.References)]:=PasLLMLoadImageFile(Value);
   end else if Option='--layers' then begin
    if Request.Model<>TPasLLMImageModel.QwenImageLayered then begin
     raise Exception.Create('--layers requires qwen-image-layered');
@@ -268,9 +174,9 @@ begin
    end;
    Request.ReferenceResolution:=StrToInt(Value);
   end else if Option='--source' then begin
-   Request.Source:=LoadReference(Value);
+   Request.Source:=PasLLMLoadImageFile(Value);
   end else if Option='--mask' then begin
-   Mask:=LoadReference(Value);
+   Mask:=PasLLMLoadImageFile(Value);
   end else if Option='--strength' then begin
    Request.Strength:=StrToFloat(Value,Format);
   end else if Option='--refiner' then begin
@@ -280,11 +186,11 @@ begin
   end else if Option='--controlnet' then begin
    Request.ControlDirectory:=Value;
   end else if Option='--control-image' then begin
-   Request.ControlImage:=LoadReference(Value);
+   Request.ControlImage:=PasLLMLoadImageFile(Value);
   end else if Option='--control-scale' then begin
    Request.ControlScale:=StrToFloat(Value,Format);
   end else if Option='--depth-map' then begin
-   Depth:=LoadReference(Value);
+   Depth:=PasLLMLoadImageFile(Value);
    Request.DepthWidth:=Depth.Width;
    Request.DepthHeight:=Depth.Height;
    SetLength(Request.DepthMap,length(Depth.RGBA) div 4);
@@ -317,6 +223,16 @@ begin
    Device:=Value;
   end else if Option='--output' then begin
    OutputName:=Value;
+  end else if Option='--quality' then begin
+   Quality:=StrToInt(Value);
+   if (Quality<1) or (Quality>100) then begin
+    raise Exception.Create('Quality must be between 1 and 100');
+   end;
+  end else if Option='--bits' then begin
+   Bits:=StrToInt(Value);
+   if (Bits<>8) and (Bits<>16) then begin
+    raise Exception.Create('Bits must be 8 or 16');
+   end;
   end else if Option='--noise' then begin
    NoiseName:=Value;
   end else begin
@@ -351,8 +267,12 @@ begin
   raise Exception.Create('Supply --refiner-config DIR for this single-file refiner');
  end;
 
- if not (SameText(ExtractFileExt(OutputName),'.pam') {$ifdef fpc}or SameText(ExtractFileExt(OutputName),'.png'){$endif}) then begin
+ OutputFormat:=PasLLMImageFileFormatFromFileName(OutputName);
+ if OutputFormat=TPasLLMImageFileFormat.Unknown then begin
   raise Exception.Create('Unsupported output file extension');
+ end;
+ if (Bits=16) and (OutputFormat<>TPasLLMImageFileFormat.PNG) then begin
+  raise Exception.Create('--bits 16 requires a .png output');
  end;
  if length(Mask.RGBA)>0 then begin
   if (Mask.Width<>Request.Source.Width) or (Mask.Height<>Request.Source.Height) then begin
@@ -432,7 +352,7 @@ begin
    if (length(Images)>1) or (Request.Model=TPasLLMImageModel.QwenImageLayered) then begin
     LayerName:=ChangeFileExt(OutputName,'')+'-'+IntToStr(Index+1)+ExtractFileExt(OutputName);
    end;
-   SaveImage(LayerName,Images[Index]);
+   PasLLMSaveImageFile(LayerName,Images[Index],Quality,Bits=16);
    writeln(ErrOutput,LayerName);
   end;
 

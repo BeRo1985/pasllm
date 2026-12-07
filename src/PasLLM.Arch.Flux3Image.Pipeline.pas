@@ -440,10 +440,12 @@ begin
   for Row:=0 to Canvas.FitHeight-1 do begin
    Offset:=((TPasLLMSizeInt(Row+Canvas.Top)*PixelWidth)+Canvas.Left)*4;
    Move(result.RGBA[Offset],result.RGBA[TPasLLMSizeInt(Row)*RowBytes],RowBytes);
+   Move(result.RGBA16[Offset],result.RGBA16[TPasLLMSizeInt(Row)*RowBytes],RowBytes*SizeOf(TPasLLMUInt16));
   end;
   result.Width:=Canvas.FitWidth;
   result.Height:=Canvas.FitHeight;
   SetLength(result.RGBA,RowBytes*result.Height);
+  SetLength(result.RGBA16,RowBytes*result.Height);
  end;
  PasLLMImageReport(aExecution.Progress,TPasLLMImageStage.Decoder,1,1);
 

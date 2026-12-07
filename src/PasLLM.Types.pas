@@ -96,6 +96,8 @@ type PPPasLLMInt8=^PPasLLMInt8;
      PPasLLMUInt16Array=^TPasLLMUInt16Array;
      TPasLLMUInt16Array=array[0..65535] of TPasLLMUInt16;
 
+     TPasLLMUInt16DynamicArray=array of TPasLLMUInt16;
+
      PPPasLLMInt32=^PPasLLMInt32;
      PPasLLMInt32=^TPasLLMInt32;
      TPasLLMInt32={$ifdef fpc}Int32{$else}longint{$endif};

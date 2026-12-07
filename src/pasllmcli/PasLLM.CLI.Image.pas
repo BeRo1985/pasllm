@@ -74,9 +74,7 @@ function PasLLMMediaMessages(const aKinds:TPasLLMUTF8StringDynamicArray;const aP
 
 implementation
 
-uses SysUtils,Classes
-     {$ifdef fpc},FPImage,FPReadPNG,FPReadJPEG,FPReadPNM{$endif}
-     {$if not defined(fpc) and defined(MSWINDOWS)},Vcl.Graphics,Vcl.Imaging.pngimage,Vcl.Imaging.jpeg{$ifend};
+uses SysUtils,Classes,PasLLM.Image,PasLLM.Image.Codec;
 
 procedure AllocateImage(var aImage:TPasLLMLanguageImage;const aWidth,aHeight:TPasLLMInt32);
 begin
@@ -90,157 +88,27 @@ begin
 
 end;
 
-{$ifdef fpc}
 function PasLLMReadImage(const aFileName:string):TPasLLMLanguageImage;
-var Bitmap:TFPCompactImgRGBA8Bit;
-    Pixel:TFPColor;
-    X,Y,Alpha:TPasLLMInt32;
-    Offset:TPasLLMSizeInt;
-
- function OverWhite(const aChannel:word):byte;
- begin
-  result:=(((TPasLLMInt32(aChannel shr 8)*Alpha)+((255-Alpha)*255))+127) div 255;
- end;
-
+var Pixels:TPasLLMImagePixels;
+    PixelIndex,Offset:TPasLLMSizeInt;
+    Channel,Alpha:TPasLLMInt32;
 begin
 
  result:=Default(TPasLLMLanguageImage);
- Bitmap:=TFPCompactImgRGBA8Bit.Create(0,0);
- try
+ Pixels:=PasLLMLoadImageFile(aFileName);
+ AllocateImage(result,Pixels.Width,Pixels.Height);
 
-  if not Bitmap.LoadFromFile(aFileName) then begin
-   raise EReadError.Create('Unable to decode image '+aFileName);
+ // HF image processors composite transparent input onto white before normalizing RGB.
+ Offset:=0;
+ for PixelIndex:=0 to (length(Pixels.RGBA) div 4)-1 do begin
+  Alpha:=Pixels.RGBA[(PixelIndex*4)+3];
+  for Channel:=0 to 2 do begin
+   result.RGB[Offset+Channel]:=(((TPasLLMInt32(Pixels.RGBA[(PixelIndex*4)+Channel])*Alpha)+((255-Alpha)*255))+127) div 255;
   end;
-  AllocateImage(result,Bitmap.Width,Bitmap.Height);
-
-  // HF image processors composite transparent input onto white before normalizing RGB.
-  Offset:=0;
-  for Y:=0 to Bitmap.Height-1 do begin
-   for X:=0 to Bitmap.Width-1 do begin
-    Pixel:=Bitmap.Colors[X,Y];
-    Alpha:=Pixel.Alpha shr 8;
-    result.RGB[Offset]:=OverWhite(Pixel.Red);
-    result.RGB[Offset+1]:=OverWhite(Pixel.Green);
-    result.RGB[Offset+2]:=OverWhite(Pixel.Blue);
-    inc(Offset,3);
-   end;
-  end;
-
- finally
-  FreeAndNil(Bitmap);
+  inc(Offset,3);
  end;
 
 end;
-{$else}
-function ReadPPM(const aFileName:string):TPasLLMLanguageImage;
-var Stream:TFileStream;
-    Width,Height:integer;
-    Separator:byte;
-
- function HeaderToken:string;
- var C:byte;
- begin
-
-  result:='';
-  repeat
-   Stream.ReadBuffer(C,1);
-   if C=ord('#') then begin
-    repeat
-     Stream.ReadBuffer(C,1);
-    until C in [10,13];
-   end;
-  until C>32;
-
-  repeat
-   if length(result)>=16 then begin
-    raise EReadError.Create('Invalid PPM header');
-   end;
-   result:=result+char(C);
-   Stream.ReadBuffer(C,1);
-  until C<=32;
-  Separator:=C;
-
- end;
-
-begin
-
- result:=Default(TPasLLMLanguageImage);
- Stream:=TFileStream.Create(aFileName,fmOpenRead or fmShareDenyWrite);
- try
-  if HeaderToken<>'P6' then begin
-   raise EReadError.Create('Expected a binary P6 PPM image');
-  end;
-  Width:=StrToInt(HeaderToken);
-  Height:=StrToInt(HeaderToken);
-  if StrToInt(HeaderToken)<>255 then begin
-   raise EReadError.Create('Expected 8-bit PPM samples');
-  end;
-
-  AllocateImage(result,Width,Height);
-  if (Separator=13) and ((Stream.Size-Stream.Position)=length(result.RGB)+1) then begin
-   Stream.ReadBuffer(Separator,1);
-   if Separator<>10 then begin
-    raise EReadError.Create('Invalid PPM line ending');
-   end;
-  end;
-  Stream.ReadBuffer(result.RGB[0],length(result.RGB));
- finally
-  FreeAndNil(Stream);
- end;
-
-end;
-
-function PasLLMReadImage(const aFileName:string):TPasLLMLanguageImage;
-{$ifdef MSWINDOWS}
-var Picture:TPicture;
-    Bitmap:TBitmap;
-    Row:PByte;
-    Offset:TPasLLMSizeInt;
-    X,Y:integer;
-{$endif}
-begin
-
- result:=Default(TPasLLMLanguageImage);
- if SameText(ExtractFileExt(aFileName),'.ppm') or SameText(ExtractFileExt(aFileName),'.pnm') then begin
-  exit(ReadPPM(aFileName));
- end;
-
- {$ifdef MSWINDOWS}
- Picture:=TPicture.Create;
- Bitmap:=nil;
- try
-  Picture.LoadFromFile(aFileName);
-  AllocateImage(result,Picture.Width,Picture.Height);
-
-  Bitmap:=TBitmap.Create;
-  Bitmap.PixelFormat:=pf24bit;
-  Bitmap.SetSize(Picture.Width,Picture.Height);
-  Bitmap.Canvas.Brush.Color:=clWhite;
-  Bitmap.Canvas.FillRect(Bitmap.Canvas.ClipRect);
-  Bitmap.Canvas.Draw(0,0,Picture.Graphic);
-
-  Offset:=0;
-  for Y:=0 to Bitmap.Height-1 do begin
-   Row:=Bitmap.ScanLine[Y];
-   for X:=0 to Bitmap.Width-1 do begin
-    result.RGB[Offset]:=PByte(NativeUInt(Row)+2)^;
-    result.RGB[Offset+1]:=PByte(NativeUInt(Row)+1)^;
-    result.RGB[Offset+2]:=Row^;
-    inc(Row,3);
-    inc(Offset,3);
-   end;
-  end;
-
- finally
-  FreeAndNil(Bitmap);
-  FreeAndNil(Picture);
- end;
- {$else}
- raise EReadError.Create('Use an 8-bit P6 PPM image on this Delphi target');
- {$endif}
-
-end;
-{$endif}
 
 function PasLLMImageMessages(const aCount:TPasLLMSizeInt;const aPrompt,aSystem:TPasLLMUTF8String):TPasJSONItemArray;
 var Kinds:TPasLLMUTF8StringDynamicArray;
