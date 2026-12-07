@@ -106,7 +106,9 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fWeightRow:TPasLLMUInt32;
        fPermutedHeads:boolean;
        fProjectionKernel:TPasLLMGPUKernel;
+       fPromptKernels:array[0..1] of TPasLLMGPUKernel;
        fTiles:TPasLLMPackedTiles;
+       function PromptKernel(const aContext:TPasLLMGPUContext;const aTileRows:TPasLLMInt32):TPasLLMGPUKernel;
       public
        constructor Create(const aWidth,aRows,aTileRows,aBlocks,aBlockBytes:TPasLLMInt32;const aPermutedHeads:boolean;const aTiles:TPasLLMPackedTiles);
        destructor Destroy; override;
@@ -433,6 +435,21 @@ begin
 
 end;
 
+// Specialize the prompt kernel for 8 or 16 rows per workgroup. Eight slices of 2 * aTileRows invocations each share
+// the 32 positions of a step.
+function TPasLLMPackedMatrix.PromptKernel(const aContext:TPasLLMGPUContext;const aTileRows:TPasLLMInt32):TPasLLMGPUKernel;
+var Index:TPasLLMInt32;
+begin
+
+ Index:=ord(aTileRows=16);
+ if not assigned(fPromptKernels[Index]) then begin
+  fPromptKernels[Index]:=aContext.GetKernel('ggufmatrix',['blockBytes','tileRows','groupSize','weightVectors'],
+                                            [fBlockBytes,aTileRows,aTileRows*16,aTileRows*33]);
+ end;
+ result:=fPromptKernels[Index];
+
+end;
+
 procedure TPasLLMPackedMatrix.RecordProjection(const aGPU:TPasLLMBackendGPU;const aKernel:TPasLLMGPUKernel;
                                               const aInput,aOutput:TPasLLMGPUBuffer;const aOffset:TPasLLMUInt32;
                                               const aBarrier:boolean;const aInputOffset:TPasLLMUInt32);
@@ -452,20 +469,41 @@ end;
 // Adjacent workgroups use one packed weight row for multiple prompt positions.
 procedure TPasLLMPackedMatrix.RecordRows(const aGPU:TPasLLMBackendGPU;const aInput,aOutput:TPasLLMGPUBuffer;
                                         const aPositions,aOffset,aStride:TPasLLMInt32;const aBarrier:boolean);
-var Index,First,Count:TPasLLMInt32;
+var Index,First,Count,TileRows:TPasLLMInt32;
     Kernel:TPasLLMGPUKernel;
+    Tiled:boolean;
 begin
 
- // Prompt rows and individual tokens share the pipeline for this weight format.
+ // Prompt rows outside the prompt kernel and individual tokens share the pipeline for this weight format.
  Kernel:=ProjectionKernel(aGPU.GPUContext);
+
+ // The prompt kernel covers BF16, Q8_0, Q4_K, Q5_K and Q6_K rows of whole steps of 128 weights. It decodes each row
+ // once for up to 32 positions; few rows times positions run faster one row and position per workgroup.
+ Tiled:=(aPositions>=8) and (fBlockBytes in [2,34,144,176,210]) and ((fWidth and 127)=0) and
+        ((TPasLLMInt64(fRows)*aPositions)>=16384);
 
  First:=0;
  for Index:=0 to length(fTiles)-1 do begin
   Count:=min(fTileRows,fRows-First);
-  aGPU.RecordKernel(Kernel,[aInput,fTiles[Index],aOutput],
-                    ['blocks','blockBytes','firstRow','inputStride','outputStride','weightRow'],
-                    [fBlocks,fBlockBytes,aOffset+First,fWidth,aStride,fWeightRow],
-                    aPositions,Count,1,aBarrier and (Index=(length(fTiles)-1)));
+
+  // Wide tiles take 16 rows per workgroup, narrower ones 8, so that enough workgroups share the device.
+  if Tiled then begin
+   if Count>=4096 then begin
+    TileRows:=16;
+   end else begin
+    TileRows:=8;
+   end;
+   aGPU.RecordKernel(PromptKernel(aGPU.GPUContext,TileRows),[aInput,fTiles[Index],aOutput],
+                     ['blocks','firstRow','weightRow','rows','positions','inputStride','outputStride'],
+                     [fBlocks,aOffset+First,fWeightRow,Count,aPositions,fWidth,aStride],
+                     (Count+(TileRows-1)) div TileRows,(aPositions+31) div 32,1,aBarrier and (Index=(length(fTiles)-1)));
+  end else begin
+   aGPU.RecordKernel(Kernel,[aInput,fTiles[Index],aOutput],
+                     ['blocks','blockBytes','firstRow','inputStride','outputStride','weightRow'],
+                     [fBlocks,fBlockBytes,aOffset+First,fWidth,aStride,fWeightRow],
+                     aPositions,Count,1,aBarrier and (Index=(length(fTiles)-1)));
+  end;
+
   inc(First,Count);
  end;
 

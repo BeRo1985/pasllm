@@ -1,41 +1,6 @@
 // Decode and reduce one packed GGUF row using the input and weight accessors of the projection.
 import lanes;
-
-uint byteAt(uint address) {
-  return (weightWord(address / 4u) >> ((address % 4u) * 8u)) & 255u;
-}
-
-float halfAt(uint address) {
-  return unpackHalf2x16(weightWord(address / 4u) >> ((address % 4u) * 8u)).x;
-}
-
-uint scale4(uint base, uint group) {
-  if (group < 4u) {
-    return byteAt(base + group) & 63u;
-  }
-  return (byteAt(base + group + 4u) & 15u) | ((byteAt(base + group - 4u) >> 6u) << 4u);
-}
-
-uint minimum4(uint base, uint group) {
-  if (group < 4u) {
-    return byteAt(base + group + 4u) & 63u;
-  }
-  return (byteAt(base + group + 4u) >> 4u) | ((byteAt(base + group) >> 6u) << 4u);
-}
-
-// Q6_K superblocks can start on the upper half of a word.
-uint wordAt(uint address) {
-  uint index = address / 4u;
-  if ((address & 2u) == 0u) {
-    return weightWord(index);
-  }
-  return (weightWord(index) >> 16u) | (weightWord(index + 1u) << 16u);
-}
-
-vec4 bytes4(uint word) {
-  return vec4(float(word & 255u), float((word >> 8u) & 255u),
-              float((word >> 16u) & 255u), float(word >> 24u));
-}
+import ggufbytes;
 
 // Four biased bytes per word encode the sixteen signed IQ4 codebook levels.
 float iq4Value(uint code) {

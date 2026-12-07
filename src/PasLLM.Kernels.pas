@@ -71,7 +71,7 @@ uses PasLLM.Types;
 // The GUSL sources of the GPU kernels and of their library modules. This unit is generated from src/kernels by
 // tools/kernels/embed.sh; edit the .gusl files and run the script again.
 
-const PasLLMCountKernelSources=57;
+const PasLLMCountKernelSources=59;
 
 // The name of a source by its index: a kernel by its file name, a library module with the prefix lib/
 function PasLLMKernelSourceName(const aIndex:TPasLLMInt32):TPasLLMUTF8String;
@@ -1465,6 +1465,231 @@ const PasLLMKernelGemmanormLines:array[0..85] of TPasLLMUTF8String=
         '}'
        );
 
+// src/kernels/ggufmatrix.gusl
+const PasLLMKernelGgufmatrixLines:array[0..219] of TPasLLMUTF8String=
+       (
+        '// Multiply the FP32 vectors of the positions of a prompt block by packed GGUF rows. A workgroup decodes each step of 128',
+        '// weights of a tile of rows once into shared memory and applies it to a tile of 32 positions. Each invocation sums four',
+        '// rows times four positions over a slice of the 32 vectors of a step; the slices are added in order at the end.',
+        '// Spec constants:',
+        '// blockBytes: 2 BF16, 34 Q8_0, 144 Q4_K, 176 Q5_K, 210 Q6_K',
+        '// tileRows: the rows of a workgroup, a multiple of four',
+        '// groupSize: 2 * tileRows times the number of slices; weightVectors: 33 * tileRows',
+        '// The rows of a dispatch start at weightRow in the weights and at firstRow in each position of the target. A row holds',
+        '// a multiple of 128 weights.',
+        'import ggufbytes;',
+        'buffer readonly vec4 inputs[];',
+        'buffer readonly uint weights[];',
+        'buffer writeonly float target[];',
+        'push uint blocks;',
+        'push uint firstRow;',
+        'push uint weightRow;',
+        'push uint rows;',
+        'push uint positions;',
+        'push uint inputStride;',
+        'push uint outputStride;',
+        'spec uint blockBytes = 144;',
+        'spec uint tileRows = 16;',
+        'spec uint groupSize = 256;',
+        'spec uint weightVectors = 528;',
+        '// A row of a tile holds the 32 vectors of a step and one of padding, so that neighboring rows use different banks.',
+        'shared vec4 weightTile[weightVectors];',
+        'shared vec4 inputTile[1056];',
+        '',
+        'uint weightWord(uint index) {',
+        '  return weights[index];',
+        '}',
+        '',
+        '// The parts of 64 weights in a row',
+        'uint partCount() {',
+        '  if (blockBytes == 2u) {',
+        '    return blocks / 64u;',
+        '  }',
+        '  if (blockBytes == 34u) {',
+        '    return blocks / 2u;',
+        '  }',
+        '  return blocks * 4u;',
+        '}',
+        '',
+        '// Weights 4 * slot to 4 * slot + 3 of a part of a row into first, the same weights 32 later into second',
+        'void decodeWeights(uint row, uint part, uint slot, out vec4 first, out vec4 second) {',
+        '  if (blockBytes == 2u) {',
+        '    // Four consecutive BF16 weights fill two words.',
+        '    uint base = (row * (blocks / 2u)) + (part * 32u) + (slot * 2u);',
+        '    uint lo = weightWord(base);',
+        '    uint hi = weightWord(base + 1u);',
+        '    first = vec4(uintBitsToFloat(lo << 16u), uintBitsToFloat(lo & 0xffff0000u),',
+        '                 uintBitsToFloat(hi << 16u), uintBitsToFloat(hi & 0xffff0000u));',
+        '    lo = weightWord(base + 16u);',
+        '    hi = weightWord(base + 17u);',
+        '    second = vec4(uintBitsToFloat(lo << 16u), uintBitsToFloat(lo & 0xffff0000u),',
+        '                  uintBitsToFloat(hi << 16u), uintBitsToFloat(hi & 0xffff0000u));',
+        '  } else if (blockBytes == 34u) {',
+        '    // A part covers two Q8_0 blocks, each with its own scale.',
+        '    uint base = ((row * blocks) + (part * 2u)) * 34u;',
+        '    first = (bytes4(wordAt(base + 2u + (slot * 4u)) ^ 0x80808080u) - vec4(128.0)) * halfAt(base);',
+        '    second = (bytes4(wordAt(base + 36u + (slot * 4u)) ^ 0x80808080u) - vec4(128.0)) * halfAt(base + 34u);',
+        '  } else if (blockBytes == 210u) {',
+        '    // Part c of a Q6_K superblock takes the low (c even) or high nibbles of 64 bytes and two bits of 32 more.',
+        '    uint chunk = part % 4u;',
+        '    uint section = chunk / 2u;',
+        '    uint shift = (chunk % 2u) * 4u;',
+        '    uint base = ((row * blocks) + (part / 4u)) * 210u;',
+        '    uint low0 = wordAt(base + (section * 64u) + (slot * 4u));',
+        '    uint low1 = wordAt(base + (section * 64u) + 32u + (slot * 4u));',
+        '    uint high = wordAt(base + 128u + (section * 32u) + (slot * 4u));',
+        '    uint codes0 = ((low0 >> shift) & 0x0f0f0f0fu) | (((high >> shift) & 0x03030303u) << 4u);',
+        '    uint codes1 = ((low1 >> shift) & 0x0f0f0f0fu) | (((high >> (shift + 2u)) & 0x03030303u) << 4u);',
+        '    uint scales = base + 192u + (section * 8u) + shift + (slot / 4u);',
+        '    float d = halfAt(base + 208u);',
+        '    first = (bytes4(codes0) - vec4(32.0)) * (d * float(int(byteAt(scales) ^ 128u) - 128));',
+        '    second = (bytes4(codes1) - vec4(32.0)) * (d * float(int(byteAt(scales + 2u) ^ 128u) - 128));',
+        '  } else {',
+        '    // Part c of a Q4_K or Q5_K superblock holds groups 2c and 2c+1 in the low and high nibbles of 32 bytes.',
+        '    uint chunk = part % 4u;',
+        '    uint g = chunk * 2u;',
+        '    uint base = ((row * blocks) + (part / 4u)) * blockBytes;',
+        '    uint q = weightWord(((base + blockBytes - 128u) / 4u) + (chunk * 8u) + slot);',
+        '    uint lowCodes = q & 0x0f0f0f0fu;',
+        '    uint highCodes = (q >> 4u) & 0x0f0f0f0fu;',
+        '',
+        '    // Each high-bit byte contributes one bit to each of the eight Q5_K groups.',
+        '    if (blockBytes == 176u) {',
+        '      uint highBits = weightWord((base / 4u) + 4u + slot);',
+        '      lowCodes |= ((highBits >> g) & 0x01010101u) << 4u;',
+        '      highCodes |= ((highBits >> (g + 1u)) & 0x01010101u) << 4u;',
+        '    }',
+        '',
+        '    vec2 dm = unpackHalf2x16(weightWord(base / 4u));',
+        '    first = bytes4(lowCodes) * (dm.x * float(scale4(base + 4u, g)));',
+        '    second = bytes4(highCodes) * (dm.x * float(scale4(base + 4u, g + 1u)));',
+        '    first -= vec4(dm.y * float(minimum4(base + 4u, g)));',
+        '    second -= vec4(dm.y * float(minimum4(base + 4u, g + 1u)));',
+        '  }',
+        '}',
+        '',
+        'void store(uint row, uint position, float value) {',
+        '  if ((row < rows) && (position < positions)) {',
+        '    target[(firstRow + (position * outputStride)) + row] = value;',
+        '  }',
+        '}',
+        '',
+        '// Positions position + j * 8 of a row',
+        'void storeRow(uint row, uint position, vec4 sum) {',
+        '  store(row, position, sum.x);',
+        '  store(row, position + 8u, sum.y);',
+        '  store(row, position + 16u, sum.z);',
+        '  store(row, position + 24u, sum.w);',
+        '}',
+        '',
+        'kernel(groupSize) void main() {',
+        '  uint rowGroups = tileRows / 4u;',
+        '  uint lanes = rowGroups * 8u;',
+        '  uint slices = groupSize / lanes;',
+        '  uint lane = localIndex % lanes;',
+        '  uint slice = localIndex / lanes;',
+        '  uint rowGroup = lane % rowGroups;',
+        '  uint positionGroup = lane / rowGroups;',
+        '  uint rowBase = groupID.x * tileRows;',
+        '  uint positionBase = groupID.y * 32u;',
+        '  uint steps = partCount() / 2u;',
+        '  vec4 sum0 = vec4(0.0);',
+        '  vec4 sum1 = vec4(0.0);',
+        '  vec4 sum2 = vec4(0.0);',
+        '  vec4 sum3 = vec4(0.0);',
+        '',
+        '  for (uint step = 0u; step < steps; step++) {',
+        '',
+        '    // Stage the step of each position of the tile, zero past the last position.',
+        '    for (uint task = localIndex; task < 1024u; task += groupSize) {',
+        '      uint position = positionBase + (task / 32u);',
+        '      vec4 value = vec4(0.0);',
+        '      if (position < positions) {',
+        '        value = inputs[((position * inputStride) / 4u) + (step * 32u) + (task % 32u)];',
+        '      }',
+        '      inputTile[((task / 32u) * 33u) + (task % 32u)] = value;',
+        '    }',
+        '',
+        '    // Decode the step of each row of the tile once, zero past the last row.',
+        '    for (uint task = localIndex; task < (tileRows * 16u); task += groupSize) {',
+        '      uint row = task / 16u;',
+        '      uint part = (task / 8u) % 2u;',
+        '      uint slot = task % 8u;',
+        '      vec4 first = vec4(0.0);',
+        '      vec4 second = vec4(0.0);',
+        '      if ((rowBase + row) < rows) {',
+        '        decodeWeights(weightRow + rowBase + row, (step * 2u) + part, slot, first, second);',
+        '      }',
+        '      weightTile[(row * 33u) + (part * 16u) + slot] = first;',
+        '      weightTile[(row * 33u) + (part * 16u) + 8u + slot] = second;',
+        '    }',
+        '    barrier();',
+        '',
+        '    // Rows rowGroup + i * rowGroups times positions positionGroup + j * 8, one weight of each vector at a time',
+        '    for (uint column = slice; column < 32u; column += slices) {',
+        '      vec4 x0 = inputTile[(positionGroup * 33u) + column];',
+        '      vec4 x1 = inputTile[((positionGroup + 8u) * 33u) + column];',
+        '      vec4 x2 = inputTile[((positionGroup + 16u) * 33u) + column];',
+        '      vec4 x3 = inputTile[((positionGroup + 24u) * 33u) + column];',
+        '      vec4 w0 = weightTile[(rowGroup * 33u) + column];',
+        '      vec4 w1 = weightTile[((rowGroup + rowGroups) * 33u) + column];',
+        '      vec4 w2 = weightTile[((rowGroup + (2u * rowGroups)) * 33u) + column];',
+        '      vec4 w3 = weightTile[((rowGroup + (3u * rowGroups)) * 33u) + column];',
+        '      vec4 x = vec4(x0.x, x1.x, x2.x, x3.x);',
+        '      sum0 += w0.x * x;',
+        '      sum1 += w1.x * x;',
+        '      sum2 += w2.x * x;',
+        '      sum3 += w3.x * x;',
+        '      x = vec4(x0.y, x1.y, x2.y, x3.y);',
+        '      sum0 += w0.y * x;',
+        '      sum1 += w1.y * x;',
+        '      sum2 += w2.y * x;',
+        '      sum3 += w3.y * x;',
+        '      x = vec4(x0.z, x1.z, x2.z, x3.z);',
+        '      sum0 += w0.z * x;',
+        '      sum1 += w1.z * x;',
+        '      sum2 += w2.z * x;',
+        '      sum3 += w3.z * x;',
+        '      x = vec4(x0.w, x1.w, x2.w, x3.w);',
+        '      sum0 += w0.w * x;',
+        '      sum1 += w1.w * x;',
+        '      sum2 += w2.w * x;',
+        '      sum3 += w3.w * x;',
+        '    }',
+        '    barrier();',
+        '',
+        '  }',
+        '',
+        '  // Add the slices in order through the weight tile.',
+        '  for (uint other = 1u; other < slices; other++) {',
+        '    if (slice == other) {',
+        '      weightTile[lane * 4u] = sum0;',
+        '      weightTile[(lane * 4u) + 1u] = sum1;',
+        '      weightTile[(lane * 4u) + 2u] = sum2;',
+        '      weightTile[(lane * 4u) + 3u] = sum3;',
+        '    }',
+        '    barrier();',
+        '    if (slice == 0u) {',
+        '      sum0 += weightTile[lane * 4u];',
+        '      sum1 += weightTile[(lane * 4u) + 1u];',
+        '      sum2 += weightTile[(lane * 4u) + 2u];',
+        '      sum3 += weightTile[(lane * 4u) + 3u];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '',
+        '  // Each sum holds one row for the four positions of the invocation.',
+        '  if (slice == 0u) {',
+        '    uint row = rowBase + rowGroup;',
+        '    uint position = positionBase + positionGroup;',
+        '    storeRow(row, position, sum0);',
+        '    storeRow(row + rowGroups, position, sum1);',
+        '    storeRow(row + (2u * rowGroups), position, sum2);',
+        '    storeRow(row + (3u * rowGroups), position, sum3);',
+        '  }',
+        '}'
+       );
+
 // src/kernels/ggufpair.gusl
 const PasLLMKernelGgufpairLines:array[0..43] of TPasLLMUTF8String=
        (
@@ -2197,11 +2422,10 @@ const PasLLMKernelInklingselectLines:array[0..109] of TPasLLMUTF8String=
         '}'
        );
 
-// src/kernels/lib/ggufrows.gusl
-const PasLLMKernelLibraryGgufrowsLines:array[0..201] of TPasLLMUTF8String=
+// src/kernels/lib/ggufbytes.gusl
+const PasLLMKernelLibraryGgufbytesLines:array[0..36] of TPasLLMUTF8String=
        (
-        '// Decode and reduce one packed GGUF row using the input and weight accessors of the projection.',
-        'import lanes;',
+        '// Read bytes, halves, words and K-quant group scales of packed GGUF rows through the weight accessor of the kernel.',
         '',
         'uint byteAt(uint address) {',
         '  return (weightWord(address / 4u) >> ((address % 4u) * 8u)) & 255u;',
@@ -2237,7 +2461,15 @@ const PasLLMKernelLibraryGgufrowsLines:array[0..201] of TPasLLMUTF8String=
         'vec4 bytes4(uint word) {',
         '  return vec4(float(word & 255u), float((word >> 8u) & 255u),',
         '              float((word >> 16u) & 255u), float(word >> 24u));',
-        '}',
+        '}'
+       );
+
+// src/kernels/lib/ggufrows.gusl
+const PasLLMKernelLibraryGgufrowsLines:array[0..166] of TPasLLMUTF8String=
+       (
+        '// Decode and reduce one packed GGUF row using the input and weight accessors of the projection.',
+        'import lanes;',
+        'import ggufbytes;',
         '',
         '// Four biased bytes per word encode the sixteen signed IQ4 codebook levels.',
         'float iq4Value(uint code) {',
@@ -4229,111 +4461,117 @@ begin
    result:='gemmanorm';
   end;
   21:begin
-   result:='ggufpair';
+   result:='ggufmatrix';
   end;
   22:begin
-   result:='ggufvector';
+   result:='ggufpair';
   end;
   23:begin
-   result:='inklingattention';
+   result:='ggufvector';
   end;
   24:begin
-   result:='inklingbank';
+   result:='inklingattention';
   end;
   25:begin
-   result:='inklingcachegrow';
+   result:='inklingbank';
   end;
   26:begin
-   result:='inklingcontrol';
+   result:='inklingcachegrow';
   end;
   27:begin
-   result:='inklingexpert';
+   result:='inklingcontrol';
   end;
   28:begin
-   result:='inklinghead';
+   result:='inklingexpert';
   end;
   29:begin
-   result:='inklingpost';
+   result:='inklinghead';
   end;
   30:begin
-   result:='inklingresidual';
+   result:='inklingpost';
   end;
   31:begin
-   result:='inklingselect';
+   result:='inklingresidual';
   end;
   32:begin
-   result:='lib/ggufrows';
+   result:='inklingselect';
   end;
   33:begin
-   result:='lib/lanes';
+   result:='lib/ggufbytes';
   end;
   34:begin
-   result:='lib/packets';
+   result:='lib/ggufrows';
   end;
   35:begin
-   result:='lib/packetshuffle';
+   result:='lib/lanes';
   end;
   36:begin
-   result:='lib/roundoff';
+   result:='lib/packets';
   end;
   37:begin
-   result:='lib/rows';
+   result:='lib/packetshuffle';
   end;
   38:begin
-   result:='lib/subgrouplanes';
+   result:='lib/roundoff';
   end;
   39:begin
-   result:='liquidconv';
+   result:='lib/rows';
   end;
   40:begin
-   result:='matmul';
+   result:='lib/subgrouplanes';
   end;
   41:begin
-   result:='matmulcoop';
+   result:='liquidconv';
   end;
   42:begin
-   result:='matmulhalf';
+   result:='matmul';
   end;
   43:begin
-   result:='ministralrope';
+   result:='matmulcoop';
   end;
   44:begin
-   result:='quantize';
+   result:='matmulhalf';
   end;
   45:begin
-   result:='qwenattentionprep';
+   result:='ministralrope';
   end;
   46:begin
-   result:='qwenconv';
+   result:='quantize';
   end;
   47:begin
-   result:='qwendelta';
+   result:='qwenattentionprep';
   end;
   48:begin
-   result:='qwendeltagate';
+   result:='qwenconv';
   end;
   49:begin
-   result:='qwenmix';
+   result:='qwendelta';
   end;
   50:begin
-   result:='rmsnorm';
+   result:='qwendeltagate';
   end;
   51:begin
-   result:='rope';
+   result:='qwenmix';
   end;
   52:begin
-   result:='rotatesinks';
+   result:='rmsnorm';
   end;
   53:begin
-   result:='unary';
+   result:='rope';
   end;
   54:begin
-   result:='vaeconv';
+   result:='rotatesinks';
   end;
   55:begin
-   result:='vaepack';
+   result:='unary';
   end;
   56:begin
+   result:='vaeconv';
+  end;
+  57:begin
+   result:='vaepack';
+  end;
+  58:begin
    result:='vaepoint';
   end;
   else begin
@@ -4387,6 +4625,8 @@ begin
   aSource:=JoinLines(PasLLMKernelGatedLines);
  end else if aName='gemmanorm' then begin
   aSource:=JoinLines(PasLLMKernelGemmanormLines);
+ end else if aName='ggufmatrix' then begin
+  aSource:=JoinLines(PasLLMKernelGgufmatrixLines);
  end else if aName='ggufpair' then begin
   aSource:=JoinLines(PasLLMKernelGgufpairLines);
  end else if aName='ggufvector' then begin
@@ -4409,6 +4649,8 @@ begin
   aSource:=JoinLines(PasLLMKernelInklingresidualLines);
  end else if aName='inklingselect' then begin
   aSource:=JoinLines(PasLLMKernelInklingselectLines);
+ end else if aName='lib/ggufbytes' then begin
+  aSource:=JoinLines(PasLLMKernelLibraryGgufbytesLines);
  end else if aName='lib/ggufrows' then begin
   aSource:=JoinLines(PasLLMKernelLibraryGgufrowsLines);
  end else if aName='lib/lanes' then begin
