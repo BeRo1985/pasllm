@@ -258,8 +258,8 @@ begin
  end else begin
   result:='';
   for Digits:=1 to 17 do begin
-   result:=TPasLLMUTF8String(FloatToStrF(aValue,ffGeneral,Digits,0,DefaultFormatSettings));
-   if StrToFloat(String(result),DefaultFormatSettings)=aValue then begin
+   result:=TPasLLMUTF8String(FloatToStrF(aValue,ffGeneral,Digits,0,TFormatSettings.Invariant));
+   if StrToFloat(String(result),TFormatSettings.Invariant)=aValue then begin
     break;
    end;
   end;

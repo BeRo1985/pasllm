@@ -357,8 +357,8 @@ begin
   raise EArgumentException.Create('Invalid packed projection size '+aName);
  end;
 
- if assigned(Source.MappedData) then begin
-  result:=TPasLLMTensor.Create(Source.MappedData,TPasLLMTensorDataType.BF16,[CondCount(aOutputs,aInputs)]);
+ if assigned(Source.MappedData()) then begin
+  result:=TPasLLMTensor.Create(Source.MappedData(),TPasLLMTensorDataType.BF16,[CondCount(aOutputs,aInputs)]);
  end else begin
   result:=TPasLLMTensor.Create(CondCount(aOutputs,aInputs),TPasLLMTensorDataType.BF16);
   Source.ReadData(result.Values);

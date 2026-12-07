@@ -1506,7 +1506,7 @@ begin
  end else begin
   for Row:=0 to aTensor.CountRows-1 do begin
    Data:=aTensor.RowPointerAt(Row);
-   Offset:=TPasLLMSizeInt(PtrUInt(Data)-PtrUInt(aTensor.Data));
+   Offset:=TPasLLMSizeInt(TPasLLMPtrUInt(Data)-TPasLLMPtrUInt(aTensor.Data));
    fContext.WriteBuffer(Location.Buffer,Location.Offset+Offset,Data,aTensor.RowSize);
   end;
  end;
@@ -1551,7 +1551,7 @@ begin
   end else begin
    for Row:=0 to aTensor.CountRows-1 do begin
     fContext.ReadBuffer(Location.Buffer,
-                      Location.Offset+TPasLLMSizeInt(PtrUInt(aTensor.RowPointerAt(Row))-PtrUInt(aTensor.Data)),
+                      Location.Offset+TPasLLMSizeInt(TPasLLMPtrUInt(aTensor.RowPointerAt(Row))-TPasLLMPtrUInt(aTensor.Data)),
                       aTensor.RowPointerAt(Row),
                       aTensor.RowSize);
    end;
@@ -1848,7 +1848,7 @@ end;
 // Download the tensor range required by the host.
 procedure TPasLLMBackendGPU.ReadBackHostData(const aData:Pointer;const aSize:TPasLLMSizeInt);
 var Index:TPasLLMInt32;
-    Start,Stop,MirrorStart:PtrUInt;
+    Start,Stop,MirrorStart:TPasLLMPtrUInt;
 begin
 
  fContext.Lock.Acquire;
@@ -1856,9 +1856,9 @@ begin
  try
   for Index:=0 to fCountMirrors-1 do begin
 
-   MirrorStart:=PtrUInt(fMirrors[Index].Data);
-   Start:=Max(PtrUInt(aData),MirrorStart);
-   Stop:=Min(PtrUInt(aData)+PtrUInt(aSize),MirrorStart+PtrUInt(fMirrors[Index].Size));
+   MirrorStart:=TPasLLMPtrUInt(fMirrors[Index].Data);
+   Start:=Max(TPasLLMPtrUInt(aData),MirrorStart);
+   Stop:=Min(TPasLLMPtrUInt(aData)+TPasLLMPtrUInt(aSize),MirrorStart+TPasLLMPtrUInt(fMirrors[Index].Size));
 
    if Start<Stop then begin
     fContext.ReadBuffer(fMirrors[Index].Buffer,TPasLLMSizeInt(Start-MirrorStart),Pointer(Start),TPasLLMSizeInt(Stop-Start));
@@ -1874,7 +1874,7 @@ end;
 // Update the mirrored data after a host-side write.
 procedure TPasLLMBackendGPU.HostDataChanged(const aData:Pointer;const aSize:TPasLLMSizeInt);
 var Index:TPasLLMInt32;
-    Start,Stop,MirrorStart:PtrUInt;
+    Start,Stop,MirrorStart:TPasLLMPtrUInt;
 begin
 
  fContext.Lock.Acquire;
@@ -1882,9 +1882,9 @@ begin
  try
   for Index:=0 to fCountMirrors-1 do begin
 
-   MirrorStart:=PtrUInt(fMirrors[Index].Data);
-   Start:=Max(PtrUInt(aData),MirrorStart);
-   Stop:=Min(PtrUInt(aData)+PtrUInt(aSize),MirrorStart+PtrUInt(fMirrors[Index].Size));
+   MirrorStart:=TPasLLMPtrUInt(fMirrors[Index].Data);
+   Start:=Max(TPasLLMPtrUInt(aData),MirrorStart);
+   Stop:=Min(TPasLLMPtrUInt(aData)+TPasLLMPtrUInt(aSize),MirrorStart+TPasLLMPtrUInt(fMirrors[Index].Size));
 
    if Start<Stop then begin
     fContext.WriteBuffer(fMirrors[Index].Buffer,TPasLLMSizeInt(Start-MirrorStart),Pointer(Start),TPasLLMSizeInt(Stop-Start));

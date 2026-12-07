@@ -71,6 +71,8 @@ uses PasMP,PasLLM.Types,PasLLM.Backend.GPU,PasLLM.Arch.StableDiffusion.Layers;
 type { TPasLLMStableDiffusionUNet }
      TPasLLMStableDiffusionUNet=class(TPasLLMStableDiffusionLayers)
       private
+       // Names the feature map of the base class here, as Delphi does not resolve nested types of an ancestor
+       type TFeatureMap=TPasLLMStableDiffusionLayers.TFeatureMap;
        type TStage=record
              Channels:TPasLLMInt32;
              Heads:TPasLLMInt32;

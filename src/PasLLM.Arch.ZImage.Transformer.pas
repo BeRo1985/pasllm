@@ -238,10 +238,10 @@ begin
 
  // Key cached device weights by their stable file address, preserving the checkpoint's precision.
  Source:=fWeights.Find(aName+'.weight');
- if assigned(Source) and (Source.DataType=TPasLLMSafeTensorsDataType.BF16) and assigned(Source.MappedData) and
+ if assigned(Source) and (Source.DataType=TPasLLMSafeTensorsDataType.BF16) and assigned(Source.MappedData()) and
     (length(Source.Shape)=2) and (Source.Shape[0]=aOutputs) and (Source.Shape[1]=aInputs) and
     (Source.DataSize=((TPasLLMInt64(aOutputs)*aInputs)*2)) then begin
-  Matrix:=TPasLLMTensor.Create(Source.MappedData,TPasLLMTensorDataType.BF16,[CondCount(aOutputs,aInputs)]);
+  Matrix:=TPasLLMTensor.Create(Source.MappedData(),TPasLLMTensorDataType.BF16,[CondCount(aOutputs,aInputs)]);
   try
    fOps.BeginLayer;
    try
@@ -253,13 +253,13 @@ begin
    Matrix.Free;
   end;
  end else if (fOps is TPasLLMCondLayersGPU) and assigned(Source) and (Source.DataType=TPasLLMSafeTensorsDataType.F32) and
-             assigned(Source.MappedData) and (length(Source.Shape)=2) and (Source.Shape[0]=aOutputs) and (Source.Shape[1]=aInputs) and
+             assigned(Source.MappedData()) and (length(Source.Shape)=2) and (Source.Shape[0]=aOutputs) and (Source.Shape[1]=aInputs) and
              (Source.DataSize=((TPasLLMInt64(aOutputs)*aInputs)*SizeOf(TPasLLMFloat))) then begin
   GPU:=TPasLLMCondLayersGPU(fOps);
   GPU.BeginLayer;
   try
    Input:=GPU.Load(aValues,aInputs);
-   Weights:=GPU.LoadWeightView(Source.MappedData,aOutputs,aInputs,self);
+   Weights:=GPU.LoadWeightView(Source.MappedData(),aOutputs,aInputs,self);
    if Input.Rows=1 then begin
     result:=GPU.Read(GPU.ProjectVector(Input,Weights));
    end else begin

@@ -256,9 +256,9 @@ begin
   fWriter.SetMetaData('bos_token_id',IntToStr(BOSTokenID));
  end;
  fWriter.SetMetaData('eos_token_id',IntToStr(EOSTokenID));
- fWriter.SetMetaData('rope_theta',TPasLLMUTF8String(FloatToStr(fGGUF.GetFloat(Key('rope.freq_base'),10000.0),DefaultFormatSettings)));
+ fWriter.SetMetaData('rope_theta',TPasLLMUTF8String(FloatToStr(fGGUF.GetFloat(Key('rope.freq_base'),10000.0),TFormatSettings.Invariant)));
  fWriter.SetMetaData('rotary_dim',IntToStr(fGGUF.GetInteger(Key('rope.dimension_count'),HeadDim)));
- fWriter.SetMetaData('norm_eps',TPasLLMUTF8String(FloatToStr(fGGUF.GetFloat(Key('attention.layer_norm_rms_epsilon'),1e-5),DefaultFormatSettings)));
+ fWriter.SetMetaData('norm_eps',TPasLLMUTF8String(FloatToStr(fGGUF.GetFloat(Key('attention.layer_norm_rms_epsilon'),1e-5),TFormatSettings.Invariant)));
  fWriter.SetMetaData('norm_type','rmsnorm');
  fWriter.SetMetaData('act_type','silu');
  if fArchitecture='qwen3' then begin

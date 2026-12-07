@@ -78,6 +78,9 @@ type TPasLLMStableDiffusionText=record
      { TPasLLMStableDiffusionCLIP }
      TPasLLMStableDiffusionCLIP=class(TPasLLMStableDiffusionLayers)
       private
+       // Names the feature map of the base class here, as Delphi does not resolve nested types of an ancestor
+       type TFeatureMap=TPasLLMStableDiffusionLayers.TFeatureMap;
+      private
        fWidth:TPasLLMInt32;
        fDepth:TPasLLMInt32;
        fIntermediate:TPasLLMInt32;

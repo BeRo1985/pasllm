@@ -80,6 +80,7 @@ function LoadYuE2Latents(const aFile:string):TPasLLMFloatDynamicArray;
 var Stream:TFileStream;
     Magic:array[0..5] of AnsiChar;
     Major,Minor:TPasLLMUInt8;
+    LengthBytes:array[0..3] of TPasLLMUInt8;
     HeaderLength:TPasLLMUInt32;
     Header:AnsiString;
     Captures:TFLRECaptures;
@@ -106,18 +107,23 @@ begin
 
   // NumPy stores dimensions in a small literal header followed by a contiguous payload.
   Stream.ReadBuffer(Magic,SizeOf(Magic));
-  Major:=Stream.ReadByte;
-  Minor:=Stream.ReadByte;
+  Stream.ReadBuffer(Major,SizeOf(Major));
+  Stream.ReadBuffer(Minor,SizeOf(Minor));
 
-  if (((ord(Magic[0])<>$93) or (CompareByte(Magic[1],PAnsiChar('NUMPY')^,5)<>0)) or (Minor<>0)) or (not (Major in [1,2,3])) then begin
+  if (((ord(Magic[0])<>$93) or (not CompareMem(@Magic[1],PAnsiChar('NUMPY'),5))) or (Minor<>0)) or (not (Major in [1,2,3])) then begin
    raise EReadError.Create('Expected a NumPy latent array');
   end;
 
+  // The header length is a little-endian 16-bit value in version 1 and a 32-bit value from version 2 on.
+  FillChar(LengthBytes,SizeOf(LengthBytes),#0);
   if Major=1 then begin
-   HeaderLength:=LEtoN(Stream.ReadWord);
+   Stream.ReadBuffer(LengthBytes,2);
   end else begin
-   HeaderLength:=LEtoN(Stream.ReadDWord);
+   Stream.ReadBuffer(LengthBytes,4);
   end;
+  HeaderLength:=((TPasLLMUInt32(LengthBytes[0]) or (TPasLLMUInt32(LengthBytes[1]) shl 8)) or
+                 (TPasLLMUInt32(LengthBytes[2]) shl 16)) or
+                (TPasLLMUInt32(LengthBytes[3]) shl 24);
 
   if (HeaderLength=0) or (HeaderLength>65536) then begin
    raise EReadError.Create('Invalid NPY header length');

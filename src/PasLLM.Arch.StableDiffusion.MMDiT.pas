@@ -74,6 +74,9 @@ type TPasLLMStableDiffusion35ControlNet=class;
      { TPasLLMStableDiffusionMMDiT }
      TPasLLMStableDiffusionMMDiT=class(TPasLLMStableDiffusionLayers)
       private
+       // Names the feature map of the base class here, as Delphi does not resolve nested types of an ancestor
+       type TFeatureMap=TPasLLMStableDiffusionLayers.TFeatureMap;
+      private
        fWidth:TPasLLMInt32;
        fDepth:TPasLLMInt32;
        fHeads:TPasLLMInt32;
@@ -112,6 +115,9 @@ type TPasLLMStableDiffusion35ControlNet=class;
 
      // Stability's SD3.5 Large Canny, Depth and Blur models all share the base's noisy image patch embedding.
      TPasLLMStableDiffusion35ControlNet=class(TPasLLMStableDiffusionMMDiT)
+      private
+       // Names the feature map of the base class here, as Delphi does not resolve nested types of an ancestor
+       type TFeatureMap=TPasLLMStableDiffusionLayers.TFeatureMap;
       private
        function Residuals(const aBase:TFeatureMap;const aCondition,aPooled:TPasLLMFloatDynamicArray;
                           const aWidth,aHeight:TPasLLMInt32;const aTime:TPasLLMFloat):TPasLLMStableDiffusionControlResiduals;

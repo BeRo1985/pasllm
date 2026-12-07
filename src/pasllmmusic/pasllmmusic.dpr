@@ -43,52 +43,52 @@ procedure TPasLLMConsoleProgress.Report(const aStage:TPasLLMMusicStage;const aCo
 var NowTicks:TPasLLMUInt64;
 begin
 
- NowTicks:=GetTickCount64;
+ NowTicks:=TThread.GetTickCount64;
  if aMessage<>'' then begin
   fStarted:=NowTicks;
   fLastReport:=NowTicks;
-  writeln(StdErr,aMessage);
+  writeln(ErrOutput,aMessage);
  end else if aTotal>0 then begin
   case aStage of
    TPasLLMMusicStage.Score,TPasLLMMusicStage.Tokens:begin
     if ((aCompleted=1) or ((aCompleted mod 25)=0)) or (aCompleted=aTotal) then begin
-     writeln(StdErr,'Tokens ',aCompleted,'/',aTotal,' (',(GetTickCount64-fStarted) div 1000,' s elapsed)');
+     writeln(ErrOutput,'Tokens ',aCompleted,'/',aTotal,' (',(TThread.GetTickCount64-fStarted) div 1000,' s elapsed)');
     end;
    end;
    TPasLLMMusicStage.Diffusion:begin
-    writeln(StdErr,'Diffusion ',aCompleted,'/',aTotal,' (',(GetTickCount64-fStarted) div 1000,' s elapsed)');
+    writeln(ErrOutput,'Diffusion ',aCompleted,'/',aTotal,' (',(TThread.GetTickCount64-fStarted) div 1000,' s elapsed)');
    end;
    TPasLLMMusicStage.LoadingWeights,TPasLLMMusicStage.Prompt,TPasLLMMusicStage.AudioFrames:begin
     if ((aCompleted=1) or (aCompleted=aTotal)) or ((NowTicks-fLastReport)>=2000) then begin
      case aStage of
       TPasLLMMusicStage.LoadingWeights:begin
        if fModel=TPasLLMMusicModel.MiniMaxMusic3 then begin
-        write(StdErr,'Model layers loaded ');
+        write(ErrOutput,'Model layers loaded ');
        end else begin
-        write(StdErr,'Backbone layers loaded ');
+        write(ErrOutput,'Backbone layers loaded ');
        end;
       end;
       TPasLLMMusicStage.Prompt:begin
        if fModel=TPasLLMMusicModel.MiniMaxMusic3 then begin
-        write(StdErr,'Prompt token-layers ');
+        write(ErrOutput,'Prompt token-layers ');
        end else begin
-        write(StdErr,'Prompt layers ');
+        write(ErrOutput,'Prompt layers ');
        end;
       end;
       else begin
-       write(StdErr,'Audio frames ');
+       write(ErrOutput,'Audio frames ');
       end;
      end;
-     writeln(StdErr,aCompleted,'/',aTotal,' (',(NowTicks-fStarted) div 1000,' s elapsed)');
+     writeln(ErrOutput,aCompleted,'/',aTotal,' (',(NowTicks-fStarted) div 1000,' s elapsed)');
      fLastReport:=NowTicks;
     end;
    end;
    TPasLLMMusicStage.Decoding:begin
     if fModel in [TPasLLMMusicModel.HeartMuLa,TPasLLMMusicModel.MuLaCover,TPasLLMMusicModel.MiniMaxMusic3,
                   TPasLLMMusicModel.StableAudio3SmallMusic] then begin
-     writeln(StdErr,'Stereo decoder ',aCompleted,'/',aTotal);
+     writeln(ErrOutput,'Stereo decoder ',aCompleted,'/',aTotal);
     end else begin
-     writeln(StdErr,'Decoder tile ',aCompleted,'/',aTotal);
+     writeln(ErrOutput,'Decoder tile ',aCompleted,'/',aTotal);
     end;
    end;
    else begin
@@ -96,7 +96,7 @@ begin
   end;
  end;
 
- Flush(StdErr);
+ Flush(ErrOutput);
 
 end;
 
@@ -189,7 +189,7 @@ begin
  end;
 
  result.Settings.VulkanDevice:=GetEnvironmentVariable('PASLLM_VULKAN_DEVICE');
- result.Request.Seed:=GetTickCount64;
+ result.Request.Seed:=TThread.GetTickCount64;
  LyricsFile:='';
  HasMetadata:=false;
  HasTiming:=false;
@@ -446,7 +446,7 @@ begin
   end;
  except
   on E:Exception do begin
-   writeln(StdErr,'pasllmmusic: ',E.Message);
+   writeln(ErrOutput,'pasllmmusic: ',E.Message);
    Halt(1);
   end;
  end;

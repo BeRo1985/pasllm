@@ -71,6 +71,9 @@ uses PasMP,PasLLM.Types,PasLLM.Image,PasLLM.Backend.GPU,PasLLM.Arch.StableDiffus
 type { TPasLLMStableDiffusionVAEDecoder }
      TPasLLMStableDiffusionVAEDecoder=class(TPasLLMStableDiffusionLayers)
       private
+       // Names the feature map of the base class here, as Delphi does not resolve nested types of an ancestor
+       type TFeatureMap=TPasLLMStableDiffusionLayers.TFeatureMap;
+      private
        fBlockChannels:TPasLLMInt32DynamicArray;
        fEncoderChannels:TPasLLMInt32DynamicArray;
        fLatentChannels:TPasLLMInt32;

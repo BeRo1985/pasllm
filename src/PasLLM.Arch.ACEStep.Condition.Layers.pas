@@ -197,10 +197,10 @@ asm
  vxorps ymm1,ymm1,ymm1
 
 @Loop:
- vpmovzxwd ymm2,xmmword ptr [rcx]
+ vpmovzxwd ymm2,dqword ptr [rcx]
  vpslld ymm2,ymm2,16
- vfmadd231ps ymm0,ymm2,ymmword ptr [rdx]
- vfmadd231ps ymm1,ymm2,ymmword ptr [r10]
+ vfmadd231ps ymm0,ymm2,yword ptr [rdx]
+ vfmadd231ps ymm1,ymm2,yword ptr [r10]
  add rcx,16
  add rdx,32
  add r10,32

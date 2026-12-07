@@ -71,6 +71,9 @@ uses PasMP,PasLLM.Types,PasLLM.Backend.GPU,PasLLM.Image,PasLLM.Arch.StableDiffus
 type { TPasLLMStableDiffusionDepthEstimator }
      TPasLLMStableDiffusionDepthEstimator=class(TPasLLMStableDiffusionLayers)
       private
+       // Names the feature map of the base class here, as Delphi does not resolve nested types of an ancestor
+       type TFeatureMap=TPasLLMStableDiffusionLayers.TFeatureMap;
+      private
        fSize:TPasLLMInt32;
        fStem:TPasLLMInt32;
        fHidden:TPasLLMInt32;

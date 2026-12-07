@@ -707,7 +707,7 @@ begin
  if aTensor.IsContiguous then begin
   Size:=Rows*aTensor.RowSize;
  end else begin
-  Size:=TPasLLMSizeInt(PtrUInt(aTensor.RowPointerAt(aTensor.CountRows-1))-PtrUInt(Data))+aTensor.RowSize;
+  Size:=TPasLLMSizeInt(TPasLLMPtrUInt(aTensor.RowPointerAt(aTensor.CountRows-1))-TPasLLMPtrUInt(Data))+aTensor.RowSize;
  end;
  if length(fScratch)<Size then begin
   SetLength(fScratch,Size);
@@ -717,7 +717,7 @@ begin
  if aTensor.Operation=TPasLLMGraphOperation.RotateSinks then begin
   for Row:=0 to Rows-1 do begin
    Actual:=aTensor.RowPointerAt(Row);
-   Offset:=TPasLLMSizeInt(PtrUInt(Actual)-PtrUInt(Data));
+   Offset:=TPasLLMSizeInt(TPasLLMPtrUInt(Actual)-TPasLLMPtrUInt(Data));
    Move(Actual^,fScratch[Offset],aTensor.RowSize);
   end;
  end;
@@ -743,7 +743,7 @@ begin
  end;
  for Row:=0 to Rows-1 do begin
   Actual:=aTensor.RowPointerAt(Row);
-  Expected:=@fScratch[TPasLLMSizeInt(PtrUInt(Actual)-PtrUInt(Data))];
+  Expected:=@fScratch[TPasLLMSizeInt(TPasLLMPtrUInt(Actual)-TPasLLMPtrUInt(Data))];
   if (aTensor.Operation=TPasLLMGraphOperation.Copy) or (aTensor.DataType=TPasLLMTensorDataType.I32) then begin
    if not CompareMem(Actual,Expected,aTensor.RowSize) then begin
     ExactMismatch:=true;

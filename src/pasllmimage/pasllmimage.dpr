@@ -2,7 +2,7 @@ program pasllmimage;
 {$i PasLLM.inc}
 
 uses {$ifdef unix}cthreads,{$endif}
-     Classes,SysUtils,PasMP,PasLLM.Types,PasLLM.Image,PasLLM.Image.Generation,
+     Classes,SysUtils,StrUtils,PasMP,PasLLM.Types,PasLLM.Image,PasLLM.Image.Generation,
      PasLLM.Backend.GPU,{$ifdef darwin}PasLLM.Backend.Metal,{$endif}
      {$ifdef fpc}FPImage,FPReadPNG,FPReadJPEG,FPWritePNG,{$endif}PasLLM.Backend.Vulkan,PasLLM.SafeTensors;
 
@@ -21,8 +21,8 @@ begin
   exit;
  end;
 
- writeln(StdErr,Names[aStage],' ',aCompleted,'/',aTotal,' (',(GetTickCount64-Started) div 1000,' s)');
- Flush(StdErr);
+ writeln(ErrOutput,Names[aStage],' ',aCompleted,'/',aTotal,' (',(TThread.GetTickCount64-Started) div 1000,' s)');
+ Flush(ErrOutput);
 end;
 
 function LoadReference(const aPath:string):TPasLLMImagePixels;
@@ -212,7 +212,7 @@ begin
  CPUDecoder:=false;
  OutputName:='';
  NoiseName:='';
- Format:=DefaultFormatSettings;
+ Format:=TFormatSettings.Invariant;
  Format.DecimalSeparator:='.';
  Index:=2;
 
@@ -394,7 +394,7 @@ begin
  end;
 
  Progress:=TConsoleProgress.Create;
- Progress.Started:=GetTickCount64;
+ Progress.Started:=TThread.GetTickCount64;
  Context:=nil;
  GPU:=nil;
  Execution:=Default(TPasLLMImageExecution);
@@ -404,7 +404,7 @@ begin
   if Device='vulkan' then begin
    Context:=TPasLLMVulkanContext.Create('',false);
    GPU:=TPasLLMBackendVulkan.Create(TPasLLMVulkanContext(Context),Execution.Pool);
-   writeln(StdErr,TPasLLMVulkanContext(Context).PhysicalDevice.DeviceName);
+   writeln(ErrOutput,TPasLLMVulkanContext(Context).PhysicalDevice.DeviceName);
   end else if Device='metal' then begin
    {$ifdef darwin}
    Context:=TPasLLMMetalContext.Create;
@@ -424,8 +424,8 @@ begin
   if not CPUDecoder then begin
    Execution.Decoder:=GPU;
   end;
-  writeln(StdErr,'Text encoder: ',BoolToStr(assigned(Execution.TextEncoder),Device,'cpu'),
-          ', denoiser: ',Device,', decoder: ',BoolToStr(assigned(Execution.Decoder),Device,'cpu'));
+  writeln(ErrOutput,'Text encoder: ',IfThen(assigned(Execution.TextEncoder),Device,'cpu'),
+          ', denoiser: ',Device,', decoder: ',IfThen(assigned(Execution.Decoder),Device,'cpu'));
   Images:=PasLLMGenerateImage(Request,Execution);
   for Index:=0 to high(Images) do begin
    LayerName:=OutputName;
@@ -433,7 +433,7 @@ begin
     LayerName:=ChangeFileExt(OutputName,'')+'-'+IntToStr(Index+1)+ExtractFileExt(OutputName);
    end;
    SaveImage(LayerName,Images[Index]);
-   writeln(StdErr,LayerName);
+   writeln(ErrOutput,LayerName);
   end;
 
  finally
@@ -450,7 +450,7 @@ begin
   Run;
  except
   on E:Exception do begin
-   writeln(StdErr,E.Message);
+   writeln(ErrOutput,E.Message);
    Halt(1);
   end;
  end;
