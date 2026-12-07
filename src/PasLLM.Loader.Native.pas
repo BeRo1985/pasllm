@@ -308,11 +308,16 @@ end;
 
 // An existing string entry is updated in place, since TPasJSONItemObject.Delete moves too many entries
 class function TPasLLMNativeModelWriter.TokenBytes(const aToken:TPasLLMUTF8String;const aByteLevel:Boolean;const aEscapeZero:Boolean):TPasLLMUTF8String;
-var Position:TPasLLMSizeInt;
+var Position,Count:TPasLLMSizeInt;
     CodePoint:TPasLLMUInt32;
     ByteValue:TPasLLMInt32;
 begin
+
+ // The bytes go into the string by index: appending a character to a UTF8String converts it through the ANSI code
+ // page under Delphi. Each code point or byte of the token gives at most one byte.
  result:='';
+ SetLength(result,length(aToken));
+ Count:=0;
  Position:=1;
  if aByteLevel then begin
   while Position<=length(aToken) do begin
@@ -325,19 +330,23 @@ begin
    if ByteValue<0 then begin
     ByteValue:=0;
    end;
-   result:=result+TPasLLMRawByteChar(ByteValue);
+   inc(Count);
+   result[Count]:=TPasLLMRawByteChar(ByteValue);
   end;
  end else begin
   while Position<=length(aToken) do begin
    if ((Position+2)<=length(aToken)) and (aToken[Position]=#$e2) and (aToken[Position+1]=#$96) and (aToken[Position+2]=#$81) then begin
-    result:=result+' ';
+    inc(Count);
+    result[Count]:=' ';
     inc(Position,3);
    end else begin
-    result:=result+aToken[Position];
+    inc(Count);
+    result[Count]:=aToken[Position];
     inc(Position);
    end;
   end;
  end;
+ SetLength(result,Count);
 
  // Escape embedded zero bytes in the native token representation.
  if not aEscapeZero then begin

@@ -66,7 +66,7 @@ unit PasLLM.Arch.ACEStep.LM;
 
 interface
 
-uses SysUtils,PasLLM.Types,PasLLM.Tensor,PasLLM.Backend,PasLLM.SafeTensors,PasLLM.Arch.ACEStep.Condition,
+uses SysUtils,PasLLM.Types,PasLLM.Tensor,PasLLM.Backend,PasLLM.SafeTensors,PasLLM.Arch.Qwen3.Stack,
      PasLLM.Arch.ACEStep.Condition.Layers,PasLLM.Arch.ACEStep.LM.Grammar,PasLLM.Arch.ACEStep.Turbo.Sampler;
 
 type TPasLLMLMSample=function(const aLogits:TPasLLMFloatDynamicArray;const aAllowed:TPasLLMInt32DynamicArray):TPasLLMInt32 of object;
@@ -74,7 +74,7 @@ type TPasLLMLMSample=function(const aLogits:TPasLLMFloatDynamicArray;const aAllo
      TPasLLMLMHeadBlocks=array of TPasLLMTensor;
 
      // Generates metadata and audio codes with the constrained language model.
-     TPasLLMACEStepLM=class(TPasLLMACEStepTransformer)
+     TPasLLMACEStepLM=class(TPasLLMQwen3Stack)
       private
        fVocabulary:TPasLLMLMVocabulary;
        fEmbedding:TPasLLMSafeTensorsTensor;

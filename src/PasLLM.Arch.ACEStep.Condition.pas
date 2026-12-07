@@ -66,67 +66,19 @@ unit PasLLM.Arch.ACEStep.Condition;
 
 interface
 
-uses SysUtils,Classes,PasMP,PasLLM.Types,PasLLM.Tensor,PasLLM.SafeTensors,PasLLM.Backend,PasLLM.Arch.ACEStep.Condition.Layers;
+uses SysUtils,Classes,PasMP,PasLLM.Types,PasLLM.Tensor,PasLLM.SafeTensors,PasLLM.Backend,PasLLM.Arch.ACEStep.Condition.Layers,
+     PasLLM.Arch.Qwen3.Stack;
 
-type TPasLLMCondTrace=procedure(const aName:string;const aRows,aWidth:TPasLLMInt32;
-                                const aValues:TPasLLMFloatDynamicArray) of object;
-
-     TPasLLMCondOutput=record
+type TPasLLMCondOutput=record
       HiddenStates:TPasLLMFloatDynamicArray;
       AttentionMask:TPasLLMInt32DynamicArray;
       TimbreMask:TPasLLMInt32DynamicArray;
      end;
      PPasLLMCondOutput=^TPasLLMCondOutput;
 
-     TPasLLMCondStage=(Project,Block,Norm);
-
-     // Projected keys and values retained between conditioning steps.
-     TPasLLMCondCache=record
-      Keys:TPasLLMFloatDynamicArray;
-      Values:TPasLLMFloatDynamicArray;
-     end;
-     PPasLLMCondCache=^TPasLLMCondCache;
-     // Shared checkpoint access and layer placement for ACE-Step transformers.
-     { TPasLLMACEStepTransformer }
-     TPasLLMACEStepTransformer=class
-      private
-       fEncoder:TPasLLMSafeTensorsCheckpoint;
-       fLayers:TPasLLMCondLayers;
-       fComparison:TPasLLMCondLayers;
-       fHostLayers:TPasLLMCondLayers;
-       fDeviceLayers:TPasLLMInt32;
-       fLock:TPasMPCriticalSection;
-       // The packed BF16 projection weights read once, by name; nil while the model reads them for each pass.
-       fResident:TStringList;
-      protected
-       // Keeps each BF16 projection weight packed after its first read, for models which run many passes.
-       procedure KeepResidentWeights;
-       // The packed weight of the named projection, read on first use; nil where weights are not kept or are
-       // not stored as BF16.
-       function ResidentWeight(const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;
-                               const aOutputs,aInputs:TPasLLMInt32):TPasLLMTensor;
-       property EncoderFile:TPasLLMSafeTensorsCheckpoint read fEncoder;
-       property Execution:TPasLLMCondLayers read fLayers;
-       property Comparison:TPasLLMCondLayers read fComparison;
-       property ModelLock:TPasMPCriticalSection read fLock;
-       function Embeddings(const aFile:TPasLLMSafeTensorsCheckpoint;const aStream:TFileStream;
-                           const aIDs:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
-       function Stack(const aFile:TPasLLMSafeTensorsCheckpoint;const aPrefix,aLabel:string;const aInput:TPasLLMFloatDynamicArray;
-                      const aWidth,aLayers:TPasLLMInt32;const aMask:TPasLLMInt32DynamicArray;
-                      const aCausal:boolean;const aTrace:TPasLLMCondTrace;const aWindow:TPasLLMInt32=0):TPasLLMFloatDynamicArray;
-       function ExecutionFor(const aIndex,aCount:TPasLLMInt32):TPasLLMCondLayers;
-       function Stage(const aExecution:TPasLLMCondLayers;const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;const aStage:TPasLLMCondStage;
-                      const aInput,aTable:TPasLLMFloatDynamicArray;const aWidth,aOutputs:TPasLLMInt32;
-                      const aMask:TPasLLMInt32DynamicArray;const aCausal:boolean;const aRadius:TPasLLMInt32;
-                      const aWindow:TPasLLMInt32=0;const aCache:PPasLLMCondCache=nil;const aBatch:TPasLLMInt32=1):TPasLLMFloatDynamicArray;
-      public
-       constructor Create(const aCheckpoint:string;const aLayers,aComparison:TPasLLMCondLayers;const aDeviceLayers:TPasLLMInt32);
-       destructor Destroy; override;
-     end;
-
      // Builds lyric, caption and timbre conditioning for the diffusion decoder.
      { TPasLLMACEStepCondition }
-     TPasLLMACEStepCondition=class(TPasLLMACEStepTransformer)
+     TPasLLMACEStepCondition=class(TPasLLMQwen3Stack)
       private
        fText:TPasLLMSafeTensorsCheckpoint;
        fEmbeddingStream:TFileStream;
@@ -171,84 +123,6 @@ begin
 
 end;
 
-// Find the checkpoint parameter and verify its expected dimensions.
-function Parameter(const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;const aShape:array of TPasLLMInt32):TPasLLMSafeTensorsTensor;
-var Index:TPasLLMInt32;
-begin
-
- result:=aFile.Find(aName);
-
- if ((not assigned(result)) or (length(result.Shape)<>length(aShape))) or
-    (not (result.DataType in [TPasLLMSafeTensorsDataType.BF16,TPasLLMSafeTensorsDataType.F16,TPasLLMSafeTensorsDataType.F32])) then begin
-  raise EArgumentException.Create('Invalid conditioning weight '+aName);
- end;
-
- // Validate the fixed dimensions and allow the requested variable axes.
- for Index:=0 to length(aShape)-1 do begin
-  if (result.Shape[Index]<>aShape[Index]) and (aShape[Index]<>(-1)) then begin
-   raise EArgumentException.Create('Invalid conditioning weight shape '+aName);
-  end;
- end;
-
-end;
-
-{ TPasLLMACEStepTransformer }
-
-// Open the encoder checkpoint and configure its execution and comparison layers.
-constructor TPasLLMACEStepTransformer.Create(const aCheckpoint:string;const aLayers,aComparison:TPasLLMCondLayers;const aDeviceLayers:TPasLLMInt32);
-begin
-
- inherited Create;
- fLayers:=aLayers;
-
- if assigned(fLayers) and (aComparison=fLayers) then begin
-  raise EArgumentException.Create('Conditioning comparison needs independent execution layers');
- end;
-
- fComparison:=aComparison;
-
- if not assigned(fLayers) then begin
-  raise EArgumentException.Create('Missing conditioning layers');
- end;
-
- // Reuse the CPU comparison layers for host-owned blocks whenever they are present.
- fDeviceLayers:=aDeviceLayers;
-
- if (aDeviceLayers<>TPasLLMOffload.AllLayers) and (not assigned(fComparison)) then begin
-  fHostLayers:=TPasLLMCondLayers.Create(aLayers.Pool);
- end;
-
- // Serialize model runs that read the same weight streams.
- fLock:=TPasMPCriticalSection.Create;
- fEncoder:=TPasLLMSafeTensorsCheckpoint.Create(aCheckpoint);
-
-end;
-
-destructor TPasLLMACEStepTransformer.Destroy;
-begin
-
- // Device copies of the kept weights go before the weights themselves.
- if assigned(fResident) then begin
-  if assigned(fLayers) then begin
-   fLayers.ReleasePacked(self);
-  end;
-  if assigned(fComparison) then begin
-   fComparison.ReleasePacked(self);
-  end;
-  if assigned(fHostLayers) then begin
-   fHostLayers.ReleasePacked(self);
-  end;
-  FreeAndNil(fResident);
- end;
-
- FreeAndNil(fEncoder);
- FreeAndNil(fHostLayers);
- FreeAndNil(fComparison);
- FreeAndNil(fLayers);
- FreeAndNil(fLock);
- inherited Destroy;
-end;
-
 { TPasLLMACEStepCondition }
 
 // Open the text weights and choose the timbre pooling layout from the checkpoint.
@@ -260,7 +134,7 @@ begin
  inherited Create(aEncoderFile,aLayers,aComparison,aDeviceLayers);
 
  // Both checkpoints store a special token. Only the XL architecture uses it when pooling timbre.
- DecoderNorm:=fEncoder.Find('decoder.norm_out.weight');
+ DecoderNorm:=EncoderFile.Find('decoder.norm_out.weight');
  fTimbrePoolingToken:=(assigned(DecoderNorm) and (length(DecoderNorm.Shape)=1)) and (DecoderNorm.Shape[0]=2560);
 
  // A caller supplying text states directly can omit the separate embedding checkpoint.
@@ -278,315 +152,6 @@ begin
  inherited Destroy;
 end;
 
-// Gather the embedding rows for the input token IDs.
-function TPasLLMACEStepTransformer.Embeddings(const aFile:TPasLLMSafeTensorsCheckpoint;const aStream:TFileStream;
-                                              const aIDs:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
-var Tensor:TPasLLMSafeTensorsTensor;
-    Storage:TPasLLMVAEStorage;
-    Row:TPasLLMFloatDynamicArray;
-    Index,RowBytes:TPasLLMInt32;
-    Target:PPasLLMFloat;
-begin
-
- result:=nil;
- SetLength(result,CondCount(length(aIDs),TextWidth));
- Tensor:=Parameter(aFile,'embed_tokens.weight',[-1,TextWidth]);
- Storage:=Default(TPasLLMVAEStorage);
- Storage.Format:=Tensor.DataType;
- RowBytes:=TextWidth*TPasLLMSafeTensors.DataTypeSize(Storage.Format);
-
- if ((Tensor.DataOffset<0) or ((Tensor.DataSize mod RowBytes)<>0)) or
-    (Tensor.Shape[0]<>(Tensor.DataSize div RowBytes)) then begin
-  raise EArgumentException.Create('Invalid embedding table size');
- end;
-
- SetLength(Storage.Words,TextWidth);
-
- for Index:=0 to length(aIDs)-1 do begin
-
-  if (aIDs[Index]<0) or (aIDs[Index]>=Tensor.Shape[0]) then begin
-   raise EArgumentException.Create('Token outside the Qwen3 embedding table');
-  end;
-
-  aStream.Position:=(Tensor.SafeTensors.DataStart+Tensor.DataOffset)+(TPasLLMInt64(aIDs[Index])*RowBytes);
-  Target:=@result[TPasLLMSizeInt(Index)*TextWidth];
-
-  if Storage.Format=TPasLLMSafeTensorsDataType.F32 then begin
-   aStream.ReadBuffer(Target^,RowBytes);
-  end else begin
-   aStream.ReadBuffer(Storage.Words[0],RowBytes);
-   Row:=Storage.Expand;
-   Move(Row[0],Target^,TextWidth*SizeOf(TPasLLMFloat));
-  end;
-
- end;
-
-end;
-
-procedure TPasLLMACEStepTransformer.KeepResidentWeights;
-begin
- if not assigned(fResident) then begin
-  fResident:=TStringList.Create;
-  fResident.Sorted:=true;
-  fResident.OwnsObjects:=true;
- end;
-end;
-
-function TPasLLMACEStepTransformer.ResidentWeight(const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;
-                                                  const aOutputs,aInputs:TPasLLMInt32):TPasLLMTensor;
-var Source:TPasLLMSafeTensorsTensor;
-    Index:TPasLLMInt32;
-begin
-
- result:=nil;
- if not assigned(fResident) then begin
-  exit;
- end;
-
- if fResident.Find(aName,Index) then begin
-  result:=TPasLLMTensor(fResident.Objects[Index]);
-  exit;
- end;
-
- // Only BF16 weights stay packed; others keep the converting read of each pass.
- Source:=Parameter(aFile,aName,[aOutputs,aInputs]);
- if Source.DataType<>TPasLLMSafeTensorsDataType.BF16 then begin
-  exit;
- end;
- if Source.DataSize<>((TPasLLMInt64(aOutputs)*aInputs)*SizeOf(TPasLLMUInt16)) then begin
-  raise EArgumentException.Create('Invalid packed projection size '+aName);
- end;
-
- if assigned(Source.MappedData()) then begin
-  result:=TPasLLMTensor.Create(Source.MappedData(),TPasLLMTensorDataType.BF16,[CondCount(aOutputs,aInputs)]);
- end else begin
-  result:=TPasLLMTensor.Create(CondCount(aOutputs,aInputs),TPasLLMTensorDataType.BF16);
-  Source.ReadData(result.Values);
- end;
- fResident.AddObject(aName,result);
-
-end;
-
-// Select the execution layers before loading any of the block's parameters.
-function TPasLLMACEStepTransformer.ExecutionFor(const aIndex,aCount:TPasLLMInt32):TPasLLMCondLayers;
-begin
- if TPasLLMOffload.UsesDevice(aIndex,aCount,fDeviceLayers) then begin
-  result:=fLayers;
- end else if assigned(fComparison) then begin
-  result:=fComparison;
- end else begin
-  result:=fHostLayers;
- end;
-end;
-
-// Execute a transformer stage on the selected layers and optionally compare its output.
-function TPasLLMACEStepTransformer.Stage(const aExecution:TPasLLMCondLayers;const aFile:TPasLLMSafeTensorsCheckpoint;const aName:string;const aStage:TPasLLMCondStage;
-                                       const aInput,aTable:TPasLLMFloatDynamicArray;const aWidth,aOutputs:TPasLLMInt32;
-                                       const aMask:TPasLLMInt32DynamicArray;const aCausal:boolean;const aRadius,aWindow:TPasLLMInt32;
-                                       const aCache:PPasLLMCondCache;const aBatch:TPasLLMInt32):TPasLLMFloatDynamicArray;
-var Reference:TPasLLMFloatDynamicArray;
-    Computed,Compared:TPasLLMCondCache;
-    Index:TPasLLMSizeInt;
-    Delta,ErrorSum,ReferenceSum:TPasLLMDouble;
-
- // Evaluate one conditioning stage and optionally capture its projected keys and values.
- function Run(const aOps:TPasLLMCondLayers;out aComputed:TPasLLMCondCache):TPasLLMFloatDynamicArray;
- var Input,Value,Skip,Table,Q,K,V,Gate,Up:TPasLLMCondTensor;
-     Hidden:TPasLLMInt32;
-
-  function Weight(const aSuffix:string;const aShape:array of TPasLLMInt32):TPasLLMCondTensor;
-  begin
-   result:=aOps.Load(Parameter(aFile,aName+aSuffix,aShape).ReadAsFloats,aShape[length(aShape)-1]);
-  end;
-
-  function Linear(const aValue:TPasLLMCondTensor;const aSuffix:string;const aColumns:TPasLLMInt32):TPasLLMCondTensor;
-  var Resident:TPasLLMTensor;
-  begin
-
-   // A model which keeps its weights projects with the packed copy it read once.
-   Resident:=ResidentWeight(aFile,(aName+aSuffix)+'.weight',aColumns,aValue.Width);
-   if assigned(Resident) then begin
-    result:=aOps.ProjectPacked(aValue,Resident,self);
-    exit;
-   end;
-
-   result:=aOps.Project(aValue,Weight(aSuffix+'.weight',[aColumns,aValue.Width]));
-
-  end;
-
-  // Append the new key or value rows to the cached sequence.
-  function AppendCache(const aPast,aCurrent:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
-  var Branch:TPasLLMInt32;
-      Previous,Added,Offset:TPasLLMSizeInt;
-  begin
-
-   if length(aPast)=0 then begin
-    result:=aCurrent;
-    exit;
-   end;
-
-   // Keep each CFG branch contiguous when appending its projected token.
-   Previous:=length(aPast) div aBatch;
-   Added:=length(aCurrent) div aBatch;
-   SetLength(result,length(aPast)+length(aCurrent));
-
-   for Branch:=0 to aBatch-1 do begin
-    Offset:=Branch*(Previous+Added);
-    Move(aPast[Branch*Previous],result[Offset],Previous*SizeOf(TPasLLMFloat));
-    Move(aCurrent[Branch*Added],result[Offset+Previous],Added*SizeOf(TPasLLMFloat));
-   end;
-
-  end;
-
- begin
-
-  aOps.BeginLayer;
-
-  try
-
-   Input:=aOps.Load(aInput,aWidth);
-
-   case aStage of
-    TPasLLMCondStage.Project:begin
-     Value:=Linear(Input,'',aOutputs);
-
-     if aName<>'encoder.text_projector' then begin
-      Value:=aOps.Combine(Value,Weight('.bias',[aOutputs]),false);
-     end;
-    end;
-    TPasLLMCondStage.Norm:begin
-     Value:=aOps.Norm(Input,Weight('.weight',[aWidth]));
-    end;
-    TPasLLMCondStage.Block:begin
-
-     // Normalize each projected query and key head before applying split-half RoPE.
-     Table:=aOps.Load(aTable,PasLLMCondHeadDim);
-     Value:=aOps.Norm(Input,Weight('.input_layernorm.weight',[aWidth]));
-     Q:=Linear(Value,'.self_attn.q_proj',Parameter(aFile,aName+'.self_attn.q_proj.weight',[-1,aWidth]).Shape[0]);
-     K:=Linear(Value,'.self_attn.k_proj',8*PasLLMCondHeadDim);
-     V:=Linear(Value,'.self_attn.v_proj',8*PasLLMCondHeadDim);
-     Q:=aOps.Rotate(aOps.Norm(Q,Weight('.self_attn.q_norm.weight',[PasLLMCondHeadDim])),Table);
-     K:=aOps.Rotate(aOps.Norm(K,Weight('.self_attn.k_norm.weight',[PasLLMCondHeadDim])),Table);
-
-     if assigned(aCache) then begin
-
-      aComputed.Keys:=AppendCache(aCache^.Keys,aOps.Read(K));
-      aComputed.Values:=AppendCache(aCache^.Values,aOps.Read(V));
-
-      if length(aCache^.Keys)>0 then begin
-       K:=aOps.Load(aComputed.Keys,K.Width);
-       V:=aOps.Load(aComputed.Values,V.Width);
-      end;
-
-     end;
-
-     Value:=aOps.Attend(Q,K,V,aMask,aCausal,aRadius,aWindow,aBatch,assigned(aCache));
-     Skip:=aOps.Combine(Input,Linear(Value,'.self_attn.o_proj',aWidth),false);
-
-     // Apply the SwiGLU feed-forward network to the normalized attention residual.
-     Value:=aOps.Norm(Skip,Weight('.post_attention_layernorm.weight',[aWidth]));
-     Hidden:=Parameter(aFile,aName+'.mlp.gate_proj.weight',[-1,aWidth]).Shape[0];
-     Gate:=Linear(Value,'.mlp.gate_proj',Hidden);
-     Up:=Linear(Value,'.mlp.up_proj',Hidden);
-     Value:=aOps.Combine(Gate,Up,true);
-     Value:=aOps.Combine(Skip,Linear(Value,'.mlp.down_proj',aWidth),false);
-    end;
-    else begin
-     raise EArgumentException.Create('Unknown conditioning stage');
-    end;
-   end;
-
-   result:=aOps.Read(Value);
-
-  finally
-   aOps.EndLayer;
-  end;
-
- end;
-
-begin
-
- result:=Run(aExecution,Computed);
-
- // Compare device work on the same activations used for the host reference.
- if assigned(fComparison) and (aExecution<>fComparison) then begin
-
-  Reference:=Run(fComparison,Compared);
-  ErrorSum:=0.0;
-  ReferenceSum:=0.0;
-
-  for Index:=0 to length(result)-1 do begin
-   Delta:=TPasLLMDouble(result[Index])-Reference[Index];
-   ErrorSum:=ErrorSum+(Delta*Delta);
-   ReferenceSum:=ReferenceSum+sqr(TPasLLMDouble(Reference[Index]));
-  end;
-
-  if (IsNan(ErrorSum) or IsInfinite(ErrorSum)) or (ErrorSum>(1e-10*max(1e-20,ReferenceSum))) then begin
-   raise EInvalidOp.CreateFmt('CPU comparison failed at %s (relative RMS %.9g)',[aName,sqrt(ErrorSum/max(1e-20,ReferenceSum))]);
-  end;
-
- end;
-
- // Commit only the cache produced by the selected backend once comparison succeeds.
- if assigned(aCache) then begin
-  aCache^:=Computed;
- end;
-
-end;
-
-// Apply the transformer stages in order, carrying the hidden states between layers.
-function TPasLLMACEStepTransformer.Stack(const aFile:TPasLLMSafeTensorsCheckpoint;const aPrefix,aLabel:string;const aInput:TPasLLMFloatDynamicArray;
-                                       const aWidth,aLayers:TPasLLMInt32;const aMask:TPasLLMInt32DynamicArray;
-                                       const aCausal:boolean;const aTrace:TPasLLMCondTrace;const aWindow:TPasLLMInt32):TPasLLMFloatDynamicArray;
-var Table:TPasLLMFloatDynamicArray;
-    Rows,Row,Index,Radius,Position:TPasLLMInt32;
-    Name:string;
-begin
-
- Rows:=length(aInput) div aWidth;
- SetLength(Table,CondCount(Rows,PasLLMCondHeadDim));
-
- for Row:=0 to Rows-1 do begin
-
-  Position:=Row;
-
-  if aWindow>0 then begin
-   Position:=Row mod aWindow;
-  end;
-
-  CachedRoPEPrepare(@Table[Row*PasLLMCondHeadDim],PasLLMCondHeadDim,Position,1000000.0,PasLLMCondHeadDim);
-
- end;
-
- // Place complete attention and feed-forward blocks together.
- result:=aInput;
-
- for Index:=0 to aLayers-1 do begin
-
-  Name:='layers.'+IntToStr(Index);
-  Radius:=0;
-
-  if (not aCausal) and ((Index and 1)=0) then begin
-   Radius:=128;
-  end;
-
-  result:=Stage(ExecutionFor(Index,aLayers),aFile,aPrefix+Name,TPasLLMCondStage.Block,result,Table,aWidth,aWidth,aMask,aCausal,Radius,aWindow);
-
-  if assigned(aTrace) then begin
-   aTrace(aLabel+Name,Rows,aWidth,result);
-  end;
-
- end;
-
- // Apply the stack's final normalization after the last transformer block.
- result:=Stage(ExecutionFor(-1,aLayers),aFile,aPrefix+'norm',TPasLLMCondStage.Norm,result,nil,aWidth,aWidth,nil,false,0);
-
- if assigned(aTrace) then begin
-  aTrace(aLabel+'norm',Rows,aWidth,result);
- end;
-
-end;
-
 // Construct conditioning states from the caption, lyrics and reference audio.
 function TPasLLMACEStepCondition.Encode(const aCaptionIDs,aCaptionMask,aLyricIDs,aLyricMask:TPasLLMInt32DynamicArray;
                                         const aReferences:TPasLLMFloatDynamicArrayDynamicArray;const aTrace:TPasLLMCondTrace):TPasLLMCondOutput;
@@ -599,7 +164,7 @@ begin
 
  CheckMask(aCaptionMask,length(aCaptionIDs));
  CheckMask(aLyricMask,length(aLyricIDs));
- fLock.Acquire;
+ ModelLock.Acquire;
 
  try
 
@@ -619,7 +184,7 @@ begin
   end;
 
  finally
-  fLock.Release;
+  ModelLock.Release;
  end;
 
  // Combine the encoded token sequences with the reference audio.
@@ -642,7 +207,7 @@ var Text,Lyrics,Timbres,Frames,Special:TPasLLMFloatDynamicArray;
 
  function Project(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32):TPasLLMFloatDynamicArray;
  begin
-  result:=Stage(ExecutionFor(-1,28),fEncoder,aName,TPasLLMCondStage.Project,aInput,nil,aWidth,EncoderWidth,nil,false,0);
+  result:=Stage(ExecutionFor(-1,28),EncoderFile,aName,TPasLLMCondStage.Project,aInput,nil,aWidth,EncoderWidth,nil,false,0);
   Emit(aName,result,EncoderWidth);
  end;
 
@@ -680,17 +245,17 @@ begin
   raise EArgumentException.Create('Invalid conditioning sequence lengths');
  end;
 
- fLock.Acquire;
+ ModelLock.Acquire;
 
  try
 
   Text:=Project('encoder.text_projector',aCaption,TextWidth);
   Lyrics:=Project('encoder.lyric_encoder.embed_tokens',aLyrics,TextWidth);
-  Lyrics:=Stack(fEncoder,'encoder.lyric_encoder.','encoder.lyric_encoder.',Lyrics,EncoderWidth,8,aLyricMask,false,aTrace);
+  Lyrics:=Stack(EncoderFile,'encoder.lyric_encoder.','encoder.lyric_encoder.',Lyrics,EncoderWidth,8,aLyricMask,false,aTrace);
 
   // XL pools a learned token at position zero. Turbo pools the first projected audio frame.
   if fTimbrePoolingToken then begin
-   Special:=Parameter(fEncoder,'encoder.timbre_encoder.special_token',[1,1,EncoderWidth]).ReadAsFloats;
+   Special:=Parameter(EncoderFile,'encoder.timbre_encoder.special_token',[1,1,EncoderWidth]).ReadAsFloats;
   end;
 
   if length(aReferences)>0 then begin
@@ -707,7 +272,7 @@ begin
     Frames:=Concat(Special,Frames);
    end;
 
-   Frames:=Stack(fEncoder,'encoder.timbre_encoder.','encoder.timbre_encoder.',Frames,EncoderWidth,4,nil,false,aTrace);
+   Frames:=Stack(EncoderFile,'encoder.timbre_encoder.','encoder.timbre_encoder.',Frames,EncoderWidth,4,nil,false,aTrace);
    Move(Frames[0],Timbres[TPasLLMSizeInt(Index)*EncoderWidth],EncoderWidth*SizeOf(TPasLLMFloat));
    result.TimbreMask[Index]:=1;
 
@@ -728,7 +293,7 @@ begin
   end;
 
  finally
-  fLock.Release;
+  ModelLock.Release;
  end;
 
 end;

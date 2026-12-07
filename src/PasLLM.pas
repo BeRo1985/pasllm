@@ -10395,8 +10395,9 @@ begin
         end;
        end;
 
-       // Liquid preserves the sampled body. Inkling would frame the separator as another text message before its calls.
+       // Liquid and Ministral preserve the sampled body. Inkling would frame the separator as another text message before its calls.
        if assigned(fAssistantMessage) and (fOwner.fModel.fConfiguration.fArchitectureName<>'lfm3') and
+          (fOwner.fModel.fConfiguration.fArchitectureName<>'mistral3') and
           ((fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') or (not fAssistantMessage.HasToolCalls)) then begin
         fAssistantMessage.fContent:=fAssistantMessage.fContent+#10;
        end;

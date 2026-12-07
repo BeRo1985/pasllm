@@ -71,7 +71,8 @@ unit PasLLM.Audio.WAV;
 // (G.711) and IMA ADPCM (DVI, blocks of BlockAlign bytes with a header per channel and groups of four bytes per
 // channel, as in format tag 0011h). A "pcm " chunk beside a "fmt " chunk of another format gives the format of the
 // samples. A data chunk that claims more than the file holds, or whose size is unset (zero or all ones without ds64,
-// as left by interrupted writers), counts up to the end of the file.
+// as left by interrupted writers), counts up to the end of the file, in whole frames; a PCM or float data chunk whose
+// declared size is not a whole number of frames is refused.
 //
 // Write: integer PCM of 8, 16, 24 and 32 bits, IEEE floats of 32 and 64 bits; WAVE_FORMAT_EXTENSIBLE for more than two
 // channels and for integers of more than 16 bits, with the usual speaker masks; a fact chunk for floats; the tags as
@@ -256,7 +257,7 @@ function PasLLMDecodeWAV(const aData:TPasLLMPointer;const aSize:TPasLLMSizeInt;o
                          out aBitsPerSample:TPasLLMInt32;out aFloat:boolean):boolean;
 var Data,Chunk,Samples:PPasLLMUInt8Array;
     Position,ChunkLength,DataStart,DataSize,DS64DataSize,Frames,FrameIndex,BlockIndex,Blocks,BlockStart,
-    BlockBytes,FrameInBlock,GroupIndex,Groups,FactFrames,Remaining,ChunkStart,ChunkBytes:TPasLLMInt64;
+    BlockBytes,FrameInBlock,GroupIndex,Groups,FactFrames,Remaining,ChunkStart,ChunkBytes,DeclaredDataSize:TPasLLMInt64;
     ChunkSize,RIFFSize:TPasLLMUInt32;
     Format,PCMFormat:TPasLLMAudioWAVFormat;
     HasData,SizesUnset:boolean;
@@ -289,6 +290,7 @@ begin
   HasData:=false;
   DataStart:=0;
   DataSize:=0;
+  DeclaredDataSize:=0;
   DS64DataSize:=-1;
   FactFrames:=-1;
   RIFFSize:=PasLLMAudioRead32LE(@Data^[4]);
@@ -323,6 +325,9 @@ begin
      ChunkBytes:=aSize-ChunkStart;
     end else begin
      ChunkBytes:=ChunkSize;
+    end;
+    if not HasData then begin
+     DeclaredDataSize:=ChunkBytes;
     end;
     if ChunkBytes>(aSize-ChunkStart) then begin
      ChunkBytes:=aSize-ChunkStart;
@@ -372,6 +377,11 @@ begin
      exit;
     end;
     if (not aFloat) and ((ContainerBytes=5) or (ContainerBytes=6) or (ContainerBytes=7)) then begin
+     exit;
+    end;
+    // A header that declares a part of a frame is malformed; a file that ends before the declared size gives its
+    // whole frames
+    if (DeclaredDataSize mod (ContainerBytes*Channels))<>0 then begin
      exit;
     end;
     aBitsPerSample:=Format.BitsPerSample;

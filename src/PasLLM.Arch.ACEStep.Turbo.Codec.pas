@@ -67,7 +67,7 @@ unit PasLLM.Arch.ACEStep.Turbo.Codec;
 interface
 
 uses SysUtils,PasLLM.Types,PasLLM.SafeTensors,PasLLM.Backend,PasLLM.Arch.ACEStep.Condition,PasLLM.Arch.ACEStep.Condition.Layers,
-     PasLLM.Arch.ACEStep.Turbo.Sampler;
+     PasLLM.Arch.ACEStep.Turbo.Sampler,PasLLM.Arch.Qwen3.Stack;
 
 // Projects and quantizes audio codes for decoder conditioning.
 type { TPasLLMTurboCodec }

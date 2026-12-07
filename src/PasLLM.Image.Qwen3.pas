@@ -67,7 +67,7 @@ unit PasLLM.Image.Qwen3;
 interface
 
 uses PasMP,PasLLM.Types,PasLLM.Backend.GPU,PasLLM.SafeTensors,PasLLM.Language.Tokenizer,
-     PasLLM.Arch.ACEStep.Condition,PasLLM.Arch.Language;
+     PasLLM.Arch.Qwen3.Stack,PasLLM.Arch.Language;
 
 type TPasLLMImageQwen3Visual=record
       Tokens:TPasLLMLanguageImageTokens;
@@ -75,7 +75,7 @@ type TPasLLMImageQwen3Visual=record
      end;
      TPasLLMImageQwen3Visuals=array of TPasLLMImageQwen3Visual;
 
-     TPasLLMImageQwen3=class(TPasLLMACEStepTransformer)
+     TPasLLMImageQwen3=class(TPasLLMQwen3Stack)
       private
        fTokens:TPasLLMLanguageTokenizer;
        fEmbeddings:TPasLLMSafeTensorsTensor;

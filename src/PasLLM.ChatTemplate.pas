@@ -321,13 +321,12 @@ begin
  Source:=aSource;
  if pos('<|content_invoke_tool_json|>',Source)>0 then begin
 
-  // Pinja already emits compact JSON. Tuple arguments would replace the input to the filter.
-  Source:=StringReplace(Source,'tojson(sort_keys=true, separators=(",", ":"))','tojson',[rfReplaceAll]);
-  Source:=StringReplace(Source,'tojson(separators=(",", ":"))','tojson',[rfReplaceAll]);
+  // Pinja's tojson takes sort_keys and the separators like json.dumps, so the arguments stay in the template.
 
   // Read each sorted key/value pair explicitly and keep JSON braces outside the template delimiter.
   Source:=StringReplace(Source,'for key, value in args | dictsort(case_sensitive=true)','for pair in args | dictsort',[]);
-  Source:=StringReplace(Source,'(key | tojson) ~ ":" ~ (value | tojson)','(pair[0] | tojson) ~ ":" ~ (pair[1] | tojson)',[]);
+  Source:=StringReplace(Source,'(key | tojson) ~ ":" ~ (value | tojson(separators=(",", ":")))',
+                               '(pair[0] | tojson) ~ ":" ~ (pair[1] | tojson(separators=(",", ":")))',[]);
   Source:=StringReplace(Source,'"}}<|end_message|>"','"}" ~ "}<|end_message|>"',[]);
 
  end;

@@ -67,7 +67,7 @@ unit PasLLM.Arch.ACEStep.DiT;
 interface
 
 uses SysUtils,Classes,PasLLM.Types,PasLLM.Tensor,PasLLM.Backend,PasLLM.Arch.ACEStep.Condition,PasLLM.Arch.ACEStep.Condition.Layers,
-     PasLLM.Arch.ACEStep.Turbo.Codec,PasLLM.Arch.ACEStep.Turbo.Sampler,PasLLM.Arch.ACEStep.VAE,PasLLM.LoRA;
+     PasLLM.Arch.ACEStep.Turbo.Codec,PasLLM.Arch.ACEStep.Turbo.Sampler,PasLLM.Arch.ACEStep.VAE,PasLLM.LoRA,PasLLM.Arch.Qwen3.Stack;
 
 type TPasLLMDiTPrecision=(Auto,Q8,BF16,ReferenceFP32);
 

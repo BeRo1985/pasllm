@@ -66,7 +66,7 @@ unit PasLLM.Arch.HeartMuLa;
 
 interface
 
-uses Classes,PasMP,PasLLM.Types,PasLLM.SafeTensors,PasLLM.Backend.GPU,PasLLM.Arch.ACEStep.LM.Grammar,PasLLM.Arch.ACEStep.Condition,
+uses Classes,PasMP,PasLLM.Types,PasLLM.SafeTensors,PasLLM.Backend.GPU,PasLLM.Arch.ACEStep.LM.Grammar,PasLLM.Arch.Qwen3.Stack,
      PasLLM.Arch.ACEStep.Condition.Layers,PasLLM.Arch.HeartMuLa.Transformer,PasLLM.Arch.HeartMuLa.Depth,
      PasLLM.Arch.MuLaCover.Symbolic,PasLLM.Arch.MuLaCover.Adapter;
 
@@ -125,7 +125,7 @@ type TPasLLMHeartModel=(HeartMuLa,MuLaCover);
                               const aChoose:TPasLLMHeartChooseCode=nil;const aProgress:TPasLLMHeartProgress=nil):TPasLLMInt32DynamicArray;
      end;
 
-     TPasLLMMuLaCoverStyleEncoder=class(TPasLLMACEStepTransformer)
+     TPasLLMMuLaCoverStyleEncoder=class(TPasLLMQwen3Stack)
       private
        fVocabulary:TPasLLMBPEVocabulary;
        fEmbeddings:TFileStream;
@@ -142,7 +142,8 @@ function PasLLMHeartPrompt(const aModel:TPasLLMHeartModel;const aVocabulary:TPas
 
 implementation
 
-uses SysUtils,Math,PasLLM.Music.Input,PasLLM.Backend,PasLLM.Arch.HTDemucs.Matrix,PasLLM.Arch.ACEStep.Condition.GPU;
+uses SysUtils,Math,PasLLM.Music.Input,PasLLM.Backend,PasLLM.Arch.HTDemucs.Matrix,PasLLM.Arch.ACEStep.Condition.GPU,
+     PasLLM.Embedding;
 
 constructor TPasLLMHeartEmbeddings.Create(const aModel:TPasLLMHeartModel;const aCheckpoint:TPasLLMSafeTensorsCheckpoint);
 
@@ -450,8 +451,6 @@ function TPasLLMMuLaCoverStyleEncoder.Encode(const aStyle:TPasLLMUTF8String):TPa
 const Width=1024;
 var IDs:TPasLLMInt32DynamicArray;
     States:TPasLLMFloatDynamicArray;
-    Index,Last:TPasLLMSizeInt;
-    Norm:TPasLLMDouble;
 begin
 
  result:=nil;
@@ -470,16 +469,7 @@ begin
  end;
 
  // The appended end token sees the entire style through causal attention.
- Last:=length(States)-Width;
- Norm:=0.0;
- for Index:=0 to Width-1 do begin
-  Norm:=Norm+sqr(TPasLLMDouble(States[Last+Index]));
- end;
-
- Norm:=1.0/max(sqrt(Norm),1e-12);
- for Index:=0 to Width-1 do begin
-  result[Index]:=States[Last+Index]*Norm;
- end;
+ result:=TPasLLMTextEmbedding.Pool(States,Width,0);
 
 end;
 
