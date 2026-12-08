@@ -1,5 +1,11 @@
 // Read bytes, halves, words and K-quant group scales of packed GGUF rows through the weight accessor of the kernel.
 
+// Four unquantized weights occupy four consecutive words.
+vec4 floatWeights(uint word) {
+  return vec4(uintBitsToFloat(weightWord(word)), uintBitsToFloat(weightWord(word + 1u)),
+              uintBitsToFloat(weightWord(word + 2u)), uintBitsToFloat(weightWord(word + 3u)));
+}
+
 uint byteAt(uint address) {
   return (weightWord(address / 4u) >> ((address % 4u) * 8u)) & 255u;
 }

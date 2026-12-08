@@ -205,6 +205,20 @@ begin
  result:=(TPasLLMUInt64(TPasLLMUInt32(aLeft)) shl 32) or TPasLLMUInt32(aRight);
 end;
 
+// Copy slices UTF8String by byte. Find the ASCII separator in the same units on both compilers.
+function MergeSeparator(const aPair:TPasLLMUTF8String):TPasLLMSizeInt;
+begin
+
+ for result:=1 to length(aPair) do begin
+  if aPair[result]=' ' then begin
+   exit;
+  end;
+ end;
+
+ result:=0;
+
+end;
+
 { TPasLLMBPEVocabulary }
 
 // Load token bytes and merge ranks from the tokenizer file.
@@ -284,7 +298,7 @@ begin
 
      // Earlier tokenizer.json files join both byte-alphabet strings with an ASCII space.
      Joined:=TPasJSON.GetString(Merges.Items[Index]);
-     Separator:=Pos(' ',Joined);
+     Separator:=MergeSeparator(Joined);
      if (Separator<=1) or (Separator>=length(Joined)) then begin
       raise EReadError.Create('Invalid byte-pair merge');
      end;
@@ -351,7 +365,7 @@ begin
 
  fRanks:=TPasLLMLMMergeMap.Create(-1);
  for Index:=0 to high(aMerges) do begin
-  Separator:=pos(' ',aMerges[Index]);
+  Separator:=MergeSeparator(aMerges[Index]);
   if (Separator<=1) or (Separator>=length(aMerges[Index])) then begin
    raise EReadError.Create('Invalid GGUF token merge');
   end;

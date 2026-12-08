@@ -90,6 +90,13 @@ procedure AMD64AddFloats(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeIn
 procedure AMD64AddFloatsWithFactor(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat); {$ifdef fpc}ms_abi_default;{$endif}
 function AMD64Exp(f:TPasLLMFloat):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
 procedure AMD64SoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
+// Needs AVX2. Divides every value by aDivisor in place, each quotient rounded as on its own, and returns the largest
+// quotient; NaN values other than the first are passed over, as by a scan that keeps the first of equal values
+function AMD64DivideMaximum(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aDivisor:TPasLLMFloat):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
+// Needs AVX2. The single precision sum of the values in their order, one addition after another
+function AMD64SequentialSum(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
+// Needs AVX2. Multiplies every value by aScale in place
+procedure AMD64ScaleFloats(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat); {$ifdef fpc}ms_abi_default;{$endif}
 procedure AMD64MatMulQ3F8Q80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
 procedure AMD64MatMulQ3F8F8E5M2(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
 procedure AMD64MatMulQ40Q80(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32); {$ifdef fpc}ms_abi_default;{$endif}
@@ -1914,6 +1921,93 @@ end;
 function AMD64Exp(f:TPasLLMFloat):TPasLLMFloat; {$ifdef fpc}ms_abi_default;{$endif}
 begin
  result:=Exp(f);
+end;
+
+// Eight running maxima start with the first quotient. vmaxps with the new value first keeps the running maximum
+// where the new value is not larger or is NaN, as the scan does; the lanes meet before the scalar rest.
+function AMD64DivideMaximum(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aDivisor:TPasLLMFloat):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+{$ifndef fpc}
+ .noframe
+{$endif}
+  vmovss xmm0, dword ptr [rcx]
+  vdivss xmm0, xmm0, xmm2
+  vbroadcastss ymm1, xmm2
+  vbroadcastss ymm3, xmm0
+  xor eax, eax
+  mov r8, rdx
+  and r8, -8
+  jz @Reduce
+@Vector:
+  vmovups ymm4, yword ptr [rcx + 4*rax]
+  vdivps ymm4, ymm4, ymm1
+  vmovups yword ptr [rcx + 4*rax], ymm4
+  vmaxps ymm3, ymm4, ymm3
+  add rax, 8
+  cmp rax, r8
+  jb @Vector
+@Reduce:
+  vextractf128 xmm4, ymm3, 1
+  vmaxps xmm3, xmm4, xmm3
+  vshufps xmm4, xmm3, xmm3, 78
+  vmaxps xmm3, xmm4, xmm3
+  vshufps xmm4, xmm3, xmm3, 177
+  vmaxps xmm3, xmm4, xmm3
+@Tail:
+  cmp rax, rdx
+  jae @Done
+  vmovss xmm4, dword ptr [rcx + 4*rax]
+  vdivss xmm4, xmm4, xmm2
+  vmovss dword ptr [rcx + 4*rax], xmm4
+  vmaxss xmm3, xmm4, xmm3
+  inc rax
+  jmp @Tail
+@Done:
+  vmovaps xmm0, xmm3
+  vzeroupper
+end;
+
+function AMD64SequentialSum(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt):TPasLLMFloat; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+{$ifndef fpc}
+ .noframe
+{$endif}
+  vxorps xmm0, xmm0, xmm0
+  xor eax, eax
+@Loop:
+  cmp rax, rdx
+  jge @Done
+  vaddss xmm0, xmm0, dword ptr [rcx + 4*rax]
+  inc rax
+  jmp @Loop
+@Done:
+end;
+
+procedure AMD64ScaleFloats(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+{$ifndef fpc}
+ .noframe
+{$endif}
+  vbroadcastss ymm1, xmm2
+  xor eax, eax
+  mov r8, rdx
+  and r8, -8
+  jz @Tail
+@Vector:
+  vmulps ymm0, ymm1, yword ptr [rcx + 4*rax]
+  vmovups yword ptr [rcx + 4*rax], ymm0
+  add rax, 8
+  cmp rax, r8
+  jb @Vector
+@Tail:
+  cmp rax, rdx
+  jge @Done
+  vmulss xmm0, xmm2, dword ptr [rcx + 4*rax]
+  vmovss dword ptr [rcx + 4*rax], xmm0
+  inc rax
+  jmp @Tail
+@Done:
+  vzeroupper
 end;
 
 // Needs AVX2

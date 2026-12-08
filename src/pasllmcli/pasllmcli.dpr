@@ -22,6 +22,7 @@ uses
   PasMP,
   PasJSON,
   PasLLM,
+  PasLLM.Speculative,
   PasLLM.Application,
   PasLLM.CLI.Image,
   PasLLM.CLI.Audio,
@@ -67,6 +68,14 @@ type { TPasLLMCLIInstance }
        fTools:Boolean;
        fTemperature:TPasLLMDouble;
        fTopP:TPasLLMDouble;
+       fTopK:TPasLLMInt32;
+       fMinP:TPasLLMDouble;
+       fSpeculativeMode:TPasLLMSpeculativeMode;
+       fDraftModel:TPasLLMUTF8String;
+       fDraftMaximum:TPasLLMInt32;
+       fDraftAdaptive:Boolean;
+       fLookupNGram:TPasLLMInt32;
+       fSpeculativeStatistics:Boolean;
        fSeed:TPasLLMUInt64;
        fPenaltyLastN:TPasLLMSizeInt;
        fPenaltyRepeat:TPasLLMDouble;
@@ -84,6 +93,7 @@ type { TPasLLMCLIInstance }
        function DefaultOnInput(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String;
        procedure DefaultOnSideTurn(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aSide:TPasLLMUTF8String);
        procedure ParseArguments;
+       function ModelFile(const aFileName:TPasLLMUTF8String):TPasLLMUTF8String;
        procedure GenerateMedia;
        procedure LoadToolConfiguration;
        function DownloadProgress(const aSender:TPasLLMHub;const aFile:TPasLLMHubFile;
@@ -108,6 +118,14 @@ begin
  fTools:=false;
  fTemperature:=0.6;
  fTopP:=0.9;
+ fTopK:=0;
+ fMinP:=0.0;
+ fSpeculativeMode:=TPasLLMSpeculativeMode.Off;
+ fDraftModel:='';
+ fDraftMaximum:=8;
+ fDraftAdaptive:=true;
+ fLookupNGram:=3;
+ fSpeculativeStatistics:=false;
  fSeed:=0;
  fPenaltyLastN:=0;
  fPenaltyRepeat:=1.0;
@@ -361,6 +379,40 @@ begin
    end else begin
     fTopP:=0.9;
    end;
+  end else if Argument^.Name='top-k' then begin
+   fTopK:=StrToIntDef(Argument^.Value,0);
+   if fTopK<0 then begin
+    fTopK:=0;
+   end;
+  end else if Argument^.Name='min-p' then begin
+   Val(Argument^.Value,fMinP,Code);
+   if (Code<>0) or (fMinP<0.0) then begin
+    fMinP:=0.0;
+   end else if fMinP>1.0 then begin
+    fMinP:=1.0;
+   end;
+  end else if Argument^.Name='speculative' then begin
+   if length(Argument^.Value)=0 then begin
+    fSpeculativeMode:=TPasLLMSpeculativeMode.Auto;
+   end else if not PasLLMSpeculativeModeFromString(Argument^.Value,fSpeculativeMode) then begin
+    raise EArgumentException.Create('--speculative requires off, auto, lookup, draft or mtp');
+   end;
+  end else if Argument^.Name='draft-model' then begin
+   fDraftModel:=Argument^.Value;
+  end else if Argument^.Name='draft-max' then begin
+   fDraftMaximum:=StrToIntDef(Argument^.Value,8);
+   if fDraftMaximum<0 then begin
+    fDraftMaximum:=0;
+   end;
+  end else if Argument^.Name='draft-fixed' then begin
+   fDraftAdaptive:=not ((Argument^.Value='1') or (LowerCase(Argument^.Value)='true') or (length(Argument^.Value)=0));
+  end else if Argument^.Name='lookup-ngram' then begin
+   fLookupNGram:=StrToIntDef(Argument^.Value,3);
+   if fLookupNGram<1 then begin
+    fLookupNGram:=1;
+   end;
+  end else if Argument^.Name='speculative-stats' then begin
+   fSpeculativeStatistics:=true;
   end else if Argument^.Name='seed' then begin
    fSeed:=StrToUInt64Def(Argument^.Value,0); 
   end else if Argument^.Name='penalty-last-n' then begin
@@ -427,6 +479,19 @@ begin
    Writeln('  -tools                    Enable tools in chat mode (default: disabled, when enabled, tools.json is used if present)');
    Writeln('  -temperature=FLOAT        Sampling temperature (0.0 to 1.0, default: 0.6)');
    Writeln('  -top-p=FLOAT              Top-p sampling (0.0 to 1.0, default: 0.9)');
+   Writeln('  -top-k=N                  Keep the N most likely tokens before top-p (default: 0 = off)');
+   Writeln('  -min-p=FLOAT              Drop tokens below FLOAT times the most likely one (0.0 to 1.0, default: 0.0 = off)');
+   Writeln('  --speculative=MODE        Speculative decoding in chat and generate mode, for every decoder:');
+   Writeln('                            off, auto, lookup, draft or mtp (default: off, without MODE: auto).');
+   Writeln('                            auto takes the MTP head of the model, otherwise --draft-model, otherwise');
+   Writeln('                            lookup, and decodes single steps where drafts would not pay.');
+   Writeln('                            mtp needs a model with MTP layers (Qwen3.5/3.6 MTP GGUF, Qwen4).');
+   Writeln('  --draft-model=FILE        Draft model with the same tokenizer, for --speculative=draft or auto');
+   Writeln('  --draft-max=N             Most draft tokens per verification (default: 8)');
+   Writeln('  --draft-fixed             Always draft --draft-max tokens instead of the depth with the most');
+   Writeln('                            expected tokens per second from acceptance rate and measured costs');
+   Writeln('  --lookup-ngram=N          Longest n-gram the prompt lookup matches (default: 3)');
+   Writeln('  --speculative-stats       Print rounds, drafted and accepted tokens and the depth on the error output');
    Writeln('  -seed=N                   Random seed (default: 0 = random)');
    Writeln('  -penalty-last-n=N         Penalty last N tokens (default: 0 = disabled)');
    Writeln('  -penalty-repeat=FLOAT     Penalty repeat factor (default: 1.0)');
@@ -442,6 +507,23 @@ begin
  end;
  SetLength(fMedia,MediaCount);
 
+end;
+
+// A model file as given, beside the program or in its models folder
+function TPasLLMCLIInstance.ModelFile(const aFileName:TPasLLMUTF8String):TPasLLMUTF8String;
+var Folder:TPasLLMUTF8String;
+begin
+ result:=aFileName;
+ if not PasLLMModelSourceExists(result) then begin
+  Folder:=IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+  if PasLLMModelSourceExists(Folder+aFileName) then begin
+   result:=Folder+aFileName;
+  end else if PasLLMModelSourceExists(IncludeTrailingPathDelimiter(Folder+'models')+aFileName) then begin
+   result:=IncludeTrailingPathDelimiter(Folder+'models')+aFileName;
+  end else begin
+   raise Exception.Create('Model file not found: '+ExtractFileName(aFileName));
+  end;
+ end;
 end;
  
 procedure TPasLLMCLIInstance.LoadToolConfiguration;
@@ -650,6 +732,8 @@ end;
 
 procedure TPasLLMCLIInstance.Run;
 var Stats:TPasLLMLanguagePlacementStats;
+    Statistics:TPasLLMSpeculativeStatistics;
+    Decoder:TPasLLMSpeculativeDecoder;
 begin
  if fHelp then begin
   writeln('pasllmcli [chat|generate|study] --model=FILE_OR_HF_DIRECTORY [--prompt=TEXT] [--steps=N]');
@@ -658,6 +742,10 @@ begin
   writeln('          [--cpu-activations=f32|q8_k] (default: q8_k)');
   writeln('          [--language-placement=layers|tiered] [--expert-cache-mib=N] [--dense-cache-mib=auto|N] [--mmproj=FILE]');
   writeln('          [--placement-stats]');
+  writeln('          [--top-k=N] [--min-p=FLOAT]');
+  writeln('  chat|generate [--speculative=off|auto|lookup|draft|mtp] [--draft-model=FILE] [--draft-max=N] [--draft-fixed]');
+  writeln('       [--lookup-ngram=N] [--speculative-stats]');
+  writeln('       Speculative decoding, the drafts verified in one block, for every decoder; mtp for models with MTP layers.');
   writeln('  generate [--image=FILE] [--audio=FILE] [--prompt=TEXT]');
   writeln('           Repeat image and audio options in the desired prompt order.');
   writeln('pasllmcli download REPO [--revision=NAME] [--include=PATTERN,...] [--output=DIR]');
@@ -691,6 +779,17 @@ begin
 
     fPasLLMModelInferenceInstance.Temperature:=fTemperature;
     fPasLLMModelInferenceInstance.TopP:=fTopP;
+    fPasLLMModelInferenceInstance.TopK:=fTopK;
+    fPasLLMModelInferenceInstance.MinP:=fMinP;
+
+    // Speculative decoding, the draft model is loaded on its first use
+    fPasLLMModelInferenceInstance.SpeculativeMode:=fSpeculativeMode;
+    fPasLLMModelInferenceInstance.SpeculativeMaximumDraft:=fDraftMaximum;
+    fPasLLMModelInferenceInstance.SpeculativeAdaptive:=fDraftAdaptive;
+    fPasLLMModelInferenceInstance.SpeculativeNGramSize:=fLookupNGram;
+    if length(fDraftModel)>0 then begin
+     fPasLLMModelInferenceInstance.SpeculativeDraftModelFile:=ModelFile(fDraftModel);
+    end;
 
     case fMode of
      TMode.Chat:begin
@@ -737,6 +836,18 @@ begin
      end;
      else begin
       raise Exception.Create('Invalid mode');
+     end;
+    end;
+
+    if fSpeculativeStatistics then begin
+     Statistics:=fPasLLMModelInferenceInstance.SpeculativeStatistics;
+     WriteLn(ErrOutput,'Speculative decoding: ',Statistics.Rounds,' rounds, ',Statistics.Drafted,' drafted, ',
+                       Statistics.Accepted,' accepted, ',Statistics.Emitted,' emitted tokens, ',Statistics.Plain,
+                       ' single steps, ',Statistics.Probes,' probes');
+     Decoder:=fPasLLMModelInferenceInstance.SpeculativeDecoder;
+     if assigned(Decoder) then begin
+      WriteLn(ErrOutput,'Speculative depth: ',Decoder.Depth,', acceptance rate ',Decoder.AcceptanceRate:0:3,
+                        ', expected gain ',Decoder.ExpectedGain:0:3);
      end;
     end;
 

@@ -68,6 +68,7 @@ interface
 
 uses SysUtils,
      Classes,
+     SyncObjs,
      Math,
      PasLLM.Collections,
      PasMP,
@@ -140,17 +141,31 @@ type EPasLLMBackendGPU=class(Exception);
 
      TPasLLMGPUContextKernels=TPasLLMStringHashMap<TPasLLMGPUKernel>;
 
+     TPasLLMGPUShortRequest=record
+      Rows,BlockBytes:TPasLLMInt32;
+      Prompt:boolean;
+     end;
+
      // Owns compute kernels, device buffers and cached model weights.
      { TPasLLMGPUContext }
      TPasLLMGPUContext=class
       private
        fKernels:TPasLLMGPUContextKernels; // Compiled kernels by name and specialization
+       fShortKernels,fPromptKernels:TPasLLMGPUContextKernels;
+       fShortLock,fPromptLock,fQueueLock,fProjectionCompilerLock:TPasMPCriticalSection;
+       fRequests:array of TPasLLMGPUShortRequest;
+       fNextRequest:TPasLLMSizeInt;
+       fWorkAvailable,fWorkComplete:TEvent;
+       fWorker:TThread;
+       fVectorCompiler,fMatrixCompiler:TGUSLCompiler;
        fWeights:TPasLLMGPUContextWeights; // Device copies of model weights
        fCountWeights:TPasLLMInt32;
        fWeightIndices:TPasLLMGPUContextWeightIndices; // Index in fWeights by host pointer
        fExpertIndices:TPasLLMGPUContextWeightIndices; // Index in fWeights of a list of experts by its first expert
        fTables:TPasLLMGPUBuffer; // Levels of Q40NL and Q41NL
        fLock:TPasMPCriticalSection; // One execution at a time
+       function CachedProjection(const aRows,aBlockBytes:TPasLLMUInt32;const aPrompt,aCompile:boolean):TPasLLMGPUKernel;
+       procedure RunShortRequests;
        function ResolveModule(const aName:TPasLLMUTF8String;out aSource:TPasLLMUTF8String):boolean;
       protected
        fCompiler:TGUSLCompiler;
@@ -161,6 +176,8 @@ type EPasLLMBackendGPU=class(Exception);
        fMatMulRowsPerGroup:TPasLLMUInt32;
        fNormGroupSize:TPasLLMUInt32;
        fAttentionGroupSize:TPasLLMUInt32;
+       fPromptMatrixPositions:TPasLLMInt32; // Fewest positions for the prompt kernel of packed GGUF rows
+       fPromptMatrixBF16Positions:TPasLLMInt32; // Fewest positions for the prompt kernel of packed BF16 rows
        procedure InitializeTables;
        function AvailableDeviceMemoryBytes:TPasLLMUInt64; virtual;
        procedure ClearResources;
@@ -179,8 +196,14 @@ type EPasLLMBackendGPU=class(Exception);
        function CanCacheDeviceBuffer(const aBytes:TPasLLMUInt64):boolean;
        procedure WriteBuffer(const aBuffer:TPasLLMGPUBuffer;const aOffset:TPasLLMSizeInt;const aData:Pointer;const aSize:TPasLLMSizeInt); virtual; abstract;
        procedure ReadBuffer(const aBuffer:TPasLLMGPUBuffer;const aOffset:TPasLLMSizeInt;const aData:Pointer;const aSize:TPasLLMSizeInt); virtual; abstract;
-       // The kernel of a name with spec constants set by name, compiled on first use
-       function GetKernel(const aName:TPasLLMUTF8String;const aSpecNames:array of TPasLLMUTF8String;const aSpecValues:array of TPasLLMUInt32):TPasLLMGPUKernel;
+       // The named specialization. A lookup with aCompile=false returns nil for a cold pipeline.
+       function GetKernel(const aName:TPasLLMUTF8String;const aSpecNames:array of TPasLLMUTF8String;const aSpecValues:array of TPasLLMUInt32;
+                          const aCompile:boolean=true):TPasLLMGPUKernel;
+       function CompileKernel(const aName,aSource:TPasLLMUTF8String;const aTarget:TGUSLTarget):boolean;
+       function KernelCompiler(const aName,aSource:TPasLLMUTF8String;const aTarget:TGUSLTarget;const aError:ExceptClass):TGUSLCompiler;
+       function ShortKernel(const aPositions,aBlockBytes:TPasLLMInt32):TPasLLMGPUKernel;
+       procedure PrepareShortKernels(const aMaximumRows:TPasLLMInt32;const aBlockBytes:array of TPasLLMInt32;const aPromptTiles:boolean=false);
+       procedure WaitForShortKernels;
        // The device copy of read-only model data, uploaded on first use
        // A nonzero cache limit lets callers stream a weight when it would exceed the budget.
        function GetWeight(const aData:Pointer;const aSize:TPasLLMSizeInt;const aOwner:TObject;
@@ -195,6 +218,8 @@ type EPasLLMBackendGPU=class(Exception);
        property Capabilities:TGUSLCapabilities read fCapabilities;
        property DeviceMemoryBytes:TPasLLMUInt64 read fDeviceMemoryBytes;
        property MaximumStorageBufferRange:TPasLLMUInt64 read fMaximumStorageBufferRange;
+       property PromptMatrixPositions:TPasLLMInt32 read fPromptMatrixPositions;
+       property PromptMatrixBF16Positions:TPasLLMInt32 read fPromptMatrixBF16Positions;
      end;
 
      { TPasLLMGPULocation }
@@ -300,12 +325,33 @@ type EPasLLMBackendGPU=class(Exception);
 
 implementation
 
-uses PasLLM.Backend.CPU,
+uses {$if defined(darwin) or defined(macos)}PasLLM.Metal.API,{$ifend}
+     PasLLM.Backend.CPU,
      PasLLM.Kernels;
 
 // Maximum workgroups in a dispatch dimension.
 const MaximumGroups=65535;
       ArenaAlignment=256;
+
+type TPasLLMGPUPreparationThread=class(TThread)
+      private
+       fContext:TPasLLMGPUContext;
+      protected
+       procedure Execute; override;
+      public
+       constructor Create(const aContext:TPasLLMGPUContext); reintroduce;
+     end;
+
+constructor TPasLLMGPUPreparationThread.Create(const aContext:TPasLLMGPUContext);
+begin
+ inherited Create(true);
+ fContext:=aContext;
+end;
+
+procedure TPasLLMGPUPreparationThread.Execute;
+begin
+ fContext.RunShortRequests;
+end;
 
 
 // Groups of aSize needed for aCount items, at least one and at most what a dispatch allows
@@ -404,6 +450,14 @@ constructor TPasLLMGPUContext.Create;
 begin
  inherited Create;
  fKernels:=TPasLLMGPUContextKernels.Create(nil);
+ fShortKernels:=TPasLLMGPUContextKernels.Create(nil);
+ fPromptKernels:=TPasLLMGPUContextKernels.Create(nil);
+ fShortLock:=TPasMPCriticalSection.Create;
+ fPromptLock:=TPasMPCriticalSection.Create;
+ fQueueLock:=TPasMPCriticalSection.Create;
+ fProjectionCompilerLock:=TPasMPCriticalSection.Create;
+ fWorkAvailable:=TEvent.Create(nil,false,false,'');
+ fWorkComplete:=TEvent.Create(nil,true,true,'');
  fWeights:=nil;
  fCountWeights:=0;
  fWeightIndices:=TPasLLMGPUContextWeightIndices.Create(-1);
@@ -414,11 +468,21 @@ begin
  fCompiler.Version:=TGUSLSPIRVVersion.SPIRV13;
  fCompiler.ModuleSource:=ResolveModule;
  fCompiler.DebugNames:=false;
+ fPromptMatrixPositions:=8;
+ fPromptMatrixBF16Positions:=8;
 end;
 
 destructor TPasLLMGPUContext.Destroy;
 begin
  ClearResources;
+ FreeAndNil(fWorkComplete);
+ FreeAndNil(fWorkAvailable);
+ FreeAndNil(fQueueLock);
+ FreeAndNil(fShortLock);
+ FreeAndNil(fPromptLock);
+ FreeAndNil(fProjectionCompilerLock);
+ FreeAndNil(fVectorCompiler);
+ FreeAndNil(fMatrixCompiler);
  FreeAndNil(fCompiler);
  FreeAndNil(fLock);
  inherited Destroy;
@@ -429,6 +493,27 @@ procedure TPasLLMGPUContext.ClearResources;
 var Item:TPasLLMGPUKernel;
     Index:TPasLLMInt32;
 begin
+
+ // The concrete backend calls this before releasing its device. Unused requests may be discarded.
+ if assigned(fWorker) then begin
+  fWorker.Terminate;
+  fWorkAvailable.SetEvent;
+  fWorker.WaitFor;
+  FreeAndNil(fWorker);
+ end;
+
+ if assigned(fShortKernels) then begin
+  for Item in fShortKernels.Values do begin
+   Item.Free;
+  end;
+  FreeAndNil(fShortKernels);
+ end;
+ if assigned(fPromptKernels) then begin
+  for Item in fPromptKernels.Values do begin
+   Item.Free;
+  end;
+  FreeAndNil(fPromptKernels);
+ end;
 
  if assigned(fKernels) then begin
   for Item in fKernels.Values do begin
@@ -519,10 +604,23 @@ begin
 end;
 
 // Find or compile the compute kernel with its specialization values.
-function TPasLLMGPUContext.GetKernel(const aName:TPasLLMUTF8String;const aSpecNames:array of TPasLLMUTF8String;const aSpecValues:array of TPasLLMUInt32):TPasLLMGPUKernel;
+function TPasLLMGPUContext.GetKernel(const aName:TPasLLMUTF8String;const aSpecNames:array of TPasLLMUTF8String;const aSpecValues:array of TPasLLMUInt32;
+                                     const aCompile:boolean):TPasLLMGPUKernel;
 var Key:TPasLLMUTF8String;
     Index:TPasLLMInt32;
 begin
+
+ if (aName='ggufvector') and (length(aSpecNames)=2) and (length(aSpecValues)=2) and
+    (aSpecNames[0]='shortPositions') and (aSpecNames[1]='fixedBlockBytes') then begin
+  result:=CachedProjection(aSpecValues[0],aSpecValues[1],false,aCompile);
+  exit;
+ end;
+ if (aName='ggufmatrix') and (length(aSpecNames)=4) and (length(aSpecValues)=4) and
+    (aSpecNames[0]='blockBytes') and (aSpecNames[1]='tileRows') and (aSpecNames[2]='groupSize') and
+    (aSpecNames[3]='weightVectors') and (aSpecValues[2]=(aSpecValues[1]*16)) and (aSpecValues[3]=(aSpecValues[1]*33)) then begin
+  result:=CachedProjection(aSpecValues[1],aSpecValues[0],true,aCompile);
+  exit;
+ end;
 
  Key:=aName;
 
@@ -532,10 +630,214 @@ begin
 
  // Look up or compile the kernel for this specialization.
  if not fKernels.TryGet(Key,result) then begin
+  if not aCompile then begin
+   result:=nil;
+   exit;
+  end;
   result:=CreateKernel(aName,aSpecNames,aSpecValues);
   fKernels.Add(Key,result);
  end;
 
+end;
+
+function TPasLLMGPUContext.CompileKernel(const aName,aSource:TPasLLMUTF8String;const aTarget:TGUSLTarget):boolean;
+begin
+ fCompiler.Capabilities:=fCapabilities;
+ result:=fCompiler.Compile(aSource,aTarget);
+end;
+
+// The packed projections vary their driver specialization without changing the shader code or reflection.
+function TPasLLMGPUContext.KernelCompiler(const aName,aSource:TPasLLMUTF8String;const aTarget:TGUSLTarget;const aError:ExceptClass):TGUSLCompiler;
+var Cached:^TGUSLCompiler;
+begin
+
+ if aName='ggufvector' then begin
+  Cached:=@fVectorCompiler;
+ end else if aName='ggufmatrix' then begin
+  Cached:=@fMatrixCompiler;
+ end else begin
+  Cached:=nil;
+ end;
+
+ if assigned(Cached) then begin
+  fProjectionCompilerLock.Acquire;
+  try
+   if assigned(Cached^) then begin
+    result:=Cached^;
+    exit;
+   end;
+
+   result:=TGUSLCompiler.Create;
+   try
+    result.Version:=fCompiler.Version;
+    result.ModuleSource:=ResolveModule;
+    result.DebugNames:=false;
+    result.Capabilities:=fCapabilities;
+    if not result.Compile(aSource,aTarget) then begin
+     raise aError.CreateFmt('%s %s:%d:%d: %s',[aName,result.ErrorModule,result.ErrorLine,result.ErrorColumn,result.ErrorMessage]);
+    end;
+    Cached^:=result;
+   except
+    result.Free;
+    raise;
+   end;
+  finally
+   fProjectionCompilerLock.Release;
+  end;
+ end else begin
+  result:=fCompiler;
+  if not CompileKernel(aName,aSource,aTarget) then begin
+   raise aError.CreateFmt('%s %s:%d:%d: %s',[aName,result.ErrorModule,result.ErrorLine,result.ErrorColumn,result.ErrorMessage]);
+  end;
+ end;
+
+end;
+
+function TPasLLMGPUContext.CachedProjection(const aRows,aBlockBytes:TPasLLMUInt32;const aPrompt,aCompile:boolean):TPasLLMGPUKernel;
+var Key:TPasLLMUTF8String;
+    Cache:TPasLLMGPUContextKernels;
+    Guard:TPasMPCriticalSection;
+begin
+
+ if aPrompt then begin
+  Cache:=fPromptKernels;
+  Guard:=fPromptLock;
+ end else begin
+  Cache:=fShortKernels;
+  Guard:=fShortLock;
+ end;
+ Key:=TPasLLMUTF8String(IntToStr(aRows)+'/'+IntToStr(aBlockBytes));
+ Guard.Acquire;
+ try
+  if not Cache.TryGet(Key,result) then begin
+   if not aCompile then begin
+    result:=nil;
+    exit;
+   end;
+   if aPrompt then begin
+    result:=CreateKernel('ggufmatrix',['blockBytes','tileRows','groupSize','weightVectors'],[aBlockBytes,aRows,aRows*16,aRows*33]);
+   end else begin
+    result:=CreateKernel('ggufvector',['shortPositions','fixedBlockBytes'],[aRows,aBlockBytes]);
+   end;
+   try
+    Cache.Add(Key,result);
+   except
+    result.Free;
+    raise;
+   end;
+  end;
+ finally
+  Guard.Release;
+ end;
+
+end;
+
+function TPasLLMGPUContext.ShortKernel(const aPositions,aBlockBytes:TPasLLMInt32):TPasLLMGPUKernel;
+begin
+ result:=CachedProjection(aPositions,aBlockBytes,false,true);
+end;
+
+procedure TPasLLMGPUContext.PrepareShortKernels(const aMaximumRows:TPasLLMInt32;const aBlockBytes:array of TPasLLMInt32;const aPromptTiles:boolean);
+var Index,Rows,Count,Tile:TPasLLMSizeInt;
+begin
+
+ if (aMaximumRows<2) or (length(aBlockBytes)=0) then begin
+  exit;
+ end;
+
+ fQueueLock.Acquire;
+ try
+  if not assigned(fWorker) then begin
+   fWorker:=TPasLLMGPUPreparationThread.Create(self);
+   fWorker.Start;
+  end;
+
+  Count:=length(fRequests);
+  SetLength(fRequests,Count+(min(16,aMaximumRows)-1+(ord(aPromptTiles)*2))*length(aBlockBytes));
+
+  if aPromptTiles then begin
+   // The MTP cache can use packed prompt tiles of an encoding that the trunk only uses for single rows.
+   for Tile:=1 to 2 do begin
+    for Index:=0 to high(aBlockBytes) do begin
+     fRequests[Count].Rows:=Tile*8;
+     fRequests[Count].BlockBytes:=aBlockBytes[Index];
+     fRequests[Count].Prompt:=true;
+     inc(Count);
+    end;
+   end;
+  end;
+
+  for Rows:=2 to min(16,aMaximumRows) do begin
+   for Index:=0 to high(aBlockBytes) do begin
+    fRequests[Count].Rows:=Rows;
+    fRequests[Count].BlockBytes:=aBlockBytes[Index];
+    fRequests[Count].Prompt:=false;
+    inc(Count);
+   end;
+  end;
+
+  fWorkComplete.ResetEvent;
+  fWorkAvailable.SetEvent;
+ finally
+  fQueueLock.Release;
+ end;
+
+end;
+
+procedure TPasLLMGPUContext.RunShortRequests;
+var Request:TPasLLMGPUShortRequest;
+    HaveWork:boolean;
+{$if defined(darwin) or defined(macos)}
+    Pool:Pointer;
+{$ifend}
+begin
+
+ repeat
+  fQueueLock.Acquire;
+  try
+   if TPasLLMGPUPreparationThread(fWorker).Terminated then begin
+    exit;
+   end;
+   HaveWork:=fNextRequest<length(fRequests);
+   if HaveWork then begin
+    Request:=fRequests[fNextRequest];
+    inc(fNextRequest);
+   end else begin
+    fRequests:=nil;
+    fNextRequest:=0;
+    fWorkComplete.SetEvent;
+   end;
+  finally
+   fQueueLock.Release;
+  end;
+
+  if HaveWork then begin
+{$if defined(darwin) or defined(macos)}
+   Pool:=PasLLMMetalNewPool;
+   try
+{$ifend}
+    try
+     CachedProjection(Request.Rows,Request.BlockBytes,Request.Prompt,true);
+    except
+     // Optional preparation can fail. The first dispatch retries and reports the driver error to its caller.
+     on Exception do begin
+     end;
+    end;
+{$if defined(darwin) or defined(macos)}
+   finally
+    PasLLMMetalRelease(Pool);
+   end;
+{$ifend}
+  end else begin
+   fWorkAvailable.WaitFor(high(Cardinal));
+  end;
+ until false;
+
+end;
+
+procedure TPasLLMGPUContext.WaitForShortKernels;
+begin
+ fWorkComplete.WaitFor(high(Cardinal));
 end;
 
 // Backends with a driver budget can report how much of the heap is currently available.
@@ -1132,7 +1434,7 @@ var Kernel:TPasLLMGPUKernel;
     Column,Count,HeadDim,Heads,SlidingWindow,ChunkSize:TPasLLMSizeInt;
     Tiles,ColumnsPerDispatch:TPasLLMSizeInt;
     Row,RowBytes,RowsPerGroup:TPasLLMSizeInt;
-    WeightType:TPasLLMUInt32;
+    WeightType,BlockColumns,CacheWords:TPasLLMUInt32;
     Cooperative:Boolean;
 begin
 
@@ -1179,15 +1481,36 @@ begin
    B:=Output;
    WeightType:=MatMulWeightType(WeightTensor.DataType);
    Cooperative:=((((((aTensor.Operation=TPasLLMGraphOperation.MatMul) and (Source.DataType=TPasLLMTensorDataType.Q80)) and
-                (WeightType<=3)) and (aTensor.Counts[1]>=16)) and (aTensor.Counts[1]<=(MaximumGroups*16))) and
+                (WeightType<=3)) and (aTensor.Counts[1]>16)) and (aTensor.Counts[1]<=(MaximumGroups*16))) and
                 ((((W.Offset or A.Offset) or Source.Strides[1]) and 1)=0)) and
                 (([TGUSLCapability.CooperativeMatrix,TGUSLCapability.SIMDGroupMatrixHalf]*fContext.fCapabilities)<>[]);
+
+   BlockColumns:=1;
+   CacheWords:=1;
+   Kernel:=nil;
+
+   // Routed experts take one workgroup per column and group of rows. The columns of a block rarely share an expert, and
+   // a shared tile would run the experts of an output row one after another in a single workgroup.
+   if (((aTensor.Operation=TPasLLMGraphOperation.MatMul) and (aTensor.Counts[1]>=2)) and (aTensor.Counts[1]<=16)) and
+      (WeightTensor.Counts[0]>=32) then begin
+    BlockColumns:=aTensor.Counts[1];
+    if ((WeightType>3) or
+        ((((W.Offset or A.Offset) or Source.Strides[1]) and 1)<>0)) or
+       (not (TGUSLCapability.SubgroupShuffle in fContext.fCapabilities)) then begin
+     // Thirty-two groups of 32 FP32 weights plus one boundary word fit in this circular tile.
+     CacheWords:=2048;
+    end;
+   end;
+   if not Cooperative then begin
+    Kernel:=fContext.GetKernel('matmul',['weightType','activationType','experts','groupSize','blockColumns','cacheWords'],
+                               [WeightType,TPasLLMUInt32(ord(Source.DataType=TPasLLMTensorDataType.F8_E5M2)),
+                                TPasLLMUInt32(ord(aTensor.Operation=TPasLLMGraphOperation.MatMulExpert)),fContext.fMatMulGroupSize,
+                                BlockColumns,CacheWords]);
+   end;
 
    if aTensor.Operation=TPasLLMGraphOperation.MatMulExpert then begin
     SourceB:=aTensor.Sources[2];
     B:=Locate(SourceB);
-    Kernel:=fContext.GetKernel('matmul',['weightType','activationType','experts','groupSize'],
-                            [WeightType,TPasLLMUInt32(ord(Source.DataType=TPasLLMTensorDataType.F8_E5M2)),1,fContext.fMatMulGroupSize]);
     Kernel.SetUInt32(Data,'expertSlot',TPasLLMUInt32(aTensor.IntegerParameters[0]));
     Kernel.SetUInt32(Data,'selectionOffset',TPasLLMUInt32(B.Offset div SizeOf(TPasLLMFloat)));
     Kernel.SetUInt32(Data,'selectionStride1',TPasLLMUInt32(SourceB.Strides[1] div SizeOf(TPasLLMFloat)));
@@ -1199,9 +1522,6 @@ begin
     end else begin
      Kernel:=fContext.GetKernel('matmulcoop',['weightType'],[WeightType]);
     end;
-   end else begin
-    Kernel:=fContext.GetKernel('matmul',['weightType','activationType','experts','groupSize'],
-                            [WeightType,TPasLLMUInt32(ord(Source.DataType=TPasLLMTensorDataType.F8_E5M2)),0,fContext.fMatMulGroupSize]);
    end;
 
    Kernel.SetUInt32(Data,'countInputs',TPasLLMUInt32(WeightTensor.Counts[0]));
@@ -1214,6 +1534,8 @@ begin
 
    if Cooperative then begin
     RowsPerGroup:=16;
+   end else if CacheWords>1 then begin
+    RowsPerGroup:=1;
    end else begin
     RowsPerGroup:=fContext.fMatMulRowsPerGroup;
    end;
@@ -1233,7 +1555,7 @@ begin
                            GroupsFor(Count,RowsPerGroup),GroupsFor(aTensor.Counts[1],16),1);
     end else begin
      RecordDispatch(Kernel,[W.Buffer,W.Buffer,W.Buffer,W.Buffer,W.Buffer,A.Buffer,Output.Buffer,fContext.LookupTables,B.Buffer,A.Buffer],Data,
-                           GroupsFor(Count,RowsPerGroup),GroupsFor(aTensor.Counts[1],1),1);
+                           GroupsFor(Count,RowsPerGroup),GroupsFor(aTensor.Counts[1],BlockColumns),1);
     end;
 
     inc(Row,Count);

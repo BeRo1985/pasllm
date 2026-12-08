@@ -69,6 +69,10 @@ interface
 
 uses PasLLM.Types,PasLLM.Loader.GGUF;
 
+const PasLLMIQ3SGridBytes=512*SizeOf(TPasLLMUInt16);
+
+procedure PasLLMCopyIQ3SGrid(const aDestination:pointer);
+
 procedure PasLLMDequantizeImportance(const aType:TPasLLMGGMLType;const aSource:pointer;
                                      const aDestination:PPasLLMFloatArray;const aBlocks:TPasLLMSizeInt);
 
@@ -429,6 +433,12 @@ const IQ2XXSGrid:array[0..255] of TPasLLMUInt16=
       IQ2Levels:array[0..2] of TPasLLMUInt8=(8,25,43);
       IQ3XXSLevels:array[0..7] of TPasLLMUInt8=(4,12,20,28,36,44,52,62);
       IQ4Levels:array[0..15] of TPasLLMInt8=(-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113);
+
+// Device tiles use the same four packed level indices per entry as the host decoder.
+procedure PasLLMCopyIQ3SGrid(const aDestination:pointer);
+begin
+ Move(IQ3SGrid[0],aDestination^,SizeOf(IQ3SGrid));
+end;
 
 function ReadWord(const aData:PPasLLMUInt8Array;const aOffset:TPasLLMInt32):TPasLLMUInt16; inline;
 begin

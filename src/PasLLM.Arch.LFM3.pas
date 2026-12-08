@@ -124,7 +124,7 @@ type TPasLLMLFM3LayerKind=(Convolution,FullAttention,SlidingAttention);
        function DeviceLayers(const aFirst,aRoPE:TPasLLMInt32;var aHidden:TPasLLMFloatDynamicArray;
                              out aNextAttempt:TPasLLMInt32):TPasLLMInt32;
        function DevicePromptLayer(var aLayer:TPasLLMLFM3Layer;var aHidden:TPasLLMFloatDynamicArray;
-                                  const aPositions,aRoPE:TPasLLMInt32):boolean;
+                                  const aLayerIndex,aPositions,aRoPE:TPasLLMInt32):boolean;
        procedure Normalize(var aData:TPasLLMFloatDynamicArray;const aWeight:TPasLLMFloatDynamicArray);
        function NormalizedInput(const aLayer:TPasLLMLFM3Layer;const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
        function Convolve(var aLayer:TPasLLMLFM3Layer;const aInput:TPasLLMFloatDynamicArray;
@@ -136,6 +136,12 @@ type TPasLLMLFM3LayerKind=(Convolution,FullAttention,SlidingAttention);
        function Attend(var aLayer:TPasLLMLFM3Layer;const aInput:TPasLLMFloatDynamicArray;
                        const aRoPE:TPasLLMInt32;out aComplete:boolean):TPasLLMFloatDynamicArray;
        function ProjectFFN(const aLayer:TPasLLMLFM3Layer;const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+       function StatesAt(const aFirst,aLast,aPosition:TPasLLMInt32):TPasLLMLanguageStates;
+      protected
+       function LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates; override;
+       function OutputWeight:string; override;
+       procedure VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                            out aRows:TPasLLMFloatDynamicArrayDynamicArray); override;
       public
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
@@ -1456,14 +1462,14 @@ end;
 
 // The ring of every short convolution and the visible rows of every sliding attention ring, full attention keeps only
 // its key/value rows.
-function TPasLLMLFM3Decoder.MutableStates:TPasLLMLanguageStates;
+function TPasLLMLFM3Decoder.StatesAt(const aFirst,aLast,aPosition:TPasLLMInt32):TPasLLMLanguageStates;
 var Index,Count:TPasLLMInt32;
     Visible:TPasLLMSizeInt;
     Layer:PPasLLMLFM3Layer;
 begin
 
  Count:=0;
- for Index:=0 to length(fLayers)-1 do begin
+ for Index:=aFirst to aLast do begin
   case fLayers[Index].Kind of
    TPasLLMLFM3LayerKind.Convolution:begin
     inc(Count);
@@ -1479,8 +1485,8 @@ begin
  result:=nil;
  SetLength(result,Count);
  Count:=0;
- Visible:=(TPasLLMSizeInt(min(fPosition,fWindow))*fKVHeads)*fHeadWidth;
- for Index:=0 to length(fLayers)-1 do begin
+ Visible:=(TPasLLMSizeInt(min(aPosition,fWindow))*fKVHeads)*fHeadWidth;
+ for Index:=aFirst to aLast do begin
   Layer:=@fLayers[Index];
   case Layer^.Kind of
    TPasLLMLFM3LayerKind.Convolution:begin
@@ -1500,6 +1506,16 @@ begin
   end;
  end;
 
+end;
+
+function TPasLLMLFM3Decoder.LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates;
+begin
+ result:=StatesAt(aLayer,aLayer,fPosition);
+end;
+
+function TPasLLMLFM3Decoder.MutableStates:TPasLLMLanguageStates;
+begin
+ result:=StatesAt(0,length(fLayers)-1,fPosition);
 end;
 
 procedure TPasLLMLFM3Decoder.Truncate(const aPosition:TPasLLMInt32);
@@ -1586,7 +1602,7 @@ begin
 end;
 
 function TPasLLMLFM3Decoder.DevicePromptLayer(var aLayer:TPasLLMLFM3Layer;var aHidden:TPasLLMFloatDynamicArray;
-                                             const aPositions,aRoPE:TPasLLMInt32):boolean;
+                                             const aLayerIndex,aPositions,aRoPE:TPasLLMInt32):boolean;
 var GPU:TPasLLMBackendGPU;
     Context:TPasLLMGPUContext;
     Matrices:TPasLLMLFM3Matrices;
@@ -1685,6 +1701,9 @@ begin
                       ['width','taps','current','inputOffset','outputOffset'],
                       [fWidth,fKernel,(fPosition+Position) mod fKernel,Position*RawWidth,Position*fWidth],
                       min(65535,1+((fWidth-1) div 256)));
+     if Verifying and (Position<(aPositions-1)) then begin
+      CaptureVerifyStates(Position,aLayerIndex,StatesAt(aLayerIndex,aLayerIndex,(fPosition+Position)+1),true);
+     end;
     end;
    end else begin
     Matrices.Gate.RecordRows(GPU,Source,Raw,aPositions,Width,RawWidth,false);
@@ -1699,6 +1718,9 @@ begin
      end;
      RecordAttentionRow(self,GPU,Raw,Input,Queries,Keys,Values,Filtered,Rows,Slot,
                         length(aHidden)+(Position*(3*fHeadWidth)),Position*RawWidth,Position*Width,true);
+     if Verifying and (aLayer.Kind=TPasLLMLFM3LayerKind.SlidingAttention) and (Position<(aPositions-1)) then begin
+      CaptureVerifyStates(Position,aLayerIndex,StatesAt(aLayerIndex,aLayerIndex,(fPosition+Position)+1),true);
+     end;
     end;
    end;
    Matrices.Output.RecordRows(GPU,Filtered,Target,aPositions,0,fWidth);
@@ -1764,7 +1786,7 @@ var First,Positions,Index,Position,Column,Width,KVWidth,Rows,Slot:TPasLLMInt32;
 begin
 
  // Validate all input positions before updating either the convolution or the attention history.
- if (not fWeights.GGUF) or (aPosition<>fPosition) or (length(aTokens)<1) or (length(aTokens)>32) or
+ if (aPosition<>fPosition) or (length(aTokens)<1) or (length(aTokens)>32) or
     (length(aTokens)>(fContext-aPosition)) then begin
   raise EArgumentException.Create('Invalid LFM3 prompt block');
  end;
@@ -1778,7 +1800,7 @@ begin
  try
 
   // The first device visit admits packed matrices. Streaming placements keep their bounded token path.
-  if not Ready then begin
+  if (not Verifying) and (not Ready) then begin
    SingleStep;
    if not Ready then begin
     while First<length(aTokens) do begin
@@ -1787,7 +1809,7 @@ begin
    end;
   end;
   Positions:=length(aTokens)-First;
-  if Positions<=1 then begin
+  if (not Verifying) and (Positions<=1) then begin
    if Positions=1 then begin
     SingleStep;
    end;
@@ -1809,7 +1831,7 @@ begin
    if length(Layer^.OperatorNorm)=0 then begin
     LoadLayer(Layer^);
    end;
-   if DevicePromptLayer(Layer^,Hidden,Positions,aRoPE+First) then begin
+   if DevicePromptLayer(Layer^,Hidden,Index,Positions,aRoPE+First) then begin
     continue;
    end;
    Input:=NormalizedInput(Layer^,Hidden);
@@ -1817,7 +1839,7 @@ begin
    if Layer^.Kind=TPasLLMLFM3LayerKind.Convolution then begin
 
     // Apply the shared projection to all rows, then advance the ring in order.
-    Projected:=Project('shortconv.in_proj.weight',Input,fWidth,3*fWidth);
+    Projected:=Project(Name('conv.in_proj.weight','shortconv.in_proj.weight'),Input,fWidth,3*fWidth);
     fWeights.ReleaseState(Layer^.History,true);
     if not assigned(Layer^.History) then begin
      SetLength(Layer^.History,fWidth*fKernel);
@@ -1826,9 +1848,12 @@ begin
     for Position:=0 to Positions-1 do begin
      Query:=copy(Projected,(Position*3)*fWidth,3*fWidth);
      Row:=FilterRow(Layer^,Query,(fPosition+Position) mod fKernel);
+     if Verifying then begin
+      CaptureVerifyStates(Position,Index,StatesAt(Index,Index,(fPosition+Position)+1));
+     end;
      Move(Row[0],Branch[Position*fWidth],fWidth*SizeOf(TPasLLMFloat));
     end;
-    Branch:=Project('shortconv.out_proj.weight',Branch,fWidth,fWidth);
+    Branch:=Project(Name('conv.out_proj.weight','shortconv.out_proj.weight'),Branch,fWidth,fWidth);
     if fUseConvBias then begin
      for Position:=0 to Positions-1 do begin
       for Column:=0 to fWidth-1 do begin
@@ -1841,10 +1866,10 @@ begin
    end else begin
 
     // A row can see only the cache prefix already written, including across sliding-window wraparound.
-    Queries:=Project('attn_q.weight',Input,fWidth,Width);
-    Keys:=Project('attn_k.weight',Input,fWidth,KVWidth);
-    Values:=Project('attn_v.weight',Input,fWidth,KVWidth);
-    Gates:=Project('attn_gate.weight',Input,fWidth,fHeads);
+    Queries:=Project(Name('self_attn.q_proj.weight','attn_q.weight'),Input,fWidth,Width);
+    Keys:=Project(Name('self_attn.k_proj.weight','attn_k.weight'),Input,fWidth,KVWidth);
+    Values:=Project(Name('self_attn.v_proj.weight','attn_v.weight'),Input,fWidth,KVWidth);
+    Gates:=Project(Name('self_attn.gate_proj.weight','attn_gate.weight'),Input,fWidth,fHeads);
     fWeights.ReleaseState(Layer^.Keys,true);
     fWeights.ReleaseState(Layer^.Values,true);
     SetLength(Branch,CheckedCount(TPasLLMInt64(Positions)*Width));
@@ -1854,9 +1879,12 @@ begin
      Key:=copy(Keys,Position*KVWidth,KVWidth);
      Row:=AttentionRow(Layer^,Query,Key,copy(Values,Position*KVWidth,KVWidth),copy(Gates,Position*fHeads,fHeads),
                        (aRoPE+First)+Position,Rows,Slot);
+     if Verifying and (Layer^.Kind=TPasLLMLFM3LayerKind.SlidingAttention) then begin
+      CaptureVerifyStates(Position,Index,StatesAt(Index,Index,(fPosition+Position)+1));
+     end;
      Move(Row[0],Branch[Position*Width],Width*SizeOf(TPasLLMFloat));
     end;
-    Branch:=Project('attn_output.weight',Branch,Width,fWidth);
+    Branch:=Project(Name('self_attn.o_proj.weight','attn_output.weight'),Branch,Width,fWidth);
 
    end;
 
@@ -1867,19 +1895,24 @@ begin
    Add(Hidden,Branch);
    Input:=copy(Hidden);
    Normalize(Input,Layer^.FFNNorm);
-   Gates:=Project('ffn_gate.weight',Input,fWidth,0);
-   Up:=Project('ffn_up.weight',Input,fWidth,length(Gates) div Positions);
+   Gates:=Project(Name('feed_forward.w1.weight','ffn_gate.weight'),Input,fWidth,0);
+   Up:=Project(Name('feed_forward.w3.weight','ffn_up.weight'),Input,fWidth,length(Gates) div Positions);
    for Column:=0 to length(Gates)-1 do begin
     Value:=@Gates[Column];
     Value^:=(Value^*Sigmoid(Value^))*Up[Column];
    end;
-   Branch:=Project('ffn_down.weight',Gates,length(Gates) div Positions,fWidth);
+   Branch:=Project(Name('feed_forward.w2.weight','ffn_down.weight'),Gates,length(Gates) div Positions,fWidth);
    if fSandwich then begin
     Normalize(Branch,Layer^.PostFFNNorm);
    end;
    Add(Hidden,Branch);
   end;
 
+  if Verifying then begin
+   for Position:=0 to Positions-1 do begin
+    CaptureVerifyHidden(Position,copy(Hidden,Position*fWidth,fWidth));
+   end;
+  end;
   Normalize(Hidden,fFinalNorm);
   for Position:=0 to Positions-1 do begin
    aRows[First+Position]:=copy(Hidden,Position*fWidth,fWidth);
@@ -1890,6 +1923,17 @@ begin
   raise;
  end;
 
+end;
+
+procedure TPasLLMLFM3Decoder.VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                       out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+begin
+ StepBlock(aTokens,aPosition,aRoPE,aRows);
+end;
+
+function TPasLLMLFM3Decoder.OutputWeight:string;
+begin
+ result:=fOutput;
 end;
 
 function TPasLLMLFM3Decoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;

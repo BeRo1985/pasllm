@@ -104,6 +104,7 @@ function PasLLMMetalSupportsFamily(const aObject:Pointer;const aFamily:TPasLLMNa
 function PasLLMMetalMaxThreads(const aObject:Pointer):TPasLLMMetalSize;
 function PasLLMMetalMaxSharedMemory(const aObject:Pointer):TPasLLMNativeUInt;
 function PasLLMMetalRecommendedWorkingSet(const aObject:Pointer):TPasLLMUInt64;
+function PasLLMMetalMaxBufferLength(const aObject:Pointer):TPasLLMNativeUInt;
 function PasLLMMetalNewBuffer(const aObject:Pointer;const aLength:TPasLLMNativeUInt;const aOptions:TPasLLMNativeUInt):Pointer;
 function PasLLMMetalNewBufferNoCopy(const aObject:Pointer;const aBytes:Pointer;const aLength:TPasLLMNativeUInt;const aOptions:TPasLLMNativeUInt;const aDeallocator:Pointer):Pointer;
 function PasLLMMetalContents(const aObject:Pointer):Pointer;
@@ -178,6 +179,7 @@ type TPasLLMMetalMessageVoid=procedure(aObject,aSelector:Pointer); cdecl;
        MaxThreads,
        MaxSharedMemory,
        RecommendedWorkingSet,
+       MaxBufferLength,
        NewBuffer,
        NewBufferNoCopy,
        Contents,
@@ -221,6 +223,7 @@ const SelectorNames:array[TPasLLMMetalSelector] of PAnsiChar=
         'maxThreadsPerThreadgroup',
         'maxThreadgroupMemoryLength',
         'recommendedMaxWorkingSetSize',
+        'maxBufferLength',
         'newBufferWithLength:options:',
         'newBufferWithBytesNoCopy:length:options:deallocator:',
         'contents',
@@ -286,6 +289,11 @@ end;
 function PasLLMMetalRecommendedWorkingSet(const aObject:Pointer):TPasLLMUInt64;
 begin
  result:=TPasLLMMetalMessageUInt64(@objc_msgSend)(aObject,Selectors[TPasLLMMetalSelector.RecommendedWorkingSet]);
+end;
+
+function PasLLMMetalMaxBufferLength(const aObject:Pointer):TPasLLMNativeUInt;
+begin
+ result:=TPasLLMMetalMessageUInt(@objc_msgSend)(aObject,Selectors[TPasLLMMetalSelector.MaxBufferLength]);
 end;
 
 function PasLLMMetalNewBuffer(const aObject:Pointer;const aLength:TPasLLMNativeUInt;const aOptions:TPasLLMNativeUInt):Pointer;

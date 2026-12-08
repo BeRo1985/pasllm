@@ -77,6 +77,10 @@ type TPasLLMLanguageInput=record
 
      TPasLLMLanguageInputs=array of TPasLLMLanguageInput;
 
+     // Receives a row the session keeps: its position, token and rotary position, and the state that the multi-token
+     // prediction head of the model reads after it
+     TPasLLMLanguageSessionOnMTPRow=procedure(const aPosition,aToken,aRope:TPasLLMInt32;const aHidden:TPasLLMFloatDynamicArray) of object;
+
      TPasLLMLanguageSession=class
       private
        fFile:TPasLLMLanguageFile;
@@ -86,11 +90,19 @@ type TPasLLMLanguageInput=record
        fCount,fLimit,fWidth:integer;
        fPromptBlockSize:TPasLLMInt32;
        fHidden:TPasLLMFloatDynamicArray;
+       fVerifiedTokens:TPasLLMInt32DynamicArray;
+       fVerifiedRows:TPasLLMFloatDynamicArrayDynamicArray;
        fSnapshots:TList;
        fSnapshotLimit:TPasLLMInt32;
+       fOnMTPRow:TPasLLMLanguageSessionOnMTPRow;
+       function HasMTPState:boolean;
        procedure Apply(const aInput:TPasLLMLanguageInput);
        procedure AppendEmbedding(const aToken:TPasLLMInt32;const aValues:TPasLLMFloatDynamicArray;const aOffset:TPasLLMSizeInt);
        function NextRope:integer;
+       procedure RequireCommitted;
+       function GetVerifiedHidden(const aRow:TPasLLMInt32):TPasLLMFloatDynamicArray;
+       function GetVerifiedMTPHidden(const aRow:TPasLLMInt32):TPasLLMFloatDynamicArray;
+       function GetVerifiedRope(const aRow:TPasLLMInt32):TPasLLMInt32;
        procedure DropSnapshots(const aPosition:TPasLLMInt32);
        procedure SetSnapshotLimit(const aValue:TPasLLMInt32);
        function GetSnapshotCount:TPasLLMInt32;
@@ -108,6 +120,11 @@ type TPasLLMLanguageInput=record
        procedure Checkpoint(const aPinned:boolean);
        procedure Token(const aToken:integer);
        procedure TokenBlock(const aTokens:array of TPasLLMInt32;out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+       procedure VerifyBlock(const aTokens:array of TPasLLMInt32;out aLogits:TPasLLMFloatDynamicArrayDynamicArray);
+       procedure Commit(const aCount:TPasLLMInt32);
+       property VerifiedHidden[const aRow:TPasLLMInt32]:TPasLLMFloatDynamicArray read GetVerifiedHidden;
+       property VerifiedMTPHidden[const aRow:TPasLLMInt32]:TPasLLMFloatDynamicArray read GetVerifiedMTPHidden;
+       property VerifiedRope[const aRow:TPasLLMInt32]:TPasLLMInt32 read GetVerifiedRope;
        procedure Image(const aToken:integer;const aImage:TPasLLMLanguageImage);
        procedure Audio(const aToken:TPasLLMInt32;const aAudio:TPasLLMLanguageAudio);
        function Logits(const aHidden:TPasLLMFloatDynamicArray=nil):TPasLLMFloatDynamicArray;
@@ -120,6 +137,9 @@ type TPasLLMLanguageInput=record
        property SnapshotLimit:TPasLLMInt32 read fSnapshotLimit write SetSnapshotLimit;
        property SnapshotCount:TPasLLMInt32 read GetSnapshotCount;
        property SnapshotBytes:TPasLLMInt64 read GetSnapshotBytes;
+       // Called for every row the session keeps, by single steps, prompt blocks, replays and Commit, when the decoder
+       // has the state of a multi-token prediction head
+       property OnMTPRow:TPasLLMLanguageSessionOnMTPRow read fOnMTPRow write fOnMTPRow;
      end;
 
 implementation
@@ -153,6 +173,7 @@ begin
  fDecoder:=DecoderClass.Create(fWeights,fFile.Config);
  fSnapshots:=TList.Create;
  fSnapshotLimit:=2;
+ fOnMTPRow:=nil;
 
  // Bound the per-position residual banks held during a text prefill.
  if (fDecoder is TPasLLMMinistralDecoder) or (fDecoder is TPasLLMQwenHybridDecoder) or (fDecoder is TPasLLMGemma4Decoder) or
@@ -176,6 +197,9 @@ end;
 procedure TPasLLMLanguageSession.Reset;
 begin
 
+ fDecoder.ClearVerification;
+ fVerifiedTokens:=nil;
+ fVerifiedRows:=nil;
  DropSnapshots(-1);
  fDecoder.Reset;
  fInputs:=nil;
@@ -235,6 +259,7 @@ var Index,Newest,Victim:TPasLLMInt32;
     Snapshot:TPasLLMLanguageSnapshot;
 begin
 
+ RequireCommitted;
  if (fCount<=0) or (fDecoder.CachedPositions<>fCount) or (not NeedsCheckpoints) then begin
   exit;
  end;
@@ -284,6 +309,7 @@ var Index:TPasLLMInt32;
     Snapshot,Candidate:TPasLLMLanguageSnapshot;
 begin
 
+ RequireCommitted;
  if (aPosition<0) or (aPosition>fCount) then begin
   raise ERangeError.Create('Cannot rewind to an unevaluated position');
  end;
@@ -386,6 +412,7 @@ var Index:integer;
     Input:TPasLLMLanguageInput;
 begin
 
+ RequireCommitted;
  if aPosition<>fCount then begin
   if (aPosition<0) or (aPosition>fCount) then begin
    raise ERangeError.Create('Cannot seek to an unevaluated position');
@@ -410,6 +437,7 @@ end;
 procedure TPasLLMLanguageSession.Apply(const aInput:TPasLLMLanguageInput);
 begin
 
+ RequireCommitted;
  if fCount>=fLimit then begin
   raise ERangeError.Create('Language model context is full');
  end;
@@ -431,6 +459,20 @@ begin
  fInputs[fCount]:=aInput;
  inc(fCount);
 
+ // Qwen-Hybrid predicts from the normalized output, Flash-Next from all residual streams before the last mixer.
+ if assigned(fOnMTPRow) and HasMTPState then begin
+  if fDecoder is TPasLLMQwenFlashDecoder then begin
+   fOnMTPRow(fCount-1,aInput.Token,aInput.Rope[0],TPasLLMQwenFlashDecoder(fDecoder).Residual);
+  end else begin
+   fOnMTPRow(fCount-1,aInput.Token,aInput.Rope[0],fHidden);
+  end;
+ end;
+
+end;
+
+function TPasLLMLanguageSession.HasMTPState:boolean;
+begin
+ result:=(fDecoder is TPasLLMQwenHybridDecoder) or (fDecoder is TPasLLMQwenFlashDecoder);
 end;
 
 procedure TPasLLMLanguageSession.Token(const aToken:integer);
@@ -455,6 +497,7 @@ var Index,Axis,Next,Count:TPasLLMInt32;
 begin
 
  // Reserve the entire block before advancing any recurrent state.
+ RequireCommitted;
  Count:=length(aTokens);
  if (Count<2) or (Count>fPromptBlockSize) or (Count>(fLimit-fCount)) then begin
   raise ERangeError.Create('Invalid language prompt block size');
@@ -505,6 +548,143 @@ begin
   raise;
  end;
 
+ // Only Qwen-Hybrid among the decoders with a prediction head computes prompt blocks; its rows are the head's input.
+ if assigned(fOnMTPRow) and (fDecoder is TPasLLMQwenHybridDecoder) then begin
+  for Index:=0 to Count-1 do begin
+   Entry:=fInputs[(fCount-Count)+Index];
+   fOnMTPRow((fCount-Count)+Index,Entry.Token,Entry.Rope[0],aRows[Index]);
+  end;
+ end;
+
+end;
+
+procedure TPasLLMLanguageSession.RequireCommitted;
+begin
+ if length(fVerifiedTokens)>0 then begin
+  raise EInvalidOperation.Create('Commit the pending verification block first');
+ end;
+end;
+
+function TPasLLMLanguageSession.GetVerifiedHidden(const aRow:TPasLLMInt32):TPasLLMFloatDynamicArray;
+begin
+ result:=fDecoder.VerifiedHidden(aRow);
+end;
+
+function TPasLLMLanguageSession.GetVerifiedRope(const aRow:TPasLLMInt32):TPasLLMInt32;
+begin
+
+ if (aRow<0) or (aRow>=length(fVerifiedRows)) then begin
+  raise ERangeError.Create('No verified rotary position at this row');
+ end;
+ result:=NextRope+aRow;
+
+end;
+
+function TPasLLMLanguageSession.GetVerifiedMTPHidden(const aRow:TPasLLMInt32):TPasLLMFloatDynamicArray;
+begin
+
+ if (aRow<0) or (aRow>=length(fVerifiedRows)) then begin
+  raise ERangeError.Create('No verified MTP state at this row');
+ end;
+
+ if fDecoder is TPasLLMQwenHybridDecoder then begin
+  result:=fVerifiedRows[aRow];
+ end else if fDecoder is TPasLLMQwenFlashDecoder then begin
+  result:=fDecoder.VerifiedHidden(aRow);
+ end else begin
+  raise EInvalidOperation.Create('No MTP prediction head for this decoder');
+ end;
+
+end;
+
+procedure TPasLLMLanguageSession.VerifyBlock(const aTokens:array of TPasLLMInt32;out aLogits:TPasLLMFloatDynamicArrayDynamicArray);
+var Row,Rows,Next:TPasLLMInt32;
+begin
+
+ RequireCommitted;
+ Rows:=length(aTokens);
+ Next:=NextRope;
+ if (Rows<1) or (Rows>PasLLMVerifyBlockLimit) or (Rows>fLimit-fCount) or (Next>high(TPasLLMInt32)-Rows) then begin
+  raise ERangeError.Create('Invalid language verification block size');
+ end;
+
+ // Reserve the journal before the decoder changes. Only Commit publishes its accepted entries.
+ if length(fInputs)<fCount+Rows then begin
+  SetLength(fInputs,min(TPasLLMInt64(fLimit),(TPasLLMInt64(fCount)*2)+Rows));
+ end;
+ SetLength(fVerifiedTokens,Rows);
+ Move(aTokens[0],fVerifiedTokens[0],Rows*SizeOf(TPasLLMInt32));
+
+ try
+  fDecoder.BeginVerification(aTokens,fCount,Next,fVerifiedRows);
+  for Row:=0 to Rows-1 do begin
+   if length(fVerifiedRows[Row])<>fWidth then begin
+    raise EReadError.Create('Decoder returned an invalid speculative hidden width');
+   end;
+  end;
+  aLogits:=fDecoder.LogitsRows(fVerifiedRows);
+ except
+  // A layer or output projection may have failed after modifying a device state.
+  Reset;
+  raise;
+ end;
+
+end;
+
+procedure TPasLLMLanguageSession.Commit(const aCount:TPasLLMInt32);
+var Row,Axis,Next,First:TPasLLMInt32;
+    Entry:TPasLLMLanguageInput;
+    Predicted:TPasLLMFloatDynamicArrayDynamicArray;
+begin
+
+ if (length(fVerifiedTokens)=0) or (aCount<0) or (aCount>length(fVerifiedTokens)) then begin
+  raise ERangeError.Create('Invalid number of accepted language tokens');
+ end;
+ Next:=NextRope;
+
+ // The prediction head's states of the kept rows vanish with the verification.
+ Predicted:=nil;
+ if assigned(fOnMTPRow) and HasMTPState then begin
+  SetLength(Predicted,aCount);
+  for Row:=0 to aCount-1 do begin
+   Predicted[Row]:=GetVerifiedMTPHidden(Row);
+  end;
+ end;
+
+ try
+  fDecoder.FinishVerification(aCount);
+ except
+  Reset;
+  raise;
+ end;
+
+ // Match Token's rotary coordinates, including when the preceding input was an image.
+ Entry:=Default(TPasLLMLanguageInput);
+ for Row:=0 to aCount-1 do begin
+
+  Entry.Token:=fVerifiedTokens[Row];
+  for Axis:=0 to length(Entry.Rope)-1 do begin
+   Entry.Rope[Axis]:=Next;
+  end;
+  inc(Next);
+  Entry.Next:=Next;
+  fInputs[fCount+Row]:=Entry;
+
+ end;
+
+ First:=fCount;
+ if aCount>0 then begin
+  fHidden:=fVerifiedRows[aCount-1];
+  inc(fCount,aCount);
+ end;
+ fVerifiedTokens:=nil;
+ fVerifiedRows:=nil;
+
+ for Row:=0 to length(Predicted)-1 do begin
+  Entry:=fInputs[First+Row];
+  fOnMTPRow(First+Row,Entry.Token,Entry.Rope[0],Predicted[Row]);
+ end;
+
 end;
 
 procedure TPasLLMLanguageSession.Image(const aToken:integer;const aImage:TPasLLMLanguageImage);
@@ -514,6 +694,7 @@ var Grid:TPasLLMLanguageImageTokens;
     Start,Position,Row,Column:integer;
 begin
 
+ RequireCommitted;
  Grid:=fDecoder.EncodeImage(aImage);
  Cells:=Int64(Grid.Width)*Grid.Height;
  Positions:=Cells;
@@ -599,6 +780,7 @@ var Values:TPasLLMFloatDynamicArray;
     Offset:TPasLLMSizeInt;
 begin
 
+ RequireCommitted;
  Values:=fDecoder.EncodeAudio(aAudio);
  if (length(Values)=0) or ((length(Values) mod fWidth)<>0) or
     (((length(Values) div fWidth)+2)>(fLimit-fCount)) then begin

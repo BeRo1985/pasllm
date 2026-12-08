@@ -195,6 +195,7 @@ constructor TPasLLMMetalKernel.Create(const aContext:TPasLLMMetalContext;const a
 var Source:TPasLLMUTF8String;
     Options,Constants,LibraryObject,Entry,Error:Pointer;
     Reflection:TGUSLReflection;
+    Compiler:TGUSLCompiler;
 begin
 
  inherited Create(aName);
@@ -203,14 +204,9 @@ begin
   raise EPasLLMBackendMetal.Create(('Unknown Metal kernel "'+aName)+'"');
  end;
 
- aContext.Compiler.Capabilities:=aContext.Capabilities;
-
- if not aContext.Compiler.Compile(Source,TGUSLTarget.Metal) then begin
-  raise EPasLLMBackendMetal.Create((((((('Kernel "'+aName)+'" ')+aContext.Compiler.ErrorModule)+' ')+IntToStr(aContext.Compiler.ErrorLine))+': ')+aContext.Compiler.ErrorMessage);
- end;
-
  // Read the checked shader layout to construct the Metal pipeline.
- Reflection:=aContext.Compiler.Reflection;
+ Compiler:=aContext.KernelCompiler(aName,Source,TGUSLTarget.Metal,EPasLLMBackendMetal);
+ Reflection:=Compiler.Reflection;
  SetLayout(Reflection);
 
  // Keep only the specialized pipeline once the library and entry point have compiled.
@@ -222,7 +218,7 @@ begin
  try
 
   Specialize(Reflection,Constants,aNames,aValues);
-  LibraryObject:=PasLLMMetalNewLibrary(aContext.fDevice,aContext.Compiler.MSL,Options,Error);
+  LibraryObject:=PasLLMMetalNewLibrary(aContext.fDevice,Compiler.MSL,Options,Error);
 
   if not assigned(LibraryObject) then begin
    raise EPasLLMBackendMetal.Create((aName+' library: ')+PasLLMMetalErrorText(Error));
@@ -393,6 +389,9 @@ begin
 
   fDeviceName:=PasLLMMetalDeviceName(fDevice);
   fDeviceMemoryBytes:=PasLLMMetalRecommendedWorkingSet(fDevice);
+
+  // A buffer argument spans its whole buffer; the kernels address it with 32-bit indices as on Vulkan.
+  fMaximumStorageBufferRange:=Min(TPasLLMUInt64(PasLLMMetalMaxBufferLength(fDevice)),TPasLLMUInt64(high(TPasLLMUInt32)));
   fQueue:=PasLLMMetalNewQueue(fDevice);
 
   if not assigned(fQueue) then begin
@@ -409,6 +408,12 @@ begin
   fMatMulGroupSize:=32*fMatMulRowsPerGroup;
   fNormGroupSize:=128;
   fAttentionGroupSize:=128;
+
+  // On Apple GPUs the short-block projection stays faster than the prompt kernel up to its 16 positions, and BF16 rows
+  // of one position per workgroup stay faster up to 19 positions.
+  fPromptMatrixPositions:=17;
+  fPromptMatrixBF16Positions:=20;
+
   InitializeTables;
 
  finally

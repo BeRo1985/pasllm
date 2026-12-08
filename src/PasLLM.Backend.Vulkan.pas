@@ -247,6 +247,8 @@ constructor TPasLLMVulkanKernel.Create(const aContext:TPasLLMVulkanContext;const
 var Source:TPasLLMUTF8String;
     Index,SpecIndex:TPasLLMInt32;
     Reflection:TGUSLReflection;
+    Compiler:TGUSLCompiler;
+    Cache:TPasLLMVulkanPipelineCache;
 begin
 
  inherited Create(aName);
@@ -261,16 +263,11 @@ begin
   raise EPasLLMBackendVulkan.Create(('Unknown kernel "'+aName)+'"');
  end;
 
- fContext.Compiler.Capabilities:=fContext.Capabilities;
-
- if not fContext.Compiler.Compile(Source) then begin
-  raise EPasLLMBackendVulkan.Create((((((((('Kernel "'+aName)+'" ')+fContext.Compiler.ErrorModule)+' ')+IntToStr(fContext.Compiler.ErrorLine))+':')+IntToStr(fContext.Compiler.ErrorColumn))+': ')+fContext.Compiler.ErrorMessage);
- end;
-
- Reflection:=fContext.Compiler.Reflection;
+ Compiler:=fContext.KernelCompiler(aName,Source,TGUSLTarget.SPIRV,EPasLLMBackendVulkan);
+ Reflection:=Compiler.Reflection;
  SetLayout(Reflection);
 
- fShaderModule:=TPasLLMVulkanShaderModule.Create(fContext.fDevice,fContext.Compiler.Words);
+ fShaderModule:=TPasLLMVulkanShaderModule.Create(fContext.fDevice,Compiler.Words);
  fDescriptorSetLayout:=TPasLLMVulkanDescriptorSetLayout.Create(fContext.fDevice,TVkDescriptorSetLayoutCreateFlags(VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT));
 
  for Index:=0 to fCountBindings-1 do begin
@@ -305,7 +302,12 @@ begin
 
  end;
 
- fPipeline:=TPasLLMVulkanComputePipeline.Create(fContext.fDevice,fContext.fPipelineCache,0,fStage,fPipelineLayout);
+ // Short kernels may be built while the recording thread uses its externally synchronized Vulkan pipeline cache.
+ Cache:=fContext.fPipelineCache;
+ if (aName='ggufmatrix') or ((aName='ggufvector') and (length(aSpecNames)>0) and (aSpecNames[0]='shortPositions')) then begin
+  Cache:=nil;
+ end;
+ fPipeline:=TPasLLMVulkanComputePipeline.Create(fContext.fDevice,Cache,0,fStage,fPipelineLayout);
 
 end;
 

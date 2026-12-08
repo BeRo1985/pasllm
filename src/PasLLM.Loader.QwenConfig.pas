@@ -198,6 +198,7 @@ var Prefix,Key:string;
 begin
 
  Prefix:=aGGUF.GetString('general.architecture')+'.';
+ TextField('nextn_predict_layers','mtp_num_hidden_layers');
  TextField('ssm.conv_kernel','linear_conv_kernel_dim');
  TextField('ssm.state_size','linear_key_head_dim');
  TextField('ssm.group_count','linear_num_key_heads');
@@ -285,6 +286,11 @@ begin
    end;
    if Compression>0 then begin
     aText.Add('indexer_compress_ratio',IntegerItem(Compression));
+   end;
+
+   // The appended prediction layer can compress a different number of rows than the trunk.
+   if (aGGUF.GetInteger(Prefix+'nextn_predict_layers')=1) and (Ratios.Count>Layers) then begin
+    aText.Add('mtp_indexer_compress_ratio',IntegerItem(Ratios.IntegerItems[Layers]));
    end;
   end;
 

@@ -87,6 +87,7 @@ type TPasLLMLanguageFile=class
        class function Open(const aPath:string;const aProjector:string=''):TPasLLMLanguageFile; static;
        destructor Destroy; override;
        function NewWeights:TPasLLMLanguageWeights;
+       procedure PrepareVerification(const aWeights:TPasLLMLanguageWeights;const aMaximumRows:TPasLLMInt32);
        property Config:TPasJSONItemObject read fConfig;
        property Architecture:string read fArchitecture;
        property Directory:string read fDirectory;
@@ -100,7 +101,11 @@ function PasLLMIsQwen4(const aArchitecture:string):boolean;
 implementation
 
 uses Math,PasLLM.Loader.QwenLayout,PasLLM.Loader.QwenConfig,PasLLM.Loader.InklingConfig,PasLLM.Loader.LFM3Config,
-     PasLLM.Loader.Ministral,PasLLM.Loader.Gemma4Config;
+     PasLLM.Loader.Ministral,PasLLM.Loader.Gemma4Config,PasLLM.Backend.GPU;
+
+const PackedVectorTypes=[TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q5_K,TPasLLMGGMLType.Q6_K,TPasLLMGGMLType.Q8_0,
+                         TPasLLMGGMLType.NVFP4,TPasLLMGGMLType.BF16,TPasLLMGGMLType.IQ4_XS,TPasLLMGGMLType.Q3_K,
+                         TPasLLMGGMLType.IQ3_S,TPasLLMGGMLType.F32];
 
 type TFileWeights=class(TPasLLMLanguageWeights)
       private
@@ -128,6 +133,45 @@ type TFileWeights=class(TPasLLMLanguageWeights)
        function Slice(const aName:string;const aFirst,aCount:TPasLLMInt64):TPasLLMFloatDynamicArray; override;
        function ReadInt64(const aName:string):TPasLLMSafeTensorsShape; override;
      end;
+
+procedure TPasLLMLanguageFile.PrepareVerification(const aWeights:TPasLLMLanguageWeights;const aMaximumRows:TPasLLMInt32);
+var Shard,Index,Count:TPasLLMInt32;
+    BlockBytes:TPasLLMInt32DynamicArray;
+    Prepared:set of TPasLLMGGMLType;
+    Tensor:TPasLLMGGUFTensor;
+    Device:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+begin
+
+ // The specialization depends only on the block length and encoding. Read tensor descriptors across all shards.
+ Prepared:=[];
+ BlockBytes:=nil;
+ Context:=nil;
+ for Shard:=0 to high(fShards) do begin
+  for Index:=0 to fShards[Shard].Count-1 do begin
+   Tensor:=fShards[Shard][Index];
+   if (Tensor.CountDimensions<2) or (not (Tensor.GGMLType in PackedVectorTypes)) or (Tensor.GGMLType in Prepared) then begin
+    continue;
+   end;
+   Device:=aWeights.DeviceForLayer(string(Tensor.Name));
+   if not assigned(Device) then begin
+    continue;
+   end;
+
+   Count:=length(BlockBytes);
+   SetLength(BlockBytes,Count+1);
+   BlockBytes[Count]:=TPasLLMGGUF.GGMLTypeSize(Tensor.GGMLType);
+   Context:=Device.GPUContext;
+   include(Prepared,Tensor.GGMLType);
+
+  end;
+ end;
+
+ if assigned(Context) then begin
+  Context.PrepareShortKernels(aMaximumRows,BlockBytes,true);
+ end;
+
+end;
 
 function ReadObject(const aPath:string):TPasJSONItemObject;
 var Stream:TFileStream;
@@ -627,9 +671,7 @@ begin
  Width:=length(aInput);
  if (not assigned(Matrix.Tensor)) or (length(Matrix.Dims)<>(2+ord(aExpert>=0))) or
     (Matrix.Transform<>TPasLLMGGUFTransform.Identity) or
-    (not (Matrix.Tensor.GGMLType in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q5_K,TPasLLMGGMLType.Q6_K,
-                                     TPasLLMGGMLType.Q8_0,TPasLLMGGMLType.NVFP4,TPasLLMGGMLType.BF16,
-                                     TPasLLMGGMLType.IQ4_XS])) then begin
+    (not (Matrix.Tensor.GGMLType in PackedVectorTypes)) then begin
   exit;
  end;
 
@@ -699,8 +741,7 @@ begin
 
 end;
 
-// The rows of a prompt block through the matrix in physical GGUF order on the host, with the same permutation of each
-// input or output row as a single vector.
+// The same physical GGUF matrix serves every position. Reorder activations using the scalar decoder's head layout.
 function TFileWeights.TryPackedRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aRows:TPasLLMInt32;
                                     out aOutput:TPasLLMFloatDynamicArray):boolean;
 var Matrix:TPasLLMGGUFLayout;
@@ -708,7 +749,7 @@ var Matrix:TPasLLMGGUFLayout;
     Index,Physical,Span:TPasLLMInt64;
     Positions,Position:TPasLLMInt32;
     Base:TPasLLMSizeInt;
-    PermuteInput,PermuteOutput:boolean;
+    PermuteInput,PermuteOutput,OnDevice:boolean;
 begin
 
  result:=false;
@@ -738,6 +779,12 @@ begin
  end;
 
  // Each input row enters in the physical order of the matrix columns.
+ OnDevice:=assigned(DeviceForLayer(aName));
+ if OnDevice and (not (PermuteInput or PermuteOutput)) then begin
+  // The contiguous device projection has already been attempted.
+  exit;
+ end;
+
  Positions:=length(aInput) div aWidth;
  if PermuteInput then begin
   SetLength(Input,length(aInput));
@@ -754,7 +801,11 @@ begin
   Input:=aInput;
  end;
 
- if not TryHostRows(Matrix.Tensor,fFile.fLock,Input,aWidth,aRows,Matrix.Base,0.0,Output) then begin
+ if OnDevice then begin
+  if not TryDeviceRows(aName,Input,aWidth,aRows,Output,true) then begin
+   exit;
+  end;
+ end else if not TryHostRows(Matrix.Tensor,fFile.fLock,Input,aWidth,aRows,Matrix.Base,0.0,Output) then begin
   exit;
  end;
 

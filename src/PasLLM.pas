@@ -95,6 +95,9 @@ uses {$ifdef Unix}
      PasLLM.Loader.Language,
      PasLLM.Language.Session,
      PasLLM.Language.Tokenizer,
+     PasLLM.Speculative,
+     PasLLM.Speculative.MTP,
+     PasLLM.Language.Speculative,
 {$ifdef UseMCP}
      RNL,
 {$endif}
@@ -310,6 +313,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
       private
        fState:TPasLLMUInt64;
        fIncrement:TPasLLMUInt64;
+       class function SplitMix64(var aState:TPasLLMUInt64):TPasLLMUInt64; static;
       public
        procedure Init(const aSeed:TPasLLMUInt64=0);
        function Get32:TPasLLMUInt32; {$ifdef caninline}inline;{$endif}
@@ -930,21 +934,39 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        fProbIndex:TPasLLMSamplerProbIndexDynamicArray; // The probability index for sampling
        fTemperature:TPasLLMFloat; // The temperature for sampling, 0.0 = greedy deterministic. 1.0 = original. don't set higher
        fTopP:TPasLLMFloat; // The top-p value for nucleus sampling, 1.0 = off. 0.9 works well, but slower
+       fTopK:TPasLLMInt32; // The number of most likely tokens kept before top-p, 0 = off
+       fMinP:TPasLLMFloat; // The least probability relative to the most likely token, 0.0 = off
+       fDistribution:TPasLLMSamplerDistribution; // The distribution of the last sampling
        procedure SetTemperature(const aValue:TPasLLMFloat);
        procedure SetTopP(const aValue:TPasLLMFloat);
+       procedure SetTopK(const aValue:TPasLLMInt32);
+       procedure SetMinP(const aValue:TPasLLMFloat);
+       procedure PrepareLogits(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32);
        function SampleWithLoopPenalty(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32):TPasLLMInt32;
        class function SampleArgMax(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt):TPasLLMInt32; static; // Sample the index with the highest probability
-       class function SampleMulti(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;const aCoin:TPasLLMFloat):TPasLLMInt32; static; // Sample the index based on the probabilities and a coin flip
        class function Compare(const aA,aB:TPasLLMSamplerProbIndex):TPasLLMInt32; static; // Compare function for sorting the probability index
+       class function CompareRank(const aA,aB:TPasLLMSamplerProbIndex):TPasLLMInt32; static; // Compare function for sorting, equal probabilities by index
        class function ParallelCompare(const aA,aB:Pointer):TPasMPInt32; static; // Compare function for sorting the probability index
-       function SampleTopP(const aProbabilities:PPasLLMFloatArray;const aTopP:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray;const aCoin:TPasLLMFloat):TPasLLMInt32; // Sample the index based on the probabilities and a coin flip
+       function SortCandidates(const aProbabilities:PPasLLMFloatArray;const aCutoff:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+       function SelectTopK(const aProbabilities:PPasLLMFloatArray;const aTopK:TPasLLMInt32;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+       function GatherCandidates(const aProbabilities:PPasLLMFloatArray;const aThreshold:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+       function SelectNucleus(const aProbabilities:PPasLLMFloatArray;const aCutoff:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+       function SelectTopKCandidates(const aProbabilities:PPasLLMFloatArray;const aTopK:TPasLLMInt32;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+       procedure Truncate(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;const aDistribution:TPasLLMSamplerDistribution);
        class function SampleProbability(const aProbabilities:PPasLLMFloatArray;const aIndex,aCount:TPasLLMSizeInt):TPasLLMFloat; static;
       public
        constructor Create(const aModelInferenceInstance:TPasLLMModelInferenceInstance); reintroduce; // Create the sampler with the given PasLLM instance
        destructor Destroy; override; // Free the allocated memory
        function Sample(const aLogits:PPasLLMFloatArray):TPasLLMInt32; // Sample the index based on the probabilities
+       // The distribution Sample draws from, after the logit mask and the penalty aPenalty on the token aToken (-1 for
+       // none); the logits change on the way
+       procedure Distribution(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32;const aDistribution:TPasLLMSamplerDistribution);
+       // A token from aDistribution with a coin from the random numbers of the instance, none for a point mass
+       function Draw(const aDistribution:TPasLLMSamplerDistribution):TPasLLMInt32;
        property Temperature:TPasLLMFloat read fTemperature write SetTemperature;
        property TopP:TPasLLMFloat read fTopP write SetTopP;
+       property TopK:TPasLLMInt32 read fTopK write SetTopK;
+       property MinP:TPasLLMFloat read fMinP write SetMinP;
      end;
 
      // Callback for input processing, returns the processed prompt string
@@ -1078,6 +1100,32 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
       HiddenDim:TPasLLMInt32; // Hidden dimension for the model
      end;
      PPasLLMModelInferenceInstanceParallelHBHB2Data=^TPasLLMModelInferenceInstanceParallelHBHB2Data;
+
+     { TPasLLMClassicSpeculativeTarget }
+
+     // The forward passes of an inference instance without a language session as a target of speculative decoding.
+     // Verify computes a block with the logits of every row; Commit moves the position past the kept rows, and the
+     // next pass overwrites the key/value rows of the dropped ones, which no later position reads before that.
+     TPasLLMClassicSpeculativeTarget=class(TPasLLMSpeculativeTarget)
+      private
+       fInstance:TPasLLMModelInferenceInstance;
+       fPosition:TPasLLMInt32;
+       fPending:TPasLLMInt32;
+      public
+       constructor Create(const aInstance:TPasLLMModelInferenceInstance); reintroduce;
+       destructor Destroy; override;
+       function VocabularySize:TPasLLMInt32; override;
+       function Position:TPasLLMInt32; override;
+       function MaximumBlock:TPasLLMInt32; override;
+       function Verify(const aTokens:array of TPasLLMInt32):PPasLLMFloatArray; override;
+       procedure Commit(const aCount:TPasLLMInt32); override;
+       procedure Prefill(const aTokens:array of TPasLLMInt32); override;
+       function Rewind(const aPosition:TPasLLMInt32):Boolean; override;
+       // Continues at aPosition, the key/value cache holds the tokens before it
+       procedure Seek(const aPosition:TPasLLMInt32);
+      public
+       property Instance:TPasLLMModelInferenceInstance read fInstance;
+     end;
 
      { TPasLLMModelInferenceInstance }
      TPasLLMModelInferenceInstance=class
@@ -1352,6 +1400,8 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               fCountPlaybackPromptTokens:TPasLLMSizeInt; // Count of playback tokens
               fPlaybackPromptTokenIndex:TPasLLMInt32; // Index for playback tokens
               fPromptIndex:TPasLLMInt32;
+              fSpeculativeRestart:Boolean; // The next speculative round starts an answer
+              fSpeculativeTokenTime:TPasLLMUInt64; // Time of the token processing within the current speculative round
               fCheckpointPosition:TPasLLMInt32; // End of the history before the generation prompt, -1 when kept or unused
               fCheckpointPinned:Boolean; // The prompt answers a user request rather than tool replies
               fNextToken:TPasLLMInt32; // Next token to be processed
@@ -1423,6 +1473,23 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               procedure AddToolResultMessage(const aToolResult:TToolResult); // Add tool result as message
               procedure PrepareSessionContinuation(const aDeferPlayback:boolean=false);
               procedure ProcessPromptTokens(const aTool:boolean);
+              procedure NextTokenDistribution(const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+              procedure SampleNextToken(const aLogits:PPasLLMFloatArray);
+              procedure ProcessGeneratedToken(const aToken:TPasLLMInt32);
+              procedure GenerateSpeculatively(const aDecoder:TPasLLMSpeculativeDecoder);
+              procedure SpeculativeDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+              function SpeculativeContinue(const aSender:TPasLLMSpeculativeDecoder):Boolean;
+              function SpeculativeToken(const aSender:TPasLLMSpeculativeDecoder;const aToken:TPasLLMInt32):Boolean;
+              function GetSpeculativeMode:TPasLLMSpeculativeMode;
+              procedure SetSpeculativeMode(const aValue:TPasLLMSpeculativeMode);
+              function GetSpeculativeMaximumDraft:TPasLLMInt32;
+              procedure SetSpeculativeMaximumDraft(const aValue:TPasLLMInt32);
+              function GetSpeculativeAdaptive:Boolean;
+              procedure SetSpeculativeAdaptive(const aValue:Boolean);
+              function GetSpeculativeNGramSize:TPasLLMInt32;
+              procedure SetSpeculativeNGramSize(const aValue:TPasLLMInt32);
+              function GetSpeculativeDraftModelFile:TPasLLMUTF8String;
+              procedure SetSpeculativeDraftModelFile(const aValue:TPasLLMUTF8String);
               function StartCompaction(const aProjectedTokens:TPasLLMInt64):boolean;
               function PrepareSummaryChunk:boolean;
               procedure StepCompaction;
@@ -1545,7 +1612,16 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               property PromptTokens:TPasLLMInt32DynamicArray read fPromptTokens write fPromptTokens;
               property CountPromptTokens:TPasLLMSizeInt read fCountPromptTokens write fCountPromptTokens;
               property CountPlaybackPromptTokens:TPasLLMSizeInt read fCountPlaybackPromptTokens;
+              // The tokens of the conversation as the decoder took them, prompts and sampled tokens
+              property TokenList:TPasLLMTokenList read fTokenList;
               property PromptIndex:TPasLLMInt32 read fPromptIndex write fPromptIndex;
+
+              // Speculative decoding of the owner, see the properties of the same names there
+              property SpeculativeMode:TPasLLMSpeculativeMode read GetSpeculativeMode write SetSpeculativeMode;
+              property SpeculativeMaximumDraft:TPasLLMInt32 read GetSpeculativeMaximumDraft write SetSpeculativeMaximumDraft;
+              property SpeculativeAdaptive:Boolean read GetSpeculativeAdaptive write SetSpeculativeAdaptive;
+              property SpeculativeNGramSize:TPasLLMInt32 read GetSpeculativeNGramSize write SetSpeculativeNGramSize;
+              property SpeculativeDraftModelFile:TPasLLMUTF8String read GetSpeculativeDraftModelFile write SetSpeculativeDraftModelFile;
               
               // Tool calling properties
               property ToolsEnabled:Boolean read fToolsEnabled write fToolsEnabled;
@@ -1635,6 +1711,32 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        fCausalAttention:Boolean; // False lets every token of a forward pass see all tokens of it
        fOnLogitMask:TPasLLMModelInferenceInstanceOnLogitMask; // Called with the logits before each sampling
 
+       fSpeculativeMode:TPasLLMSpeculativeMode; // Source of draft tokens, Off for normal decoding
+       fSpeculativeMaximumDraft:TPasLLMInt32; // Most draft tokens per round
+       fWarmVerificationRows:TPasLLMInt32; // Prepared short-block lengths on the current device
+       fSpeculativeAdaptive:Boolean; // Draft depth from the running acceptance rate, otherwise always the maximum
+       fSpeculativeNGramSize:TPasLLMInt32; // Longest n-gram the prompt lookup matches
+       fSpeculativeDraftModelFile:TPasLLMUTF8String; // Draft model loaded on first use
+       fSpeculativeDraftModel:TPasLLMModel; // Draft model of the host or from the file
+       fSpeculativeOwnedDraftModel:TPasLLMModel; // Draft model from the file
+       fSpeculativeDraftInstance:TPasLLMModelInferenceInstance; // Second instance on the draft model
+       fSpeculativeTarget:TPasLLMSpeculativeTarget; // Verification by the language session or the forward passes of this instance
+       fSpeculativeDraftTarget:TPasLLMSpeculativeTarget; // Language session or forward passes of the draft instance
+       fSpeculativePromptLookup:TPasLLMPromptLookupDrafter;
+       fSpeculativeDraftDrafter:TPasLLMDraftModelDrafter;
+       fSpeculativeMTP:TPasLLMMTPWindowDrafter; // Prediction head of the model, nil without one
+       fMTPHeadWarm:Boolean;
+       fSpeculativeMTPChecked:Boolean; // Whether the model was searched for a prediction head
+       fSpeculativeMTPWindow:TPasLLMInt32; // Rows of the target the prediction head starts from
+       fSpeculativeDecoder:TPasLLMSpeculativeDecoder;
+       fGenerateToken:TPasLLMInt32; // Pending token of a speculative round of Generate
+       fGeneratePosition:TPasLLMInt32; // Its position
+       fGenerateSteps:TPasLLMInt32; // Position at which Generate ends, 0 for none
+       fGenerateStopped:Boolean; // Generate ends after the current token
+       fGenerateOutputTokens:TPasLLMUInt64; // Tokens Generate emitted so far
+       fGenerateTokenTime:TPasLLMUInt64; // Time of the text output within the current speculative round of Generate
+       fGeneratePrevious:TPasLLMUTF8String; // Text before the next token for the decoder
+
        procedure BuildForwardGraph(const aCountTokens,aPosition:TPasLLMInt32;const aOutputs:TPasLLMForwardOutputs);
        function GetTokenEmbeddingTable:PPasLLMFloatArray;
        function GetAllLogits:PPasLLMFloatArray;
@@ -1652,6 +1754,28 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
 
        function GetTopP:TPasLLMFloat;
        procedure SetTopP(const aValue:TPasLLMFloat);
+       function GetTopK:TPasLLMInt32;
+       procedure SetTopK(const aValue:TPasLLMInt32);
+       function GetMinP:TPasLLMFloat;
+       procedure SetMinP(const aValue:TPasLLMFloat);
+
+       procedure SetSpeculativeDraftModelFile(const aValue:TPasLLMUTF8String);
+       procedure SetSpeculativeMode(const aValue:TPasLLMSpeculativeMode);
+       procedure SetSpeculativeMaximumDraft(const aValue:TPasLLMInt32);
+       procedure WarmSpeculation(const aMode:TPasLLMSpeculativeMode;const aDepth:TPasLLMInt32);
+       procedure SetSpeculativeDraftModel(const aValue:TPasLLMModel);
+       procedure ReleaseSpeculativeDraftModel;
+       function PrepareSpeculativeDraftModel:TPasLLMDrafter;
+       function PrepareSpeculativeMTP:TPasLLMMTPWindowDrafter;
+       procedure ObserveMTPRow(const aPosition,aToken,aRope:TPasLLMInt32;const aHidden:TPasLLMFloatDynamicArray);
+       function SpeculativeRandom(const aSender:TObject):TPasLLMDouble;
+       function SpeculativeTime:TPasLLMDouble;
+       procedure SpeculativeDraftDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+       procedure SpeculativeMTPDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+       function GetSpeculativeStatistics:TPasLLMSpeculativeStatistics;
+       procedure GenerateDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+       function GenerateContinue(const aSender:TPasLLMSpeculativeDecoder):Boolean;
+       function GenerateToken(const aSender:TPasLLMSpeculativeDecoder;const aToken:TPasLLMInt32):Boolean;
 
        procedure SetSteps(const aValue:TPasLLMInt32);
 
@@ -1757,6 +1881,39 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        // Applies the logit mask and samples the next token from the given logits, which may be changed
        function SampleToken(const aLogits:PPasLLMFloatArray):TPasLLMInt32;
 
+       // The distribution SampleToken draws from, after the logit mask and the sampler settings; the logits change
+       procedure TokenDistribution(const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+
+       // A token from a distribution of TokenDistribution, with the random numbers of this instance
+       function DrawToken(const aDistribution:TPasLLMSamplerDistribution):TPasLLMInt32;
+
+       // Restarts the random numbers of sampling and speculative decoding from aSeed, zero for the default sequence
+       procedure Reseed(const aSeed:TPasLLMUInt64);
+
+       // Speculative decoding: the decoder for the current settings, prepared on first use. Nil while it is off, for
+       // attention that is not causal or when the mode has no source of drafts for the model.
+       function SpeculativeDecoder:TPasLLMSpeculativeDecoder;
+
+       // The next verification starts at aPosition, where the key/value cache of this instance ends
+       procedure SynchronizeSpeculativeTarget(const aPosition:TPasLLMInt32);
+
+       // Source of draft tokens (Off by default), the most draft tokens per round (8), a draft depth with the most
+       // expected tokens per second from the acceptance rate and the measured costs (on), the longest n-gram of the
+       // prompt lookup (3), and the draft model, either one of the host, which stays its own, or a file loaded on first
+       // use with the context of this model. The draft model needs the same tokenizer and vocabulary. Auto drafts with
+       // the prediction heads of the model, otherwise the draft model if one is set, otherwise prompt lookup, and decodes
+       // single steps wherever drafts would not pay. The prediction head starts from the last SpeculativeMTPWindow rows
+       // of the context (64), set before the head is first used.
+       property SpeculativeMode:TPasLLMSpeculativeMode read fSpeculativeMode write SetSpeculativeMode;
+       property SpeculativeMaximumDraft:TPasLLMInt32 read fSpeculativeMaximumDraft write SetSpeculativeMaximumDraft;
+       property SpeculativeAdaptive:Boolean read fSpeculativeAdaptive write fSpeculativeAdaptive;
+       property SpeculativeNGramSize:TPasLLMInt32 read fSpeculativeNGramSize write fSpeculativeNGramSize;
+       property SpeculativeDraftModelFile:TPasLLMUTF8String read fSpeculativeDraftModelFile write SetSpeculativeDraftModelFile;
+       property SpeculativeDraftModel:TPasLLMModel read fSpeculativeDraftModel write SetSpeculativeDraftModel;
+       property SpeculativeMTPWindow:TPasLLMInt32 read fSpeculativeMTPWindow write fSpeculativeMTPWindow;
+       // Counters of the decoder since it was prepared or its statistics were reset
+       property SpeculativeStatistics:TPasLLMSpeculativeStatistics read GetSpeculativeStatistics;
+
        // Row of the token embedding table
        procedure GetTokenEmbedding(const aToken:TPasLLMInt32;const aDestination:PPasLLMFloatArray);
 
@@ -1801,6 +1958,8 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
 
        property Temperature:TPasLLMFloat read GetTemperature write SetTemperature;
        property TopP:TPasLLMFloat read GetTopP write SetTopP;
+       property TopK:TPasLLMInt32 read GetTopK write SetTopK; // The most likely tokens kept before top-p, 0 = off
+       property MinP:TPasLLMFloat read GetMinP write SetMinP; // The least probability relative to the most likely token, 0.0 = off
        
        property Steps:TPasLLMInt32 read fSteps write SetSteps;
 
@@ -1954,6 +2113,7 @@ uses Generics.Defaults,
      PasLLM.Loader.Native,
      PasLLM.Loader.SafeTensors,
      PasLLM.Loader.GGUFConverter,
+     PasLLM.Language.MTP,
      PasLLM.Backend.Vulkan,
      PasLLM.Backend.GPU,
      PasLLM.Backend.Metal;
@@ -2774,19 +2934,31 @@ end;
 
 { TPasLLMPCG32 }
 
+// Seed zero gives the default sequence. Any other seed passes through two steps of SplitMix64 (Steele, Lea and Flood
+// 2014) for the state and the stream, so neighbouring seeds start unrelated sequences.
 procedure TPasLLMPCG32.Init(const aSeed:TPasLLMUInt64);
+var Mixer:TPasLLMUInt64;
 begin
  if aSeed=0 then begin
   fState:=DefaultState;
   fIncrement:=DefaultStream;
  end else begin
-  fState:=DefaultState xor (aSeed*362436069);
+  Mixer:=aSeed;
+  fState:=SplitMix64(Mixer);
   if fState=0 then begin
    fState:=DefaultState;
   end;
-  fIncrement:=DefaultStream xor (aSeed*1566083941);
-  inc(fIncrement,1-(fIncrement and 1));
+  fIncrement:=SplitMix64(Mixer) or 1;
  end;
+end;
+
+class function TPasLLMPCG32.SplitMix64(var aState:TPasLLMUInt64):TPasLLMUInt64;
+begin
+ aState:=aState+TPasLLMUInt64($9e3779b97f4a7c15);
+ result:=aState;
+ result:=(result xor (result shr 30))*TPasLLMUInt64($bf58476d1ce4e5b9);
+ result:=(result xor (result shr 27))*TPasLLMUInt64($94d049bb133111eb);
+ result:=result xor (result shr 31);
 end;
 
 function TPasLLMPCG32.Get32:TPasLLMUInt32;
@@ -7517,10 +7689,14 @@ begin
  FillChar(fProbIndex[0],Length(fProbIndex)*SizeOf(TPasLLMSamplerProbIndex),#0);
  fTemperature:=fModelInferenceInstance.fModel.fConfiguration.fTemperature; // default temperature from model configuration
  fTopP:=fModelInferenceInstance.fModel.fConfiguration.fTopP; // default top-p from model configuration
+ fTopK:=0;
+ fMinP:=0.0;
+ fDistribution:=TPasLLMSamplerDistribution.Create(fModelInferenceInstance.fModel.fConfiguration.fVocabularySize);
 end;
 
 destructor TPasLLMSampler.Destroy;
 begin
+ FreeAndNil(fDistribution);
  fProbIndex:=nil;
  inherited Destroy;
 end;
@@ -7547,6 +7723,26 @@ begin
  end;
 end;
 
+procedure TPasLLMSampler.SetTopK(const aValue:TPasLLMInt32);
+begin
+ if aValue<0 then begin
+  fTopK:=0;
+ end else begin
+  fTopK:=aValue;
+ end;
+end;
+
+procedure TPasLLMSampler.SetMinP(const aValue:TPasLLMFloat);
+begin
+ if aValue<0.0 then begin
+  fMinP:=0.0;
+ end else if aValue>1.0 then begin
+  fMinP:=1.0;
+ end else begin
+  fMinP:=aValue;
+ end;
+end;
+
 // Sample index from probabilities (they must sum to 1!), returns the index of the token with the highest probability
 class function TPasLLMSampler.SampleArgMax(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt):TPasLLMInt32;
 var Index:TPasLLMInt32;
@@ -7562,22 +7758,6 @@ begin
  end;
 end;
 
-// Sample index from probabilities (they must sum to 1!), coin is a random number in [0, 1), usually from a random number generator
-class function TPasLLMSampler.SampleMulti(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;const aCoin:TPasLLMFloat):TPasLLMInt32;
-var Index:TPasLLMInt32;
-    CDF:TPasLLMFloat;
-begin
- result:=aCount-1;
- CDF:=0.0;
- for Index:=0 to aCount-1 do begin
-  CDF:=CDF+aProbabilities^[Index];
-  if aCoin<CDF then begin
-   result:=Index;
-   exit;
-  end;
- end;
-end;
-
 class function TPasLLMSampler.Compare(const aA,aB:TPasLLMSamplerProbIndex):TPasLLMInt32;
 begin
  if aA.Probability<aB.Probability then begin
@@ -7586,6 +7766,21 @@ begin
   result:=-1;
  end else begin
   result:=0; // Equal probabilities
+ end;
+end;
+
+class function TPasLLMSampler.CompareRank(const aA,aB:TPasLLMSamplerProbIndex):TPasLLMInt32;
+begin
+ if aA.Probability<aB.Probability then begin
+  result:=1;
+ end else if aA.Probability>aB.Probability then begin
+  result:=-1;
+ end else if aA.Index>aB.Index then begin
+  result:=1;
+ end else if aA.Index<aB.Index then begin
+  result:=-1;
+ end else begin
+  result:=0;
  end;
 end;
 
@@ -7600,24 +7795,17 @@ begin
  end;
 end;
 
-// Top-P sampling (or "nucleus sampling") samples from the smallest set of tokens that exceed probability `aTopP`.
-// This way we never sample tokens that have very low probabilities and are less likely to go "off the rails".
-// `aCoin` is a random number in [0, 1), usually from a random number generator.
-function TPasLLMSampler.SampleTopP(const aProbabilities:PPasLLMFloatArray;const aTopP:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray;const aCoin:TPasLLMFloat):TPasLLMInt32;
-var Index,Count,LastIndex:TPasLLMInt32;
-    Cutoff,CumulativeProb,CDF,r:TPasLLMFloat;
+// Collects the tokens with at least the probability aCutoff and sorts them by descending probability, returns their
+// count
+function TPasLLMSampler.SortCandidates(const aProbabilities:PPasLLMFloatArray;const aCutoff:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+var Index,Count:TPasLLMInt32;
     ProbIndex:PPasLLMSamplerProbIndex;
 begin
 
  Count:=0; // Initialize the count of valid tokens
 
- // Quick sort indices in descending order of probabilities
- // Values smaller than (1 - aTopP) / (aCount - 1) cannot be part of the result
- // so for efficiency we crop these out as candidates before sorting
- Cutoff:=(1.0-aTopP)/(aCount-1); // Calculate the cutoff value for the top-p sampling
-
  for Index:=0 to aCount-1 do begin
-  if aProbabilities^[Index]>=Cutoff then begin // If the probability is above the cutoff
+  if aProbabilities^[Index]>=aCutoff then begin // If the probability is above the cutoff
    ProbIndex:=@aPropIndex[Count];
    ProbIndex^.Index:=Index; // Store the index of the token
    ProbIndex^.Probability:=aProbabilities^[Index]; // Store the probability of the token
@@ -7643,34 +7831,249 @@ begin
   end;
  end;
 
- // Truncate the list where cumulative probability exceeds aTopP
- CumulativeProb:=0.0;
- LastIndex:=Count-1;
- for Index:=0 to Count-1 do begin
-  CumulativeProb:=CumulativeProb+aPropIndex[Index].Probability;
-  if CumulativeProb>aTopP then begin
-   LastIndex:=Index;
-   break;
+ result:=Count;
+
+end;
+
+// The aTopK most likely tokens by descending probability, equal probabilities by index, returns their count
+function TPasLLMSampler.SelectTopK(const aProbabilities:PPasLLMFloatArray;const aTopK:TPasLLMInt32;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+var Index,Count,Limit,Parent,Child:TPasLLMInt32;
+    Candidate:TPasLLMSamplerProbIndex;
+begin
+
+ Limit:=min(TPasLLMSizeInt(aTopK),aCount);
+ Count:=0;
+
+ // A heap of the best tokens so far, the weakest of them at its root
+ for Index:=0 to aCount-1 do begin
+
+  Candidate.Index:=Index;
+  Candidate.Probability:=aProbabilities^[Index];
+
+  if Count<Limit then begin
+
+   // A free place: sift the token up from the end
+   Child:=Count;
+   inc(Count);
+   while Child>0 do begin
+    Parent:=(Child-1) shr 1;
+    if CompareRank(Candidate,aPropIndex[Parent])>0 then begin
+     aPropIndex[Child]:=aPropIndex[Parent];
+     Child:=Parent;
+    end else begin
+     break;
+    end;
+   end;
+   aPropIndex[Child]:=Candidate;
+
+  end else if CompareRank(aPropIndex[0],Candidate)>0 then begin
+
+   // Stronger than the weakest kept token: sift the token down from the root
+   Parent:=0;
+   repeat
+    Child:=(Parent*2)+1;
+    if Child>=Count then begin
+     break;
+    end;
+    if ((Child+1)<Count) and (CompareRank(aPropIndex[Child+1],aPropIndex[Child])>0) then begin
+     inc(Child);
+    end;
+    if CompareRank(aPropIndex[Child],Candidate)>0 then begin
+     aPropIndex[Parent]:=aPropIndex[Child];
+     Parent:=Child;
+    end else begin
+     break;
+    end;
+   until false;
+   aPropIndex[Parent]:=Candidate;
+
   end;
+
  end;
 
- // Sample from the truncated list
- r:=aCoin*CumulativeProb;
- CDF:=0.0;
- for Index:=0 to LastIndex do begin
-  ProbIndex:=@aPropIndex[Index];
-  CDF:=CDF+ProbIndex^.Probability;
-  if r<CDF then begin
-   result:=ProbIndex^.Index;
+ // The kept tokens by descending probability
+ if Count>1 then begin
+  TPasLLMTypedSort<TPasLLMSamplerProbIndex>.IntroSort(@aPropIndex[0],0,Count-1,TPasLLMSampler.CompareRank);
+ end;
+
+ result:=Count;
+
+end;
+
+// The candidates of the tokens with at least the probability aThreshold, unsorted, returns their count
+function TPasLLMSampler.GatherCandidates(const aProbabilities:PPasLLMFloatArray;const aThreshold:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+var Index:TPasLLMInt32;
+    ProbIndex:PPasLLMSamplerProbIndex;
+begin
+ result:=0;
+ for Index:=0 to aCount-1 do begin
+  if aProbabilities^[Index]>=aThreshold then begin
+   ProbIndex:=@aPropIndex[result];
+   ProbIndex^.Index:=Index;
+   ProbIndex^.Probability:=aProbabilities^[Index];
+   inc(result);
+  end;
+ end;
+end;
+
+// The first candidates of SortCandidates up to the one whose cumulative probability exceeds top-p, and possibly more.
+// All tokens at or above a threshold precede all tokens below it in the descending order, so where the sorted tokens
+// at or above it reach top-p, they hold the nucleus in the same order, unless equal probabilities up to the token
+// after the nucleus leave their order to the sort; then, as when no threshold above the cutoff suffices, the
+// candidates of SortCandidates are taken as a whole.
+function TPasLLMSampler.SelectNucleus(const aProbabilities:PPasLLMFloatArray;const aCutoff:TPasLLMFloat;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+const FirstThreshold:TPasLLMFloat=1.0/4096.0;
+      Step:TPasLLMFloat=1.0/16.0;
+var Index,Count,LastIndex:TPasLLMInt32;
+    Threshold,CumulativeProb:TPasLLMFloat;
+    Ties:Boolean;
+begin
+
+ Threshold:=FirstThreshold;
+ while Threshold>aCutoff do begin
+
+  Count:=GatherCandidates(aProbabilities,Threshold,aCount,aPropIndex);
+  if Count>1 then begin
+   TPasLLMTypedSort<TPasLLMSamplerProbIndex>.IntroSort(@aPropIndex[0],0,Count-1,TPasLLMSampler.Compare);
+  end;
+
+  // The nucleus as the caller finds it
+  LastIndex:=-1;
+  CumulativeProb:=0.0;
+  for Index:=0 to Count-1 do begin
+   CumulativeProb:=CumulativeProb+aPropIndex[Index].Probability;
+   if CumulativeProb>fTopP then begin
+    LastIndex:=Index;
+    break;
+   end;
+  end;
+
+  if LastIndex>=0 then begin
+   Ties:=false;
+   for Index:=1 to Min(LastIndex+1,Count-1) do begin
+    if aPropIndex[Index].Probability=aPropIndex[Index-1].Probability then begin
+     Ties:=true;
+     break;
+    end;
+   end;
+   if Ties then begin
+    break;
+   end;
+   result:=Count;
    exit;
   end;
+
+  Threshold:=Threshold*Step;
+
  end;
 
- // In case of rounding errors, return the last index
- if LastIndex>=0 then begin
-  result:=aPropIndex[LastIndex].Index;
+ result:=SortCandidates(aProbabilities,aCutoff,aCount,aPropIndex);
+
+end;
+
+// The candidates of SelectTopK. Equal probabilities are ordered by index there, so the order is total and the aTopK
+// greatest tokens are those of the sorted tokens at or above a threshold that at least aTopK tokens reach; where no
+// threshold down to a small one suffices, SelectTopK decides.
+function TPasLLMSampler.SelectTopKCandidates(const aProbabilities:PPasLLMFloatArray;const aTopK:TPasLLMInt32;const aCount:TPasLLMSizeInt;var aPropIndex:TPasLLMSamplerProbIndexDynamicArray):TPasLLMInt32;
+const FirstThreshold:TPasLLMFloat=1.0/4096.0;
+      LastThreshold:TPasLLMFloat=1.0e-12;
+      Step:TPasLLMFloat=1.0/16.0;
+var Limit,Count:TPasLLMInt32;
+    Threshold:TPasLLMFloat;
+begin
+
+ Limit:=Min(TPasLLMSizeInt(aTopK),aCount);
+ Threshold:=FirstThreshold;
+ while Threshold>=LastThreshold do begin
+  Count:=GatherCandidates(aProbabilities,Threshold,aCount,aPropIndex);
+  if Count>=Limit then begin
+   if Count>1 then begin
+    TPasLLMTypedSort<TPasLLMSamplerProbIndex>.IntroSort(@aPropIndex[0],0,Count-1,TPasLLMSampler.CompareRank);
+   end;
+   result:=Limit;
+   exit;
+  end;
+  Threshold:=Threshold*Step;
+ end;
+
+ result:=SelectTopK(aProbabilities,aTopK,aCount,aPropIndex);
+
+end;
+
+// The candidates of the truncated distribution in the order of a draw: under top-k the k most likely tokens, then the
+// smallest prefix whose probability exceeds top-p of theirs, then the tokens with at least min-p times the probability
+// of the most likely one
+procedure TPasLLMSampler.Truncate(const aProbabilities:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;const aDistribution:TPasLLMSamplerDistribution);
+var Index,Count,LastIndex:TPasLLMInt32;
+    Cutoff,Maximum,Mass,Threshold,CumulativeProb:TPasLLMFloat;
+    ProbIndex:PPasLLMSamplerProbIndex;
+begin
+
+ // Candidates by descending probability. Without top-k, values smaller than (1 - top-p) / (count - 1) cannot be part
+ // of the nucleus, so for efficiency they are cropped before sorting, as are values below the min-p threshold; under
+ // top-p only as many of the most likely candidates are sorted as the nucleus needs.
+ if fTopK>0 then begin
+  Count:=SelectTopKCandidates(aProbabilities,fTopK,aCount,fProbIndex);
  end else begin
-  result:=-1;
+  if (fTopP>0.0) and (fTopP<1.0) then begin
+   Cutoff:=(1.0-fTopP)/(aCount-1);
+  end else begin
+   Cutoff:=0.0;
+  end;
+  if fMinP>0.0 then begin
+   Maximum:=aProbabilities^[SampleArgMax(aProbabilities,aCount)];
+   if Cutoff<(fMinP*Maximum) then begin
+    Cutoff:=fMinP*Maximum;
+   end;
+  end;
+  if (fTopP>0.0) and (fTopP<1.0) then begin
+   Count:=SelectNucleus(aProbabilities,Cutoff,aCount,fProbIndex);
+  end else begin
+   Count:=SortCandidates(aProbabilities,Cutoff,aCount,fProbIndex);
+  end;
+ end;
+
+ // The most likely token alone where nothing reached the cutoff
+ if Count<1 then begin
+  aDistribution.SetPointMass(SampleArgMax(aProbabilities,aCount));
+  exit;
+ end;
+
+ // Top-p over the candidates, relative to their mass when top-k chose them
+ LastIndex:=Count-1;
+ if (fTopP>0.0) and (fTopP<1.0) then begin
+  if fTopK>0 then begin
+   Mass:=0.0;
+   for Index:=0 to Count-1 do begin
+    Mass:=Mass+fProbIndex[Index].Probability;
+   end;
+   Threshold:=fTopP*Mass;
+  end else begin
+   Threshold:=fTopP;
+  end;
+  CumulativeProb:=0.0;
+  for Index:=0 to Count-1 do begin
+   CumulativeProb:=CumulativeProb+fProbIndex[Index].Probability;
+   if CumulativeProb>Threshold then begin
+    LastIndex:=Index;
+    break;
+   end;
+  end;
+ end;
+
+ // Min-p relative to the most likely candidate
+ if fMinP>0.0 then begin
+  Threshold:=fMinP*fProbIndex[0].Probability;
+  while (LastIndex>0) and (fProbIndex[LastIndex].Probability<Threshold) do begin
+   dec(LastIndex);
+  end;
+ end;
+
+ // The kept candidates in this order, the sum of their probabilities scales the coin of a draw
+ aDistribution.Clear;
+ for Index:=0 to LastIndex do begin
+  ProbIndex:=@fProbIndex[Index];
+  aDistribution.Add(ProbIndex^.Index,ProbIndex^.Probability);
  end;
 
 end;
@@ -7704,9 +8107,9 @@ begin
  result:=SampleWithLoopPenalty(aLogits,-1,0);
 end;
 
-function TPasLLMSampler.SampleWithLoopPenalty(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32):TPasLLMInt32;
-var Index,VocabularySize:TPasLLMInt32;
-    Coin:TPasLLMFloat;
+// The logit mask of the instance and the penalty of a repeated continuation
+procedure TPasLLMSampler.PrepareLogits(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32);
+var VocabularySize:TPasLLMInt32;
 begin
 
  VocabularySize:=fModelInferenceInstance.fModel.fConfiguration.fVocabularySize; // Get the vocabulary size from the model configuration
@@ -7721,39 +8124,58 @@ begin
   aLogits^[aToken]:=aLogits^[aToken]-aPenalty;
  end;
 
+end;
+
+procedure TPasLLMSampler.Distribution(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32;const aDistribution:TPasLLMSamplerDistribution);
+var VocabularySize:TPasLLMInt32;
+begin
+
+ VocabularySize:=fModelInferenceInstance.fModel.fConfiguration.fVocabularySize; // Get the vocabulary size from the model configuration
+
+ PrepareLogits(aLogits,aToken,aPenalty);
+
  if IsZero(fTemperature) then begin
 
   // Greedy argmax sampling: take the token with the highest probability
-  result:=SampleArgMax(aLogits,VocabularySize);
+  aDistribution.SetPointMass(SampleArgMax(aLogits,VocabularySize));
 
  end else begin
 
-  // Apply the temperature to the logits
-  for Index:=0 to VocabularySize-1 do begin
-   aLogits^[Index]:=aLogits^[Index]/fTemperature; // Scale logits by temperature
-  end;
+  // Apply the temperature to the logits and softmax to get the probabilities for next token
+  VocabularySoftMaxWithTemperature(aLogits,VocabularySize,fTemperature,fPasLLM.fPasMPInstance);
 
-  // Apply softmax to the logits to get the probabilities for next token
-  VocabularySoftMax(aLogits,VocabularySize,fPasLLM.fPasMPInstance);
+  if ((fTopP>0.0) and (fTopP<1.0)) or (fTopK>0) or (fMinP>0.0) then begin
 
-  // Flip a (float) coin (this is our source of entropy for sampling)
-  Coin:=fModelInferenceInstance.fPCG32.GetFloatAbs; // Get a random float in [0, 1)
-
-  // Sample from the distribution to get the next token
-  if (fTopP>0.0) and (fTopP<1.0) then begin
-
-   // Top-p (nucleus) sampling, clamping the least likely tokens to zero
-   result:=SampleTopP(aLogits,fTopP,VocabularySize,fProbIndex,Coin);
+   // Top-k, top-p (nucleus) and min-p sampling, clamping the least likely tokens to zero
+   Truncate(aLogits,VocabularySize,aDistribution);
 
   end else begin
 
-   // Simply sample from the predicted probability distribution
-   result:=SampleMulti(aLogits,VocabularySize,Coin);
+   // Simply the predicted probability distribution, the softmax sums to one
+   aDistribution.AddAll(aLogits,VocabularySize,1.0);
 
   end;
 
  end;
 
+end;
+
+function TPasLLMSampler.Draw(const aDistribution:TPasLLMSamplerDistribution):TPasLLMInt32;
+var Coin:TPasLLMFloat;
+begin
+ if aDistribution.PointMass then begin
+  result:=aDistribution.Token;
+ end else begin
+  // Flip a (float) coin (this is our source of entropy for sampling)
+  Coin:=fModelInferenceInstance.fPCG32.GetFloatAbs; // Get a random float in [0, 1)
+  result:=aDistribution.Draw(Coin);
+ end;
+end;
+
+function TPasLLMSampler.SampleWithLoopPenalty(const aLogits:PPasLLMFloatArray;const aToken,aPenalty:TPasLLMInt32):TPasLLMInt32;
+begin
+ Distribution(aLogits,aToken,aPenalty,fDistribution);
+ result:=Draw(fDistribution);
 end;
 
 {$if declared(TRNLHTTPClient)}
@@ -8558,6 +8980,7 @@ begin
  fCountPlaybackPromptTokens:=0;
  fPlaybackPromptTokenIndex:=0;
  fPromptIndex:=0;
+ fSpeculativeRestart:=true;
  fCheckpointPosition:=-1;
  fCheckpointPinned:=false;
  fNextToken:=0; // Initialize next token
@@ -10069,13 +10492,349 @@ begin
 
 end;
 
+// Applies the penalties, the masks of a summary and the penalty of a repeated continuation to the logits and stores
+// the distribution of the next token after the sampler chain
+procedure TPasLLMModelInferenceInstance.TChatSession.NextTokenDistribution(const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+var Logits:PPasLLMFloatArray;
+    LoopToken,LoopPenalty:TPasLLMInt32;
+begin
+ Logits:=aLogits;
+ if not fLastSamplerOutput then begin
+  fOwner.fSamplerPenalties.Reset;
+  fLastSamplerOutput:=true;
+ end;
+//  StartTime:=GetCurrentTime;
+ fOwner.fSamplerPenalties.Apply(Logits);
+ // Reserve the private summary's output budget for visible text, even when a model reopens reasoning.
+ if (fSummaryThoughtStart>=0) and (fSummaryThoughtStart<fOwner.fModel.fConfiguration.fVocabularySize) then begin
+  Logits^[fSummaryThoughtStart]:=-1e30;
+  if fThinking and (fSummaryThoughtEnd>=0) and (fSummaryThoughtEnd<fOwner.fModel.fConfiguration.fVocabularySize) then begin
+   Logits^[fSummaryThoughtEnd]:=1e30;
+  end;
+ end;
+
+ LoopToken:=RepeatedContinuation(LoopPenalty);
+ fOwner.fSampler.Distribution(Logits,LoopToken,LoopPenalty,aDistribution);
+end;
+
+// Samples the next token from the logits through the chain of NextTokenDistribution
+procedure TPasLLMModelInferenceInstance.TChatSession.SampleNextToken(const aLogits:PPasLLMFloatArray);
+begin
+ NextTokenDistribution(aLogits,fOwner.fSampler.fDistribution);
+ fNextToken:=fOwner.fSampler.Draw(fOwner.fSampler.fDistribution);
+end;
+
+// Records the sampled next token that follows aToken: end of the turn, thinking state, tool calls, output and callbacks
+procedure TPasLLMModelInferenceInstance.TChatSession.ProcessGeneratedToken(const aToken:TPasLLMInt32);
+var Token:TPasLLMInt32;
+    StoreOutput:Boolean;
+    Output,DisplayOutput:TPasLLMUTF8String;
+begin
+
+ Token:=aToken;
+
+ fTokenList.Add(fNextToken);
+
+ if (fNextToken>=0) and (fNextToken<length(fOwner.fModel.fTokenizer.fVocab)) then begin
+
+  // Check for end of stream tokens
+  if TPasLLMTokenizer.TokenContains(fOwner.fModel.fConfiguration.fEndOfStreamToken,fNextToken) or
+     (fToolsEnabled and (fOwner.fModel.fConfiguration.fArchitectureName='gemma4') and
+      (fPendingToolCalls.Count>0) and (fNextToken=fOwner.fModel.fTokenizer.fToolResponseBeginToken)) or
+     ((length(fOwner.fModel.fConfiguration.fEndOfStreamToken)=0) and
+      (((fOwner.fModel.fTokenizer.fEOSToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fEOSToken)) or
+       ((fOwner.fModel.fTokenizer.fEOTToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fEOTToken)))) then begin
+
+   if fThinking and (not fSeparateReasoning) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0) and
+      (fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') then begin
+
+    // Workaround for faulty thinking token handling
+    fThinking:=false;
+    Token:=fOwner.fModel.fTokenizer.fEndOfThinkToken;
+    if assigned(fAssistantMessage) then begin
+     fAssistantMessage.fContent:=fAssistantMessage.fContent+fOwner.fModel.fTokenizer.fVocab[Token];
+    end;
+    if assigned(fOnOutput) then begin
+     fOnOutput(self,fOwner.fModel.fTokenizer.fVocab[Token]);
+    end;
+    SetState(TState.GeneratingAssistantAnswer);
+
+   end else begin
+
+    // The next prompt replaces this sampled stop token before it reaches the decoder.
+    // A compacted session must replay the prefix the live decoder actually evaluated.
+    if fCompactFrom>0 then begin
+     fTokenList.Delete(fTokenList.Count-1);
+    end;
+
+    // End of turn, record assistant message and check for pending tool calls
+    if fThinking and (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop') then begin
+     SetInklingThinking(false);
+    end;
+
+    if fInToolCall then begin
+     if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
+      // Inkling closes each call before ending the sampling turn.
+      fInToolCall:=false;
+     end else begin
+      FinishToolCall;
+     end;
+    end;
+
+    // Liquid and Ministral preserve the sampled body. Inkling would frame the separator as another text message before its calls.
+    if assigned(fAssistantMessage) and (fOwner.fModel.fConfiguration.fArchitectureName<>'lfm3') and
+       (fOwner.fModel.fConfiguration.fArchitectureName<>'mistral3') and
+       ((fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') or (not fAssistantMessage.HasToolCalls)) then begin
+     fAssistantMessage.fContent:=fAssistantMessage.fContent+#10;
+    end;
+
+    if assigned(fOnOutput) then begin
+     fOnOutput(self,#10);
+    end;
+
+    // Reset for next turn
+    fAssistantMessage:=nil;
+    fToolMessage:=nil;
+
+    // Check if we have pending tool calls
+    if fPendingToolCalls.Count>0 then begin
+     SetState(TState.ProcessPendingToolCalls);
+    end else begin
+     // No tool calls, switch to user turn
+     SetState(TState.UserInput);
+    end;
+
+   end;
+
+  end else if not ((fOwner.fModel.fTokenizer.fStartHeaderIDToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fStartHeaderIDToken)) then begin
+
+   // Decode and output the token
+   Output:=fOwner.fModel.fTokenizer.SafeString(fOwner.fModel.fTokenizer.Decode(fPreviousOutput,Token,fNextToken));
+   fPreviousOutput:=Copy(fPreviousOutput+Output,1,64);
+
+   // Toggle the thinking state based on the current token
+   if ((fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0)) and
+      ((fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken) or (fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken)) then begin
+    if fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken then begin
+     if fThinking then begin
+      // Avoid duplicate output of thinking tokens
+      Output:='';
+     end;
+     fThinking:=true;
+    end else if fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken then begin
+     if not fThinking then begin
+      // Avoid duplicate output of thinking tokens
+      Output:='';
+     end;
+     fThinking:=false;
+    end;
+    if (Token=fNextToken) or (fPreviousToken=fNextToken) then begin
+     // Avoid duplicate output of thinking tokens
+     Output:='';
+    end;
+   end;
+
+   // Tool call processing
+   StoreOutput:=true;
+   if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
+    ProcessInklingChannel(Output);
+   end else if fToolsEnabled and (not fThinking) then begin
+    if (fOwner.fModel.fTokenizer.fToolCallBeginToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallBeginToken) then begin
+     if fInToolCall and (fOwner.fModel.fConfiguration.fArchitectureName='mistral3') then begin
+      FinishToolCall;
+     end;
+
+     // Keep the opening position until the complete call can be validated.
+     fInToolCall:=true;
+     fToolCallContent:='';
+     if assigned(fAssistantMessage) then begin
+      fToolCallStart:=length(fAssistantMessage.fContent);
+     end;
+    end else if (fOwner.fModel.fTokenizer.fToolCallEndToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallEndToken) then begin
+     if fInToolCall then begin
+      StoreOutput:=not FinishToolCall;
+     end;
+    end else if fInToolCall then begin
+     fToolCallContent:=fToolCallContent+Output;
+    end;
+   end;
+
+   if length(Output)>0 then begin
+
+    // Keep the native token for callbacks and use only the thought body in structured history.
+    if fOwner.fModel.fConfiguration.fArchitectureName='gemma4' then begin
+     DisplayOutput:=GemmaThoughtDelta(fNextToken,Output);
+    end else begin
+     DisplayOutput:=Output;
+    end;
+
+    // Accumulate assistant output for message recording
+    // Templates with a reasoning field supply the delimiters when rendering the history.
+    if assigned(fAssistantMessage) and StoreOutput and
+       ((not fSeparateReasoning) or ((fNextToken<>fOwner.fModel.fTokenizer.fStartOfThinkToken) and
+                                     (fNextToken<>fOwner.fModel.fTokenizer.fEndOfThinkToken))) then begin
+     if fThinking and (fSeparateReasoning or (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop')) then begin
+      fAssistantMessage.fReasoningContent:=fAssistantMessage.fReasoningContent+DisplayOutput;
+     end else begin
+      fAssistantMessage.fContent:=fAssistantMessage.fContent+Output;
+     end;
+    end;
+
+    if assigned(fOnOutput) then begin
+     if not fUseMarkdownThinkTags then begin
+      fOnOutput(self,Output);
+     end else if DisplayOutput<>'' then begin
+      fOnOutput(self,DisplayOutput);
+     end;
+    end;
+
+    // Fire token generated event
+    if assigned(fOnTokenGenerated) then begin
+     fOnTokenGenerated(self,Output);
+    end;
+
+   end;
+
+  end;
+
+ end;
+
+ fPreviousToken:=fNextToken;
+
+end;
+
+// One speculative round: the pending token and the drafts in one forward pass, then every emitted token through the
+// handling of a single step
+procedure TPasLLMModelInferenceInstance.TChatSession.GenerateSpeculatively(const aDecoder:TPasLLMSpeculativeDecoder);
+var StartTime:TPasLLMUInt64;
+begin
+
+ // An answer starts where the evaluated prompt ends, and the drafter follows the tokens of this session
+ if fSpeculativeRestart or (aDecoder.Client<>self) then begin
+  fOwner.SynchronizeSpeculativeTarget(fCurrentPosition);
+  if fTokenList.fCount>0 then begin
+   aDecoder.Start(slice(PPasLLMInt32Array(@fTokenList.fTokens[0])^,fTokenList.fCount));
+  end else begin
+   aDecoder.Start([]);
+  end;
+  aDecoder.Client:=self;
+  fSpeculativeRestart:=false;
+ end;
+
+ aDecoder.OnDistribution:=SpeculativeDistribution;
+ aDecoder.OnContinue:=SpeculativeContinue;
+ aDecoder.OnToken:=SpeculativeToken;
+
+ // As in the single steps without speculation, the processing of each token after it was sampled is no output time
+ fSpeculativeTokenTime:=0;
+ StartTime:=GetCurrentTime;
+ aDecoder.Step(fNextToken);
+ inc(fOutputAccumulatedTime,(GetCurrentTime-StartTime)-fSpeculativeTokenTime);
+
+ // The target keeps the position of the session and, while the answer goes on, the drafter its tokens
+ if (aDecoder.Target.Position<>fCurrentPosition) or
+    ((fState=TState.GeneratingAssistantAnswer) and assigned(aDecoder.Drafter) and (aDecoder.Drafter.Count<>fTokenList.fCount)) then begin
+  raise EPasLLM.Create('Speculative decoding lost the position of the chat session');
+ end;
+
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.SpeculativeDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+begin
+ NextTokenDistribution(aLogits,aDistribution);
+end;
+
+// Between two tokens of a round the checks before a single step. The step limit takes effect at the next step, as it
+// does after a single step.
+function TPasLLMModelInferenceInstance.TChatSession.SpeculativeContinue(const aSender:TPasLLMSpeculativeDecoder):Boolean;
+begin
+ if (fState<>TState.GeneratingAssistantAnswer) or ((fMaxSteps>0) and (fCurrentStep>=fMaxSteps)) then begin
+  result:=false;
+ end else if assigned(fOnCheckAbort) and fOnCheckAbort(self) then begin
+  SetState(TState.Aborted);
+  result:=false;
+ end else if assigned(fOnCheckTerminated) and fOnCheckTerminated(self) then begin
+  SetState(TState.Terminated);
+  result:=false;
+ end else begin
+  result:=true;
+ end;
+end;
+
+// Takes an emitted token as a single step takes a sampled one, after the row of its predecessor joined the cache
+function TPasLLMModelInferenceInstance.TChatSession.SpeculativeToken(const aSender:TPasLLMSpeculativeDecoder;const aToken:TPasLLMInt32):Boolean;
+var Token:TPasLLMInt32;
+    StartTime:TPasLLMUInt64;
+begin
+ Token:=fNextToken;
+ inc(fCurrentPosition);
+ inc(fCurrentStep);
+ fNextToken:=aToken;
+ fOwner.fSamplerPenalties.Accept(fNextToken);
+ inc(fOutputAccumulatedTokens);
+ StartTime:=GetCurrentTime;
+ ProcessGeneratedToken(Token);
+ inc(fSpeculativeTokenTime,GetCurrentTime-StartTime);
+ result:=fState=TState.GeneratingAssistantAnswer;
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.GetSpeculativeMode:TPasLLMSpeculativeMode;
+begin
+ result:=fOwner.fSpeculativeMode;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.SetSpeculativeMode(const aValue:TPasLLMSpeculativeMode);
+begin
+ fOwner.SpeculativeMode:=aValue;
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.GetSpeculativeMaximumDraft:TPasLLMInt32;
+begin
+ result:=fOwner.fSpeculativeMaximumDraft;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.SetSpeculativeMaximumDraft(const aValue:TPasLLMInt32);
+begin
+ fOwner.SpeculativeMaximumDraft:=aValue;
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.GetSpeculativeAdaptive:Boolean;
+begin
+ result:=fOwner.fSpeculativeAdaptive;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.SetSpeculativeAdaptive(const aValue:Boolean);
+begin
+ fOwner.fSpeculativeAdaptive:=aValue;
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.GetSpeculativeNGramSize:TPasLLMInt32;
+begin
+ result:=fOwner.fSpeculativeNGramSize;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.SetSpeculativeNGramSize(const aValue:TPasLLMInt32);
+begin
+ fOwner.fSpeculativeNGramSize:=aValue;
+end;
+
+function TPasLLMModelInferenceInstance.TChatSession.GetSpeculativeDraftModelFile:TPasLLMUTF8String;
+begin
+ result:=fOwner.fSpeculativeDraftModelFile;
+end;
+
+procedure TPasLLMModelInferenceInstance.TChatSession.SetSpeculativeDraftModelFile(const aValue:TPasLLMUTF8String);
+begin
+ fOwner.SetSpeculativeDraftModelFile(aValue);
+end;
+
 function TPasLLMModelInferenceInstance.TChatSession.Step:Boolean;
 var UserPrompt:TPasLLMUTF8String;
-    StoreOutput:Boolean;
-    Token,LoopToken,LoopPenalty,Batch:TPasLLMInt32;
+    Token,Batch:TPasLLMInt32;
+    Decoder:TPasLLMSpeculativeDecoder;
     StartTime:TPasLLMUInt64;
     Logits:PPasLLMFloatArray;
-    Output,DisplayOutput:TPasLLMUTF8String;
+    Output:TPasLLMUTF8String;
     Index:TPasLLMInt32;
     Window,Budget:TPasLLMSizeInt;
     ToolCall:TToolCall;
@@ -10279,9 +11038,10 @@ begin
     exit;
    end;
 
-   // Setup prompt processing
+   // Setup prompt processing. A prediction head of speculative decoding follows the rows of the prompt from here on.
    if assigned(fOwner.fLanguage) then begin
     fOnlyLastMessage:=false;
+    fOwner.SpeculativeDecoder;
    end;
    fCountPromptTokens:=EncodePromptWithTools(fPromptTokens,fOnlyLastMessage);
    Budget:=0;
@@ -10348,6 +11108,7 @@ begin
    fToolCallContent:='';
    fInklingHeaderStart:=-1;
    fGemmaThoughtHeaderLength:=-1;
+   fSpeculativeRestart:=true;
 
    fAssistantMessage:=TMessage.Create('assistant','');
    try
@@ -10392,6 +11153,14 @@ begin
 
   TState.GeneratingAssistantAnswer:begin
 
+   // Several tokens per forward pass while this instance decodes speculatively
+   Decoder:=fOwner.SpeculativeDecoder;
+   if assigned(Decoder) then begin
+    GenerateSpeculatively(Decoder);
+    result:=true;
+    exit;
+   end;
+
    // Generate one token using the previously sampled next token
 
    // Use the next token sampled from previous turn
@@ -10408,194 +11177,13 @@ begin
    
    // If we have logits, sample next token
    if assigned(Logits) then begin
-    if not fLastSamplerOutput then begin
-     fOwner.fSamplerPenalties.Reset;
-     fLastSamplerOutput:=true;
-    end;
-//  StartTime:=GetCurrentTime;
-    fOwner.fSamplerPenalties.Apply(Logits);
-    // Reserve the private summary's output budget for visible text, even when a model reopens reasoning.
-    if (fSummaryThoughtStart>=0) and (fSummaryThoughtStart<fOwner.fModel.fConfiguration.fVocabularySize) then begin
-     Logits^[fSummaryThoughtStart]:=-1e30;
-     if fThinking and (fSummaryThoughtEnd>=0) and (fSummaryThoughtEnd<fOwner.fModel.fConfiguration.fVocabularySize) then begin
-      Logits^[fSummaryThoughtEnd]:=1e30;
-     end;
-    end;
-
-    LoopToken:=RepeatedContinuation(LoopPenalty);
-    fNextToken:=fOwner.fSampler.SampleWithLoopPenalty(Logits,LoopToken,LoopPenalty);
+    SampleNextToken(Logits);
 //  writeln(fNextToken);
     fOwner.fSamplerPenalties.Accept(fNextToken);
     inc(fOutputAccumulatedTime,GetCurrentTime-StartTime);
     inc(fOutputAccumulatedTokens);
 
-    fTokenList.Add(fNextToken);
-
-    if (fNextToken>=0) and (fNextToken<length(fOwner.fModel.fTokenizer.fVocab)) then begin
-
-     // Check for end of stream tokens
-     if TPasLLMTokenizer.TokenContains(fOwner.fModel.fConfiguration.fEndOfStreamToken,fNextToken) or
-        (fToolsEnabled and (fOwner.fModel.fConfiguration.fArchitectureName='gemma4') and
-         (fPendingToolCalls.Count>0) and (fNextToken=fOwner.fModel.fTokenizer.fToolResponseBeginToken)) or
-        ((length(fOwner.fModel.fConfiguration.fEndOfStreamToken)=0) and
-         (((fOwner.fModel.fTokenizer.fEOSToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fEOSToken)) or
-          ((fOwner.fModel.fTokenizer.fEOTToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fEOTToken)))) then begin
-
-      if fThinking and (not fSeparateReasoning) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0) and
-         (fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') then begin
-
-       // Workaround for faulty thinking token handling
-       fThinking:=false;
-       Token:=fOwner.fModel.fTokenizer.fEndOfThinkToken;
-       if assigned(fAssistantMessage) then begin
-        fAssistantMessage.fContent:=fAssistantMessage.fContent+fOwner.fModel.fTokenizer.fVocab[Token];
-       end;
-       if assigned(fOnOutput) then begin
-        fOnOutput(self,fOwner.fModel.fTokenizer.fVocab[Token]);
-       end;
-       SetState(TState.GeneratingAssistantAnswer);
-
-      end else begin
-
-       // The next prompt replaces this sampled stop token before it reaches the decoder.
-       // A compacted session must replay the prefix the live decoder actually evaluated.
-       if fCompactFrom>0 then begin
-        fTokenList.Delete(fTokenList.Count-1);
-       end;
-
-       // End of turn, record assistant message and check for pending tool calls
-       if fThinking and (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop') then begin
-        SetInklingThinking(false);
-       end;
-
-       if fInToolCall then begin
-        if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
-         // Inkling closes each call before ending the sampling turn.
-         fInToolCall:=false;
-        end else begin
-         FinishToolCall;
-        end;
-       end;
-
-       // Liquid and Ministral preserve the sampled body. Inkling would frame the separator as another text message before its calls.
-       if assigned(fAssistantMessage) and (fOwner.fModel.fConfiguration.fArchitectureName<>'lfm3') and
-          (fOwner.fModel.fConfiguration.fArchitectureName<>'mistral3') and
-          ((fOwner.fModel.fConfiguration.fArchitectureName<>'inkling2_loop') or (not fAssistantMessage.HasToolCalls)) then begin
-        fAssistantMessage.fContent:=fAssistantMessage.fContent+#10;
-       end;
-
-       if assigned(fOnOutput) then begin
-        fOnOutput(self,#10);
-       end;
-
-       // Reset for next turn
-       fAssistantMessage:=nil;
-       fToolMessage:=nil;
-
-       // Check if we have pending tool calls
-       if fPendingToolCalls.Count>0 then begin
-        SetState(TState.ProcessPendingToolCalls);
-       end else begin
-        // No tool calls, switch to user turn
-        SetState(TState.UserInput);
-       end;
-
-      end;
-
-     end else if not ((fOwner.fModel.fTokenizer.fStartHeaderIDToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fStartHeaderIDToken)) then begin
-
-      // Decode and output the token
-      Output:=fOwner.fModel.fTokenizer.SafeString(fOwner.fModel.fTokenizer.Decode(fPreviousOutput,Token,fNextToken));
-      fPreviousOutput:=Copy(fPreviousOutput+Output,1,64);
-
-      // Toggle the thinking state based on the current token
-      if ((fOwner.fModel.fTokenizer.fStartOfThinkToken>=0) and (fOwner.fModel.fTokenizer.fEndOfThinkToken>=0)) and
-         ((fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken) or (fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken)) then begin
-       if fNextToken=fOwner.fModel.fTokenizer.fStartOfThinkToken then begin
-        if fThinking then begin
-         // Avoid duplicate output of thinking tokens
-         Output:='';
-        end;
-        fThinking:=true;
-       end else if fNextToken=fOwner.fModel.fTokenizer.fEndOfThinkToken then begin
-        if not fThinking then begin
-         // Avoid duplicate output of thinking tokens
-         Output:='';
-        end;
-        fThinking:=false;
-       end;
-       if (Token=fNextToken) or (fPreviousToken=fNextToken) then begin
-        // Avoid duplicate output of thinking tokens
-        Output:='';
-       end;
-      end;
-
-      // Tool call processing
-      StoreOutput:=true;
-      if fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop' then begin
-       ProcessInklingChannel(Output);
-      end else if fToolsEnabled and (not fThinking) then begin
-       if (fOwner.fModel.fTokenizer.fToolCallBeginToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallBeginToken) then begin
-        if fInToolCall and (fOwner.fModel.fConfiguration.fArchitectureName='mistral3') then begin
-         FinishToolCall;
-        end;
-
-        // Keep the opening position until the complete call can be validated.
-        fInToolCall:=true;
-        fToolCallContent:='';
-        if assigned(fAssistantMessage) then begin
-         fToolCallStart:=length(fAssistantMessage.fContent);
-        end;
-       end else if (fOwner.fModel.fTokenizer.fToolCallEndToken>=0) and (fNextToken=fOwner.fModel.fTokenizer.fToolCallEndToken) then begin
-        if fInToolCall then begin
-         StoreOutput:=not FinishToolCall;
-        end;
-       end else if fInToolCall then begin
-        fToolCallContent:=fToolCallContent+Output;
-       end;
-      end;
-
-      if length(Output)>0 then begin
-
-       // Keep the native token for callbacks and use only the thought body in structured history.
-       if fOwner.fModel.fConfiguration.fArchitectureName='gemma4' then begin
-        DisplayOutput:=GemmaThoughtDelta(fNextToken,Output);
-       end else begin
-        DisplayOutput:=Output;
-       end;
-
-       // Accumulate assistant output for message recording
-       // Templates with a reasoning field supply the delimiters when rendering the history.
-       if assigned(fAssistantMessage) and StoreOutput and
-          ((not fSeparateReasoning) or ((fNextToken<>fOwner.fModel.fTokenizer.fStartOfThinkToken) and
-                                        (fNextToken<>fOwner.fModel.fTokenizer.fEndOfThinkToken))) then begin
-        if fThinking and (fSeparateReasoning or (fOwner.fModel.fConfiguration.fArchitectureName='inkling2_loop')) then begin
-         fAssistantMessage.fReasoningContent:=fAssistantMessage.fReasoningContent+DisplayOutput;
-        end else begin
-         fAssistantMessage.fContent:=fAssistantMessage.fContent+Output;
-        end;
-       end;
-
-       if assigned(fOnOutput) then begin
-        if not fUseMarkdownThinkTags then begin
-         fOnOutput(self,Output);
-        end else if DisplayOutput<>'' then begin
-         fOnOutput(self,DisplayOutput);
-        end;
-       end;
-
-       // Fire token generated event
-       if assigned(fOnTokenGenerated) then begin
-        fOnTokenGenerated(self,Output);
-       end;
-
-      end;
-
-     end;
-
-    end;
-
-    fPreviousToken:=fNextToken;
+    ProcessGeneratedToken(Token);
 
     // Continue generation (stay in GeneratingAssistantAnswer state)
 
@@ -10884,6 +11472,9 @@ begin
   end;
   TState.ProcessingToolPromptToken:begin
    result:='processing_tool_prompt_token';
+  end;
+  TState.Aborted:begin
+   result:='aborted';
   end;
   TState.Terminated:begin
    result:='terminated';
@@ -12087,6 +12678,31 @@ begin
  fCausalAttention:=true;
  fOnLogitMask:=nil;
 
+ // Speculative decoding is off until a mode is chosen
+ fSpeculativeMode:=TPasLLMSpeculativeMode.Off;
+ fSpeculativeMaximumDraft:=8;
+ fSpeculativeAdaptive:=true;
+ fSpeculativeNGramSize:=3;
+ fSpeculativeDraftModelFile:='';
+ fSpeculativeDraftModel:=nil;
+ fSpeculativeOwnedDraftModel:=nil;
+ fSpeculativeDraftInstance:=nil;
+ fSpeculativeTarget:=nil;
+ fSpeculativeDraftTarget:=nil;
+ fSpeculativePromptLookup:=nil;
+ fSpeculativeDraftDrafter:=nil;
+ fSpeculativeMTP:=nil;
+ fSpeculativeMTPChecked:=false;
+ fSpeculativeMTPWindow:=64;
+ fSpeculativeDecoder:=nil;
+ fGenerateToken:=-1;
+ fGeneratePosition:=0;
+ fGenerateSteps:=0;
+ fGenerateStopped:=false;
+ fGenerateOutputTokens:=0;
+ fGenerateTokenTime:=0;
+ fGeneratePrevious:='';
+
  // Expert weights regrouped per layer for the expert MatMuls of the graph
  fGraphExperts1:=nil;
  fGraphExperts2:=nil;
@@ -12131,6 +12747,14 @@ end;
 
 destructor TPasLLMModelInferenceInstance.Destroy;
 begin
+ FreeAndNil(fSpeculativeDecoder);
+ ReleaseSpeculativeDraftModel;
+ FreeAndNil(fSpeculativePromptLookup);
+ if assigned(fLanguage) then begin
+  fLanguage.OnMTPRow:=nil;
+ end;
+ FreeAndNil(fSpeculativeMTP);
+ FreeAndNil(fSpeculativeTarget);
  FreeAndNil(fLanguage);
  if assigned(fJobManager) then begin
   fJobManager.Shutdown;
@@ -12193,6 +12817,26 @@ end;
 procedure TPasLLMModelInferenceInstance.SetTopP(const aValue:TPasLLMFloat);
 begin
  fSampler.SetTopP(aValue); // Set the top-p value for nucleus sampling
+end;
+
+function TPasLLMModelInferenceInstance.GetTopK:TPasLLMInt32;
+begin
+ result:=fSampler.fTopK;
+end;
+
+procedure TPasLLMModelInferenceInstance.SetTopK(const aValue:TPasLLMInt32);
+begin
+ fSampler.SetTopK(aValue);
+end;
+
+function TPasLLMModelInferenceInstance.GetMinP:TPasLLMFloat;
+begin
+ result:=fSampler.fMinP;
+end;
+
+procedure TPasLLMModelInferenceInstance.SetMinP(const aValue:TPasLLMFloat);
+begin
+ fSampler.SetMinP(aValue);
 end;
 
 procedure TPasLLMModelInferenceInstance.SetSteps(const aValue:TPasLLMInt32);
@@ -13680,6 +14324,21 @@ begin
  result:=fSampler.Sample(aLogits);
 end;
 
+procedure TPasLLMModelInferenceInstance.TokenDistribution(const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+begin
+ fSampler.Distribution(aLogits,-1,0,aDistribution);
+end;
+
+function TPasLLMModelInferenceInstance.DrawToken(const aDistribution:TPasLLMSamplerDistribution):TPasLLMInt32;
+begin
+ result:=fSampler.Draw(aDistribution);
+end;
+
+procedure TPasLLMModelInferenceInstance.Reseed(const aSeed:TPasLLMUInt64);
+begin
+ fPCG32.Init(aSeed);
+end;
+
 function TPasLLMModelInferenceInstance.ForwardMultimodal(const aTokens:array of TPasLLMInt32;const aImages:array of TPasLLMLanguageImage;
                                                         const aPosition:TPasLLMInt32;out aNextPosition:TPasLLMInt32):PPasLLMFloatArray;
 begin
@@ -14007,6 +14666,9 @@ begin
  fGraphBackend:=Backend;
  fRunState.fCacheBackend:=Backend;
  fBackendType:=Target;
+ fWarmVerificationRows:=0;
+ fMTPHeadWarm:=false;
+ WarmSpeculation(fSpeculativeMode,fSpeculativeMaximumDraft);
 end;
 
 procedure TPasLLMModelInferenceInstance.GraphCompareMismatch(const aTensor:TPasLLMGraphTensor;const aMaximumAbsoluteDifference,aRelativeRMS:TPasLLMDouble);
@@ -14732,7 +15394,8 @@ var PromptTokens:TPasLLMInt32DynamicArray;
     PromptAccumulatedTime,PromptAccumulatedTokens,
     OutputAccumulatedTime,OutputAccumulatedTokens:TPasLLMUInt64; // Variables for performance measurement
     Previous,Output:TPasLLMUTF8String;
-    LastSamplerOutput:Boolean;
+    LastSamplerOutput,Started:Boolean;
+    Decoder:TPasLLMSpeculativeDecoder;
 begin
 
  if aSteps<=0 then begin
@@ -14740,6 +15403,10 @@ begin
  end else begin
   Steps:=aSteps;
  end;
+
+ // Speculative decoding, whose prediction head then follows the rows of the prompt
+ Decoder:=SpeculativeDecoder;
+ Started:=false;
 
  // Encode the prompt into tokens
  CountPromptTokens:=0; // Initialize the token count to 0
@@ -14771,6 +15438,51 @@ begin
   while (aSteps<0) or (Steps<=0) or (Position<Steps) do begin
 
    StartTime:=GetCurrentTime; // Start the timer for performance measurement
+
+   // Speculative rounds once the prompt is evaluated up to its last token, which is pending
+   if assigned(Decoder) and ((Position+1)>=CountPromptTokens) and (Position>=PrefilledUntil) then begin
+
+    // The decoder starts with the whole prompt, the sampler penalties with the first generated token
+    if not Started then begin
+     SynchronizeSpeculativeTarget(Position);
+     Decoder.Start(slice(PPasLLMInt32Array(@PromptTokens[0])^,Position+1));
+     Decoder.Client:=self;
+     Decoder.OnDistribution:=GenerateDistribution;
+     Decoder.OnContinue:=GenerateContinue;
+     Decoder.OnToken:=GenerateToken;
+     if not LastSamplerOutput then begin
+      fSamplerPenalties.Reset;
+      LastSamplerOutput:=true;
+     end;
+     Started:=true;
+    end;
+
+    // One round, its tokens handled by GenerateToken as the single steps below handle theirs
+    fGenerateToken:=Token;
+    fGeneratePosition:=Position;
+    if (aSteps>=0) and (Steps>0) then begin
+     fGenerateSteps:=Steps;
+    end else begin
+     fGenerateSteps:=0;
+    end;
+    fGenerateStopped:=false;
+    fGenerateOutputTokens:=0;
+    fGenerateTokenTime:=0;
+    fGeneratePrevious:=Previous;
+    Decoder.Step(Token);
+    // The text output of the tokens is no output time, as in the single steps
+    inc(OutputAccumulatedTime,(GetCurrentTime-StartTime)-fGenerateTokenTime);
+    inc(OutputAccumulatedTokens,fGenerateOutputTokens);
+    Token:=fGenerateToken;
+    Position:=fGeneratePosition;
+    PrefilledUntil:=Position;
+    Previous:=fGeneratePrevious;
+    if fGenerateStopped then begin
+     break;
+    end;
+    continue;
+
+   end;
 
    // Evaluate a bounded prompt prefix, then echo its tokens in their original order.
    if Position>=PrefilledUntil then begin
@@ -14869,6 +15581,54 @@ begin
  finally
   PromptTokens:=nil; // Free the memory allocated for the tokens array
  end;
+
+end;
+
+// The sampler chain of Generate: penalties, then the sampler settings
+procedure TPasLLMModelInferenceInstance.GenerateDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+begin
+ fSamplerPenalties.Apply(aLogits);
+ fSampler.Distribution(aLogits,-1,0,aDistribution);
+end;
+
+function TPasLLMModelInferenceInstance.GenerateContinue(const aSender:TPasLLMSpeculativeDecoder):Boolean;
+begin
+ result:=not fGenerateStopped;
+end;
+
+// A token of a speculative round of Generate, as a single step there takes a sampled one: the end of the stream ends
+// the generation before its text, the step limit and the callbacks of the host after it
+function TPasLLMModelInferenceInstance.GenerateToken(const aSender:TPasLLMSpeculativeDecoder;const aToken:TPasLLMInt32):Boolean;
+var Output:TPasLLMUTF8String;
+    StartTime:TPasLLMUInt64;
+begin
+
+ fSamplerPenalties.Accept(aToken);
+ inc(fGenerateOutputTokens);
+ inc(fGeneratePosition);
+
+ if (assigned(fLanguage) and TPasLLMTokenizer.TokenContains(fModel.fConfiguration.fEndOfStreamToken,aToken)) or
+    ((not assigned(fLanguage)) and (aToken=1)) then begin
+  fGenerateStopped:=true;
+  result:=false;
+  exit;
+ end;
+
+ StartTime:=GetCurrentTime;
+ Output:=fModel.fTokenizer.SafeString(fModel.fTokenizer.Decode(fGeneratePrevious,fGenerateToken,aToken));
+ fGeneratePrevious:=Copy(fGeneratePrevious+Output,1,64);
+ fGenerateToken:=aToken;
+ if (length(Output)>0) and assigned(fOnOutput) then begin
+  fOnOutput(self,Output);
+ end;
+ inc(fGenerateTokenTime,GetCurrentTime-StartTime);
+
+ if ((fGenerateSteps>0) and (fGeneratePosition>=fGenerateSteps)) or
+    (assigned(fOnCheckTerminated) and fOnCheckTerminated(self)) or
+    (assigned(fOnCheckAbort) and fOnCheckAbort(self)) then begin
+  fGenerateStopped:=true;
+ end;
+ result:=not fGenerateStopped;
 
 end;
 
@@ -15031,6 +15791,386 @@ end;
 function TPasLLMModelInferenceInstance.CreateChatSession:TChatSession;
 begin
  result:=TChatSession.Create(self);
+end;
+
+procedure TPasLLMModelInferenceInstance.SetSpeculativeDraftModelFile(const aValue:TPasLLMUTF8String);
+begin
+ if aValue<>fSpeculativeDraftModelFile then begin
+  ReleaseSpeculativeDraftModel;
+  fSpeculativeDraftModelFile:=aValue;
+ end;
+end;
+
+procedure TPasLLMModelInferenceInstance.SetSpeculativeDraftModel(const aValue:TPasLLMModel);
+begin
+ if aValue<>fSpeculativeDraftModel then begin
+  ReleaseSpeculativeDraftModel;
+  fSpeculativeDraftModel:=aValue;
+ end;
+end;
+
+// Frees the draft instance and a draft model loaded from its file; the decoder drafts with it no more
+procedure TPasLLMModelInferenceInstance.ReleaseSpeculativeDraftModel;
+begin
+ if assigned(fSpeculativeDecoder) and (fSpeculativeDecoder.Drafter=fSpeculativeDraftDrafter) then begin
+  fSpeculativeDecoder.Drafter:=nil;
+  fSpeculativeDecoder.Client:=nil;
+ end;
+ FreeAndNil(fSpeculativeDraftDrafter);
+ FreeAndNil(fSpeculativeDraftTarget);
+ FreeAndNil(fSpeculativeDraftInstance);
+ if fSpeculativeDraftModel=fSpeculativeOwnedDraftModel then begin
+  fSpeculativeDraftModel:=nil;
+ end;
+ FreeAndNil(fSpeculativeOwnedDraftModel);
+end;
+
+// The drafter of the draft model: the model of the host, otherwise the one of the file, loaded with the context of
+// this model, and a second instance on the backend of this one
+function TPasLLMModelInferenceInstance.PrepareSpeculativeDraftModel:TPasLLMDrafter;
+var Model:TPasLLMModel;
+    Index:TPasLLMInt32;
+begin
+
+ if assigned(fSpeculativeDraftDrafter) then begin
+  result:=fSpeculativeDraftDrafter;
+  exit;
+ end;
+
+ // The model of the host or of the file
+ if (not assigned(fSpeculativeDraftModel)) and (length(fSpeculativeDraftModelFile)>0) then begin
+  fSpeculativeOwnedDraftModel:=TPasLLMModel.Create(fPasLLM,fSpeculativeDraftModelFile,fModel.fConfiguration.fMaximumSequenceLength);
+  fSpeculativeDraftModel:=fSpeculativeOwnedDraftModel;
+ end;
+ Model:=fSpeculativeDraftModel;
+ if not assigned(Model) then begin
+  raise EPasLLM.Create('Speculative decoding with a draft model needs a draft model');
+ end;
+
+ // Drafts are token ids of this model: the same vocabulary, token by token
+ if (Model.fConfiguration.fVocabularySize<>fModel.fConfiguration.fVocabularySize) or
+    (length(Model.fTokenizer.fVocab)<>length(fModel.fTokenizer.fVocab)) then begin
+  raise EPasLLM.Create('The draft model has another vocabulary');
+ end;
+ for Index:=0 to length(fModel.fTokenizer.fVocab)-1 do begin
+  if Model.fTokenizer.fVocab[Index]<>fModel.fTokenizer.fVocab[Index] then begin
+   raise EPasLLM.Create('The draft model has another tokenizer');
+  end;
+ end;
+
+ // The second instance follows the backend of this one and drafts through its language session or forward passes
+ fSpeculativeDraftInstance:=TPasLLMModelInferenceInstance.Create(Model,1);
+ fSpeculativeDraftInstance.SelectBackend(fBackendType);
+ if assigned(fSpeculativeDraftInstance.fLanguage) then begin
+  fSpeculativeDraftTarget:=TPasLLMLanguageSpeculativeTarget.Create(fSpeculativeDraftInstance.fLanguage,Model.fConfiguration.fVocabularySize,
+                                                                   Model.fConfiguration.fMaximumSequenceLength);
+ end else begin
+  fSpeculativeDraftTarget:=TPasLLMClassicSpeculativeTarget.Create(fSpeculativeDraftInstance);
+ end;
+ fSpeculativeDraftDrafter:=TPasLLMDraftModelDrafter.Create(fSpeculativeDraftTarget);
+ fSpeculativeDraftDrafter.OnDistribution:=SpeculativeDraftDistribution;
+ fSpeculativeDraftDrafter.OnRandom:=SpeculativeRandom;
+ result:=fSpeculativeDraftDrafter;
+
+end;
+
+procedure TPasLLMModelInferenceInstance.WarmSpeculation(const aMode:TPasLLMSpeculativeMode;const aDepth:TPasLLMInt32);
+var Rows:TPasLLMInt32;
+begin
+
+ if (aMode=TPasLLMSpeculativeMode.Off) or (aDepth<1) or (not fCausalAttention) or (not assigned(fLanguage)) then begin
+  exit;
+ end;
+
+ // An explicit MTP request can only verify blocks once a compatible head has been found.
+ if (aMode=TPasLLMSpeculativeMode.MTP) and (not assigned(fSpeculativeMTP)) then begin
+  exit;
+ end;
+
+ // Above sixteen positions the packed projection uses its regular prompt kernel.
+ Rows:=min(min(15,aDepth)+1,fModel.fConfiguration.fMaximumSequenceLength);
+ if (fBackendType<>TPasLLMBackendType.CPU) and (Rows>fWarmVerificationRows) then begin
+  fModel.fLanguageFile.PrepareVerification(fLanguage.Weights,Rows);
+  fWarmVerificationRows:=Rows;
+ end;
+
+end;
+
+procedure TPasLLMModelInferenceInstance.SetSpeculativeMode(const aValue:TPasLLMSpeculativeMode);
+begin
+ WarmSpeculation(aValue,fSpeculativeMaximumDraft);
+ fSpeculativeMode:=aValue;
+end;
+
+procedure TPasLLMModelInferenceInstance.SetSpeculativeMaximumDraft(const aValue:TPasLLMInt32);
+begin
+ WarmSpeculation(fSpeculativeMode,aValue);
+ fSpeculativeMaximumDraft:=aValue;
+end;
+
+// This callback runs after the target has emitted a committed row, outside its GPU command recording.
+procedure TPasLLMModelInferenceInstance.ObserveMTPRow(const aPosition,aToken,aRope:TPasLLMInt32;const aHidden:TPasLLMFloatDynamicArray);
+begin
+ if not fMTPHeadWarm then begin
+  fSpeculativeMTP.Drafter.WarmHead(aToken,aRope,aHidden);
+  fMTPHeadWarm:=true;
+ end;
+ fSpeculativeMTP.Observe(aPosition,aToken,aRope,aHidden);
+end;
+
+function TPasLLMModelInferenceInstance.PrepareSpeculativeMTP:TPasLLMMTPWindowDrafter;
+var Drafter:TPasLLMMTPDrafter;
+begin
+
+ if (not fSpeculativeMTPChecked) and assigned(fLanguage) then begin
+  Drafter:=PasLLMCreateMTPDrafter(fModel.fLanguageFile,fLanguage.Weights);
+  if assigned(Drafter) then begin
+   Drafter.OnDistribution:=SpeculativeMTPDistribution;
+   Drafter.OnRandom:=SpeculativeRandom;
+   fSpeculativeMTP:=TPasLLMMTPWindowDrafter.Create(Drafter,fSpeculativeMTPWindow);
+  end;
+  fSpeculativeMTPChecked:=true;
+ end;
+ result:=fSpeculativeMTP;
+
+end;
+
+// A uniform random number in [0,1) with 53 bits from the generator of this instance
+function TPasLLMModelInferenceInstance.SpeculativeRandom(const aSender:TObject):TPasLLMDouble;
+const Scale:TPasLLMDouble=1.0/9007199254740992.0;
+begin
+ result:=(fPCG32.Get64 shr 11)*Scale;
+end;
+
+function TPasLLMModelInferenceInstance.SpeculativeTime:TPasLLMDouble;
+begin
+ result:=GetCurrentTime/TPasLLMDouble(CLOCK_FREQUENCY);
+end;
+
+// The draft distribution of the prediction head: the sampler chain of this instance without penalties
+procedure TPasLLMModelInferenceInstance.SpeculativeMTPDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+begin
+ fSampler.Distribution(aLogits,-1,0,aDistribution);
+end;
+
+// The draft distribution: the sampler settings of this instance on the logits of the draft model, without penalties and
+// masks, which only change how many drafts are accepted
+procedure TPasLLMModelInferenceInstance.SpeculativeDraftDistribution(const aSender:TObject;const aLogits:PPasLLMFloatArray;const aDistribution:TPasLLMSamplerDistribution);
+var Sampler:TPasLLMSampler;
+begin
+ Sampler:=fSpeculativeDraftInstance.fSampler;
+ Sampler.fTemperature:=fSampler.fTemperature;
+ Sampler.fTopP:=fSampler.fTopP;
+ Sampler.fTopK:=fSampler.fTopK;
+ Sampler.fMinP:=fSampler.fMinP;
+ Sampler.Distribution(aLogits,-1,0,aDistribution);
+end;
+
+function TPasLLMModelInferenceInstance.GetSpeculativeStatistics:TPasLLMSpeculativeStatistics;
+begin
+ if assigned(fSpeculativeDecoder) then begin
+  result:=fSpeculativeDecoder.Statistics;
+ end else begin
+  result:=Default(TPasLLMSpeculativeStatistics);
+ end;
+end;
+
+function TPasLLMModelInferenceInstance.SpeculativeDecoder:TPasLLMSpeculativeDecoder;
+var Mode:TPasLLMSpeculativeMode;
+    Drafter:TPasLLMDrafter;
+    Adaptive:Boolean;
+    Minimum:TPasLLMInt32;
+begin
+
+ // Off, and attention that is not causal, decode one token per forward pass
+ result:=nil;
+ if (fSpeculativeMode=TPasLLMSpeculativeMode.Off) or (not fCausalAttention) then begin
+  if assigned(fLanguage) then begin
+   fLanguage.OnMTPRow:=nil;
+  end;
+  exit;
+ end;
+
+ // The source of drafts: automatic takes the prediction head of the model, otherwise a draft model when one is set,
+ // otherwise prompt lookup
+ Mode:=fSpeculativeMode;
+ if Mode=TPasLLMSpeculativeMode.Auto then begin
+  Drafter:=PrepareSpeculativeMTP;
+  if assigned(Drafter) then begin
+   Mode:=TPasLLMSpeculativeMode.MTP;
+  end else if assigned(fSpeculativeDraftModel) or (length(fSpeculativeDraftModelFile)>0) then begin
+   Mode:=TPasLLMSpeculativeMode.DraftModel;
+  end else begin
+   Mode:=TPasLLMSpeculativeMode.PromptLookup;
+  end;
+ end;
+ case Mode of
+  TPasLLMSpeculativeMode.PromptLookup:begin
+   if not assigned(fSpeculativePromptLookup) then begin
+    fSpeculativePromptLookup:=TPasLLMPromptLookupDrafter.Create(fModel.fConfiguration.fVocabularySize);
+   end;
+   fSpeculativePromptLookup.NGramMaximum:=max(1,fSpeculativeNGramSize);
+   Drafter:=fSpeculativePromptLookup;
+  end;
+  TPasLLMSpeculativeMode.DraftModel:begin
+   Drafter:=PrepareSpeculativeDraftModel;
+  end;
+  TPasLLMSpeculativeMode.MTP:begin
+   Drafter:=PrepareSpeculativeMTP;
+   if not assigned(Drafter) then begin
+    exit;
+   end;
+   if fSpeculativeMode=TPasLLMSpeculativeMode.MTP then begin
+    WarmSpeculation(Mode,fSpeculativeMaximumDraft);
+   end;
+  end;
+  else begin
+   exit;
+  end;
+ end;
+
+ // The rows of the session reach the prediction head only while it drafts
+ if assigned(fLanguage) then begin
+  if assigned(fSpeculativeMTP) and (Drafter=fSpeculativeMTP) then begin
+   fLanguage.OnMTPRow:=ObserveMTPRow;
+  end else begin
+   fLanguage.OnMTPRow:=nil;
+  end;
+ end;
+
+ // The language session or the forward passes of this instance verify
+ if not assigned(fSpeculativeTarget) then begin
+  if assigned(fLanguage) then begin
+   fSpeculativeTarget:=TPasLLMLanguageSpeculativeTarget.Create(fLanguage,fModel.fConfiguration.fVocabularySize,
+                                                               fModel.fConfiguration.fMaximumSequenceLength);
+  end else begin
+   fSpeculativeTarget:=TPasLLMClassicSpeculativeTarget.Create(self);
+  end;
+ end;
+ if not assigned(fSpeculativeDecoder) then begin
+  fSpeculativeDecoder:=TPasLLMSpeculativeDecoder.Create(fSpeculativeTarget,Drafter);
+  fSpeculativeDecoder.OnRandom:=SpeculativeRandom;
+  fSpeculativeDecoder.OnTime:=SpeculativeTime;
+ end;
+ if fSpeculativeDecoder.Drafter<>Drafter then begin
+  fSpeculativeDecoder.Drafter:=Drafter;
+  fSpeculativeDecoder.Client:=nil;
+ end;
+
+ // Automatic speculation decodes single steps where drafts would not pay
+ if fSpeculativeDecoder.MaximumDraft<>fSpeculativeMaximumDraft then begin
+  fSpeculativeDecoder.MaximumDraft:=fSpeculativeMaximumDraft;
+ end;
+ if fSpeculativeMode=TPasLLMSpeculativeMode.Auto then begin
+  Adaptive:=true;
+  Minimum:=0;
+ end else begin
+  Adaptive:=fSpeculativeAdaptive;
+  Minimum:=1;
+ end;
+ if fSpeculativeDecoder.Adaptive<>Adaptive then begin
+  fSpeculativeDecoder.Adaptive:=Adaptive;
+ end;
+ if fSpeculativeDecoder.MinimumDraft<>Minimum then begin
+  fSpeculativeDecoder.MinimumDraft:=Minimum;
+ end;
+ result:=fSpeculativeDecoder;
+
+end;
+
+// The forward passes of the classic decoder continue at the position; a language session goes back to it
+procedure TPasLLMModelInferenceInstance.SynchronizeSpeculativeTarget(const aPosition:TPasLLMInt32);
+begin
+ if fSpeculativeTarget is TPasLLMClassicSpeculativeTarget then begin
+  TPasLLMClassicSpeculativeTarget(fSpeculativeTarget).Seek(aPosition);
+ end else if assigned(fLanguage) and (fLanguage.Count<>aPosition) then begin
+  if (aPosition<0) or (aPosition>fLanguage.Count) then begin
+   raise EPasLLM.Create('Speculative decoding starts beyond the language session');
+  end;
+  fLanguage.Seek(aPosition);
+ end;
+end;
+
+{ TPasLLMClassicSpeculativeTarget }
+
+constructor TPasLLMClassicSpeculativeTarget.Create(const aInstance:TPasLLMModelInferenceInstance);
+begin
+ inherited Create;
+ fInstance:=aInstance;
+ fPosition:=0;
+ fPending:=0;
+end;
+
+destructor TPasLLMClassicSpeculativeTarget.Destroy;
+begin
+ inherited Destroy;
+end;
+
+function TPasLLMClassicSpeculativeTarget.VocabularySize:TPasLLMInt32;
+begin
+ result:=fInstance.fModel.fConfiguration.fVocabularySize;
+end;
+
+function TPasLLMClassicSpeculativeTarget.Position:TPasLLMInt32;
+begin
+ result:=fPosition;
+end;
+
+// A block stays within the context, past it a pass takes one token while the attention sinks rotate
+function TPasLLMClassicSpeculativeTarget.MaximumBlock:TPasLLMInt32;
+const BlockLimit=256;
+begin
+ result:=min(BlockLimit,max(1,fInstance.fModel.fConfiguration.fMaximumSequenceLength-fPosition));
+end;
+
+function TPasLLMClassicSpeculativeTarget.Verify(const aTokens:array of TPasLLMInt32):PPasLLMFloatArray;
+begin
+ if assigned(fInstance.fLanguage) then begin
+  raise EPasLLM.Create('A language session verifies through its own target');
+ end;
+ if (length(aTokens)<1) or (length(aTokens)>MaximumBlock) then begin
+  raise EPasLLM.Create('Speculative block outside the context');
+ end;
+ fInstance.ForwardTokens(aTokens,fPosition,[TPasLLMForwardOutput.AllLogits]);
+ fPending:=length(aTokens);
+ result:=fInstance.AllLogits;
+end;
+
+procedure TPasLLMClassicSpeculativeTarget.Commit(const aCount:TPasLLMInt32);
+begin
+ if (aCount<0) or (aCount>fPending) then begin
+  raise EPasLLM.Create('Commit beyond the verified rows');
+ end;
+ inc(fPosition,aCount);
+ fPending:=0;
+end;
+
+procedure TPasLLMClassicSpeculativeTarget.Prefill(const aTokens:array of TPasLLMInt32);
+var Index,Count:TPasLLMInt32;
+begin
+ Index:=0;
+ while Index<length(aTokens) do begin
+  Count:=min(length(aTokens)-Index,MaximumBlock);
+  fInstance.ForwardTokens(slice(PPasLLMInt32Array(@aTokens[Index])^,Count),fPosition,[]);
+  inc(fPosition,Count);
+  inc(Index,Count);
+ end;
+ fPending:=0;
+end;
+
+function TPasLLMClassicSpeculativeTarget.Rewind(const aPosition:TPasLLMInt32):Boolean;
+begin
+ result:=(aPosition>=0) and (aPosition<=fPosition);
+ if result then begin
+  fPosition:=aPosition;
+  fPending:=0;
+ end;
+end;
+
+procedure TPasLLMClassicSpeculativeTarget.Seek(const aPosition:TPasLLMInt32);
+begin
+ fPosition:=max(0,aPosition);
+ fPending:=0;
 end;
 
 { TPasLLMKeyValueState }

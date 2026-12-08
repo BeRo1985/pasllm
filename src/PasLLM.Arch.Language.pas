@@ -69,6 +69,8 @@ interface
 uses Classes,SysUtils,SyncObjs,PasJSON,PasMP,PasLLM.Types,PasLLM.Collections,PasLLM.SafeTensors,PasLLM.Loader.GGUF,
      PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Arch.ACEStep.Condition.Layers;
 
+const PasLLMVerifyBlockLimit=32;
+
 type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
 
      TPasLLMLanguagePlacement=(Layers,Tiered);
@@ -107,6 +109,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fPermutedHeads:boolean;
        fProjectionKernel:TPasLLMGPUKernel;
        fPromptKernels:array[0..1] of TPasLLMGPUKernel;
+       fShortKernels:array[2..16] of TPasLLMGPUKernel;
        fTiles:TPasLLMPackedTiles;
        function PromptKernel(const aContext:TPasLLMGPUContext;const aTileRows:TPasLLMInt32):TPasLLMGPUKernel;
       public
@@ -179,6 +182,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
       private
        fHost:TPasLLMCondLayers;
        fCPUQ8KActivations:boolean;
+       fVerifyProjections:TPasLLMInt32;
        fPlacement:TPasLLMLanguagePlacement;
        fDepth,fDeviceLayers:integer;
        fBudget,fClock:Int64;
@@ -201,8 +205,6 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function DeviceState(const aMemory:TPasLLMFloatDynamicArray):TPasLLMGPUBuffer;
        procedure PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
                             const aFromIndex,aToIndex:TPasMPNativeInt);
-       function TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aOutputs:TPasLLMInt32;
-                              out aOutput:TPasLLMFloatDynamicArray):boolean;
        function GetVectorInput:TPasLLMGPUBuffer;
        function ProjectTile(const aName:string;const aExpert,aWidth:integer;const aInput:TPasLLMFloatDynamicArray;
                             const aFirst,aCount:Int64;const aRead:TPasLLMLanguageTileReader;const aSoftCap:TPasLLMFloat=0.0):TPasLLMFloatDynamicArray;
@@ -211,6 +213,8 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
       protected
        fGGUF:boolean;
        fOps:TPasLLMCondLayers;
+       function TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aOutputs:TPasLLMInt32;
+                              out aOutput:TPasLLMFloatDynamicArray;const aPermutedHeads:boolean=false):boolean;
        function TryHostRows(const aTensor:TPasLLMGGUFTensor;const aLock:TCriticalSection;const aInput:TPasLLMFloatDynamicArray;
                             const aWidth,aOutputs:TPasLLMInt32;const aBase:TPasLLMInt64;const aSoftCap:TPasLLMFloat;
                             out aOutput:TPasLLMFloatDynamicArray):boolean;
@@ -218,8 +222,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function MappedBF16(const aName:string):pointer; virtual;
        function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
                                 const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean; virtual;
-       // Several input rows of width aWidth through the packed rows of a matrix on the host, for checkpoints that store
-       // the matrix under another name or in another row order.
+       // Project a block in the physical row or column order used by a packed checkpoint.
        function TryPackedRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aRows:TPasLLMInt32;
                               out aOutput:TPasLLMFloatDynamicArray):boolean; virtual;
        function ProjectPackedGGUF(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32;
@@ -260,7 +263,9 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        procedure ReleaseState(const aMemory:TPasLLMFloatDynamicArray;const aReadBack:boolean=false);
        // Copy the states of a position into a new snapshot, device states on the device. Nil when device memory is
        // short.
-       function SaveStates(const aPosition:TPasLLMInt32;const aStates:TPasLLMLanguageStates):TPasLLMLanguageSnapshot;
+       // During recording the caller holds the device lock and has ordered earlier writes to the live states.
+       function SaveStates(const aPosition:TPasLLMInt32;const aStates:TPasLLMLanguageStates;
+                           const aRecording:boolean=false):TPasLLMLanguageSnapshot;
        // Write the copies back into the same states, in the order they were saved.
        procedure RestoreStates(const aSnapshot:TPasLLMLanguageSnapshot;const aStates:TPasLLMLanguageStates);
        function RunRecurrent(const aDevice:TPasLLMBackendGPU;const aKernel:TPasLLMUTF8String;
@@ -282,6 +287,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                                     const aRead:TPasLLMLanguageTileReader):TPasLLMFloatDynamicArray;
        function LinearRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32;
                            const aExpert:TPasLLMInt32=-1):TPasLLMFloatDynamicArray;
+       function VerifyLinearRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32):TPasLLMFloatDynamicArray;
        property GGUF:boolean read fGGUF;
      end;
 
@@ -309,12 +315,35 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        property DeviceBytes:TPasLLMInt64 read fDeviceBytes;
      end;
 
+     TPasLLMLanguageVerifyRow=record
+      Hidden:TPasLLMFloatDynamicArray;
+      Layers:array of TPasLLMLanguageSnapshot;
+     end;
+     PPasLLMLanguageVerifyRow=^TPasLLMLanguageVerifyRow;
+
      { TPasLLMLanguageDecoder }
      TPasLLMLanguageDecoder=class
+      private
+       fVerifyPosition:TPasLLMInt32;
+       fVerifyBase:TPasLLMLanguageSnapshot;
+       fVerifyRows:array of TPasLLMLanguageVerifyRow;
       protected
        fWeights:TPasLLMLanguageWeights;
        fConfig:TPasJSONItemObject;
        fRootConfig:TPasJSONItemObject;
+       function OutputWeight:string; virtual;
+       function OutputSoftCap:TPasLLMFloat; virtual;
+       function OutputVocabulary(const aProjected:TPasLLMInt32):TPasLLMInt32; virtual;
+       function Verifying:boolean;
+       function NeedsVerifyBase:boolean; virtual;
+       function LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates; virtual;
+       function CollectLayerStates(const aSlots:TPasLLMInt32):TPasLLMLanguageStates;
+       procedure CaptureVerifyStates(const aRow,aSlot:TPasLLMInt32;const aStates:TPasLLMLanguageStates;
+                                     const aRecording:boolean=false);
+       procedure CaptureVerifyHidden(const aRow:TPasLLMInt32;const aHidden:TPasLLMFloatDynamicArray);
+       procedure VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                            out aRows:TPasLLMFloatDynamicArrayDynamicArray); virtual;
+       procedure CommitVerifyRows(const aCount:TPasLLMInt32); virtual;
       public
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); virtual;
        destructor Destroy; override;
@@ -329,6 +358,12 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        procedure Truncate(const aPosition:TPasLLMInt32); virtual;
        function SaveSnapshot:TPasLLMLanguageSnapshot;
        procedure RestoreSnapshot(const aSnapshot:TPasLLMLanguageSnapshot);
+       procedure BeginVerification(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                   out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+       procedure FinishVerification(const aCount:TPasLLMInt32);
+       procedure ClearVerification;
+       function VerifiedHidden(const aRow:TPasLLMInt32):TPasLLMFloatDynamicArray;
+       function LogitsRows(const aRows:TPasLLMFloatDynamicArrayDynamicArray):TPasLLMFloatDynamicArrayDynamicArray;
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                       const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); virtual; abstract;
        function EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens; virtual; abstract;
@@ -340,7 +375,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
 
 implementation
 
-uses Math,PasLLM.Arch.ACEStep.Condition.GPU,PasLLM.Tensor,PasLLM.Backend.CPU.GGUF;
+uses Math,PasLLM.Arch.ACEStep.Condition.GPU,PasLLM.Tensor,PasLLM.Backend.CPU.GGUF,PasLLM.Loader.GGUF.IQ;
 
 type TPasLLMQ8KRowDot=function(const aWeights:pointer;const aBlocks:TPasLLMQ8KBlocks):TPasLLMFloat;
      TPasLLMHostRows=record
@@ -348,6 +383,9 @@ type TPasLLMQ8KRowDot=function(const aWeights:pointer;const aBlocks:TPasLLMQ8KBl
       PackedData:PPasLLMUInt8Array;
       Input:PPasLLMFloatArray;
       Q8K:TPasLLMQ8KBlocks;
+      Q8KRows:array of TPasLLMQ8KBlocks;
+      Q8KMixed:boolean;
+      Q8KInterleaved:TPasLLMQ8KBlocks;
       Q8KDot:TPasLLMQ8KRowDot;
       Output:PPasLLMFloatArray;
       Stride:TPasLLMSizeInt;
@@ -466,20 +504,26 @@ begin
 
 end;
 
-// Adjacent workgroups use one packed weight row for multiple prompt positions.
+// Choose how a device tile reuses its packed weights across the prompt positions.
 procedure TPasLLMPackedMatrix.RecordRows(const aGPU:TPasLLMBackendGPU;const aInput,aOutput:TPasLLMGPUBuffer;
                                         const aPositions,aOffset,aStride:TPasLLMInt32;const aBarrier:boolean);
-var Index,First,Count,TileRows:TPasLLMInt32;
+var Index,First,Count,TileRows,MinimumPositions:TPasLLMInt32;
     Kernel:TPasLLMGPUKernel;
     Tiled:boolean;
 begin
 
- // Prompt rows outside the prompt kernel and individual tokens share the pipeline for this weight format.
+ // Single tokens and long prompts outside the tiled kernel use the standard vector projection.
  Kernel:=ProjectionKernel(aGPU.GPUContext);
 
- // The prompt kernel covers BF16, Q8_0, Q4_K, Q5_K and Q6_K rows of whole steps of 128 weights. It decodes each row
- // once for up to 32 positions; few rows times positions run faster one row and position per workgroup.
- Tiled:=(aPositions>=8) and (fBlockBytes in [2,34,144,176,210]) and ((fWidth and 127)=0) and
+ // The prompt kernel covers F32, BF16, Q8_0, Q4_K, Q5_K and Q6_K rows of whole steps of 128 weights. It decodes each row
+ // once for up to 32 positions, from the number of positions the device sets, for BF16 rows separately. Small matrices
+ // and fewer positions use the short-block kernel below for two to sixteen positions.
+ if fBlockBytes=2 then begin
+  MinimumPositions:=aGPU.GPUContext.PromptMatrixBF16Positions;
+ end else begin
+  MinimumPositions:=aGPU.GPUContext.PromptMatrixPositions;
+ end;
+ Tiled:=(((aPositions>=MinimumPositions) and (fBlockBytes in [2,4,34,144,176,210])) and ((fWidth and 127)=0)) and
         ((TPasLLMInt64(fRows)*aPositions)>=16384);
 
  First:=0;
@@ -497,6 +541,14 @@ begin
                      ['blocks','firstRow','weightRow','rows','positions','inputStride','outputStride'],
                      [fBlocks,aOffset+First,fWeightRow,Count,aPositions,fWidth,aStride],
                      (Count+(TileRows-1)) div TileRows,(aPositions+31) div 32,1,aBarrier and (Index=(length(fTiles)-1)));
+  end else if (aPositions>=2) and (aPositions<=16) then begin
+   if not assigned(fShortKernels[aPositions]) then begin
+    fShortKernels[aPositions]:=aGPU.GPUContext.ShortKernel(aPositions,fBlockBytes);
+   end;
+   aGPU.RecordKernel(fShortKernels[aPositions],[aInput,fTiles[Index],aOutput],
+                     ['blocks','blockBytes','firstRow','inputStride','outputStride','weightRow','shortRows'],
+                     [fBlocks,fBlockBytes,aOffset+First,fWidth,aStride,fWeightRow,Count],
+                     (Count+3) div 4,1,1,aBarrier and (Index=(length(fTiles)-1)));
   end else begin
    aGPU.RecordKernel(Kernel,[aInput,fTiles[Index],aOutput],
                      ['blocks','blockBytes','firstRow','inputStride','outputStride','weightRow'],
@@ -766,10 +818,21 @@ begin
  result:=fHost.Pool;
 end;
 
+// An appended prediction layer follows the last trunk layer in both HF and GGUF placement.
+function PlacementLayer(const aName:string;const aDepth:TPasLLMInt32):TPasLLMInt32;
+begin
+
+ result:=LayerNumber(aName);
+ if (aDepth>0) and ((copy(aName,1,4)='mtp.') or (result=aDepth)) then begin
+  result:=aDepth-1;
+ end;
+
+end;
+
 function TPasLLMLanguageWeights.DeviceForLayer(const aName:string):TPasLLMBackendGPU;
 begin
  result:=nil;
- if (fOps is TPasLLMCondLayersGPU) and TPasLLMOffload.UsesDevice(LayerNumber(aName),fDepth,fDeviceLayers) then begin
+ if (fOps is TPasLLMCondLayersGPU) and TPasLLMOffload.UsesDevice(PlacementLayer(aName,fDepth),fDepth,fDeviceLayers) then begin
   result:=TPasLLMCondLayersGPU(fOps).Backend;
  end;
 end;
@@ -817,7 +880,8 @@ begin
  end;
 end;
 
-function TPasLLMLanguageWeights.SaveStates(const aPosition:TPasLLMInt32;const aStates:TPasLLMLanguageStates):TPasLLMLanguageSnapshot;
+function TPasLLMLanguageWeights.SaveStates(const aPosition:TPasLLMInt32;const aStates:TPasLLMLanguageStates;
+                                          const aRecording:boolean):TPasLLMLanguageSnapshot;
 var Index:TPasLLMInt32;
     Item:PPasLLMLanguageStateCopy;
     Bytes:TPasLLMSizeInt;
@@ -850,7 +914,9 @@ begin
    GPU:=TPasLLMCondLayersGPU(fOps).Backend;
    Context:=GPU.GPUContext;
    Failed:=false;
-   Context.Lock.Acquire;
+   if not aRecording then begin
+    Context.Lock.Acquire;
+   end;
    try
 
     // Allocate all device copies before recording, a device short of memory gets no snapshot.
@@ -869,25 +935,33 @@ begin
      end;
     end;
 
-    // One submission copies every device state.
+    // Within a block the subsequent row may overwrite the live state in the same submission.
     if (not Failed) and (result.fDeviceBytes>0) then begin
-     GPU.BeginKernelBatch;
+     if not aRecording then begin
+      GPU.BeginKernelBatch;
+     end;
      try
       for Index:=0 to length(aStates)-1 do begin
        Item:=@result.fCopies[Index];
        if assigned(Item^.Device) then begin
-        GPU.RecordCopy(DeviceState(aStates[Index].Values),Item^.Device,0,0,Item^.Count*SizeOf(TPasLLMFloat),false);
+        GPU.RecordCopy(DeviceState(aStates[Index].Values),Item^.Device,0,0,Item^.Count*SizeOf(TPasLLMFloat),aRecording);
        end;
       end;
      except
-      GPU.EndKernelBatch(false);
+      if not aRecording then begin
+       GPU.EndKernelBatch(false);
+      end;
       raise;
      end;
-     GPU.EndKernelBatch(true);
+     if not aRecording then begin
+      GPU.EndKernelBatch(true);
+     end;
     end;
 
    finally
-    Context.Lock.Release;
+    if not aRecording then begin
+     Context.Lock.Release;
+    end;
    end;
    if Failed then begin
     FreeAndNil(result);
@@ -1516,7 +1590,7 @@ var Ops:TPasLLMCondLayers;
 begin
 
  Ops:=fOps;
- if not TPasLLMOffload.UsesDevice(LayerNumber(aName),fDepth,fDeviceLayers) then begin
+ if not TPasLLMOffload.UsesDevice(PlacementLayer(aName,fDepth),fDepth,fDeviceLayers) then begin
   Ops:=fHost;
  end;
  Entry:=nil;
@@ -1686,7 +1760,7 @@ var GPU:TPasLLMBackendGPU;
     Matrix:TPasLLMPackedMatrix;
     ResidentTiles:TPasLLMPackedTiles;
     Recording:boolean;
-    Blocks,BlockSize,BlockBytes,First,Count,TileRows:TPasLLMInt32;
+    Blocks,BlockSize,BlockBytes,First,Count,TileRows,HeaderBytes:TPasLLMInt32;
     RowBytes,Limit,Bytes,AlignedBytes:TPasLLMInt64;
     Raw:TPasLLMUInt8DynamicArray;
     Key:string;
@@ -1707,6 +1781,15 @@ begin
  Blocks:=length(aInput) div BlockSize;
  BlockBytes:=TPasLLMGGUF.GGMLTypeSize(aTensor.GGMLType);
  RowBytes:=TPasLLMInt64(Blocks)*BlockBytes;
+
+ // Both three-bit formats have 110-byte blocks. Mark each tile with its encoding and keep the IQ3_S codebook beside it.
+ HeaderBytes:=0;
+ if aTensor.GGMLType=TPasLLMGGMLType.IQ3_S then begin
+  HeaderBytes:=SizeOf(TPasLLMUInt32)+PasLLMIQ3SGridBytes;
+ end else if aTensor.GGMLType=TPasLLMGGMLType.Q3_K then begin
+  HeaderBytes:=SizeOf(TPasLLMUInt32);
+ end;
+
  Limit:=fDenseBudget;
  if fAutoDenseCache then begin
   Limit:=AutomaticDenseCacheLimit(Context);
@@ -1717,7 +1800,7 @@ begin
  if Limit>0 then begin
   Bytes:=min(Bytes,Limit);
  end;
- TileRows:=min(Int64(65535),max(Int64(1),Bytes div RowBytes));
+ TileRows:=min(Int64(65535),max(Int64(1),(Bytes-HeaderBytes) div RowBytes));
  result:=nil;
  SetLength(result,aRows);
  Recording:=false;
@@ -1749,7 +1832,7 @@ begin
   while First<aRows do begin
    Count:=min(aRows-First,TileRows);
    Bytes:=Count*RowBytes;
-   AlignedBytes:=(Bytes+3) and (not Int64(3));
+   AlignedBytes:=((Bytes+HeaderBytes)+3) and (not Int64(3));
    Key:='gguf/'+aName+'/'+IntToStr(First);
    Temporary:=nil;
    try
@@ -1760,9 +1843,16 @@ begin
     end else begin
      FinishBatch(true);
      SetLength(Raw,AlignedBytes);
+     if HeaderBytes>0 then begin
+      PPasLLMUInt32(pointer(Raw))^:=ord(aTensor.GGMLType);
+      if aTensor.GGMLType=TPasLLMGGMLType.IQ3_S then begin
+       PasLLMCopyIQ3SGrid(@Raw[SizeOf(TPasLLMUInt32)]);
+      end;
+     end;
+
      aLock.Acquire;
      try
-      aTensor.ReadDataRange(((aBase div BlockSize)*BlockBytes)+(First*RowBytes),Bytes,pointer(Raw));
+      aTensor.ReadDataRange(((aBase div BlockSize)*BlockBytes)+(First*RowBytes),Bytes,@Raw[HeaderBytes]);
      finally
       aLock.Release;
      end;
@@ -1866,6 +1956,17 @@ begin
   inc(First,Count);
  end;
 
+end;
+
+// Confirmed rows use the same host activation precision as the corresponding individual projections.
+function TPasLLMLanguageWeights.VerifyLinearRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32):TPasLLMFloatDynamicArray;
+begin
+ inc(fVerifyProjections);
+ try
+  result:=LinearRows(aName,aInput,aWidth);
+ finally
+  dec(fVerifyProjections);
+ end;
 end;
 
 function TPasLLMLanguageWeights.LinearRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth:TPasLLMInt32;
@@ -2119,6 +2220,545 @@ asm
 end;
 {$endif}
 
+type TPasLLMScaledCodes=array[0..255] of TPasLLMInt16;
+     TPasLLMGroupMinima=array[0..15] of TPasLLMInt16;
+
+{$ifdef cpuamd64}
+function ScaledMinimumAVX2(const aMinima,aSums:pointer):TPasLLMInt32; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ vmovdqu ymm0,[rcx]
+ vpmaddwd ymm0,ymm0,[rdx]
+ vextracti128 xmm1,ymm0,1
+ vpaddd xmm0,xmm0,xmm1
+ vphaddd xmm0,xmm0,xmm0
+ vphaddd xmm0,xmm0,xmm0
+ vmovd eax,xmm0
+ vzeroupper
+end;
+{$endif}
+
+// Expand one GGUF superblock into signed, scaled integer levels and its eight group minima.
+procedure DecodeScaledBlock(const aWeight:PPasLLMUInt8Array;const aQ4:boolean;out aCodes:TPasLLMScaledCodes;
+                            out aMinima:TPasLLMGroupMinima;out aScale,aOffset:TPasLLMFloat);
+type TPasLLMSubscales=array[0..15] of TPasLLMInt32;
+var GroupIndex,Index,Half,Subscale,Minimum,Base,LowA,LowB,HighBits:TPasLLMInt32;
+    Scales:TPasLLMSubscales;
+begin
+
+ if aQ4 then begin
+
+  // Each pair of groups shares the low and high nibbles of the same 32 bytes.
+  aScale:=ConvertFloat16ToFloat32(PPasLLMUInt16(@aWeight^[0])^);
+  aOffset:=ConvertFloat16ToFloat32(PPasLLMUInt16(@aWeight^[2])^);
+  for GroupIndex:=0 to 7 do begin
+   if GroupIndex<4 then begin
+    Scales[GroupIndex]:=aWeight^[4+GroupIndex] and 63;
+    Minimum:=aWeight^[8+GroupIndex] and 63;
+   end else begin
+    Scales[GroupIndex]:=(aWeight^[8+GroupIndex] and 15) or ((aWeight^[GroupIndex] shr 6) shl 4);
+    Minimum:=(aWeight^[8+GroupIndex] shr 4) or ((aWeight^[4+GroupIndex] shr 6) shl 4);
+   end;
+   aMinima[GroupIndex*2]:=Minimum;
+   aMinima[(GroupIndex*2)+1]:=Minimum;
+  end;
+  for GroupIndex:=0 to 3 do begin
+   for Index:=0 to 31 do begin
+    LowA:=aWeight^[(16+(GroupIndex*32))+Index];
+    Base:=(GroupIndex*64)+Index;
+    aCodes[Base]:=(LowA and 15)*Scales[GroupIndex*2];
+    aCodes[Base+32]:=(LowA shr 4)*Scales[(GroupIndex*2)+1];
+   end;
+  end;
+
+ end else begin
+
+  // Each pair of low bytes and one high byte supply four signed six-bit levels.
+  aScale:=ConvertFloat16ToFloat32(PPasLLMUInt16(@aWeight^[208])^);
+  aOffset:=0.0;
+  for GroupIndex:=0 to 15 do begin
+   Scales[GroupIndex]:=TPasLLMInt8(aWeight^[192+GroupIndex]);
+  end;
+  for Half:=0 to 1 do begin
+   for Index:=0 to 31 do begin
+    LowA:=aWeight^[(Half*64)+Index];
+    LowB:=aWeight^[((Half*64)+32)+Index];
+    HighBits:=aWeight^[((Half*32)+128)+Index];
+    Base:=(Half*128)+Index;
+    Subscale:=(Half*8)+(Index shr 4);
+    aCodes[Base]:=(((LowA and 15) or ((HighBits and 3) shl 4))-32)*Scales[Subscale];
+    aCodes[Base+32]:=(((LowB and 15) or ((HighBits and 12) shl 2))-32)*Scales[Subscale+2];
+    aCodes[Base+64]:=(((LowA shr 4) or (HighBits and 48))-32)*Scales[Subscale+4];
+    aCodes[Base+96]:=(((LowB shr 4) or ((HighBits shr 2) and 48))-32)*Scales[Subscale+6];
+   end;
+  end;
+
+ end;
+
+end;
+
+{$ifdef cpuamd64}
+// All products fit in signed 32 bits, so the vector reduction preserves the exact integer sum.
+function ScaledDotAVX2(const aCodes,aValues:pointer):TPasLLMInt32; assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ xor eax,eax
+ vpxor ymm0,ymm0,ymm0
+@Chunk:
+ vpmovsxbw ymm1,dqword ptr [rdx+rax]
+ vpmaddwd ymm1,ymm1,yword ptr [rcx+rax*2]
+ vpaddd ymm0,ymm0,ymm1
+ add eax,16
+ cmp eax,256
+ jb @Chunk
+ vextracti128 xmm1,ymm0,1
+ vpaddd xmm0,xmm0,xmm1
+ vphaddd xmm0,xmm0,xmm0
+ vphaddd xmm0,xmm0,xmm0
+ vmovd eax,xmm0
+ vzeroupper
+end;
+{$endif}
+
+{$ifdef cpuamd64}
+const Q8KDotFeatures=PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F16C_Mask;
+
+type TPasLLMRowBlockShape=packed record
+      Positions:TPasLLMInt32;
+      Blocks:TPasLLMInt32;
+      Bytes:TPasLLMInt32;
+     end;
+
+// Transpose four groups at a time within each 128-bit lane, matching the packed weight lanes.
+procedure InterleaveQ8KValues(const aInput,aOutput:pointer;const aGroupStep,aHalfStep:TPasLLMSizeInt); assembler;
+                             {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+@Half:
+ vmovdqu ymm0,[rcx]
+ vmovdqu ymm1,[rcx+r8]
+ lea rax,[rcx+r8*2]
+ vmovdqu ymm2,[rax]
+ vmovdqu ymm3,[rax+r8]
+ vpunpckldq ymm4,ymm0,ymm1
+ vpunpckhdq ymm5,ymm0,ymm1
+ vpunpckldq ymm0,ymm2,ymm3
+ vpunpckhdq ymm1,ymm2,ymm3
+ vpunpcklqdq ymm2,ymm4,ymm0
+ vpunpckhqdq ymm3,ymm4,ymm0
+ vmovdqu [rdx],ymm2
+ vmovdqu [rdx+32],ymm3
+ vpunpcklqdq ymm2,ymm5,ymm1
+ vpunpckhqdq ymm3,ymm5,ymm1
+ vmovdqu [rdx+64],ymm2
+ vmovdqu [rdx+96],ymm3
+ test r9,r9
+ jz @Done
+ add rcx,r9
+ add rdx,128
+ xor r9d,r9d
+ jmp @Half
+@Done:
+ vzeroupper
+end;
+
+// Keep the positions of one superblock contiguous while output rows stream through the workers.
+procedure InterleaveQ8KRows(var aJob:TPasLLMHostRows);
+var BlockIndex,Position,GroupStep,HalfStep:TPasLLMInt32;
+    Input,Output:PPasLLMQ8KBlock;
+begin
+ if aJob.Encoding=TPasLLMGGMLType.Q4_K then begin
+  GroupStep:=64;
+  HalfStep:=32;
+ end else begin
+  GroupStep:=32;
+  HalfStep:=128;
+ end;
+ SetLength(aJob.Q8KInterleaved,(aJob.Width div 256)*aJob.Positions);
+ for BlockIndex:=0 to (aJob.Width div 256)-1 do begin
+  for Position:=0 to aJob.Positions-1 do begin
+   Input:=@aJob.Q8KRows[Position][BlockIndex];
+   Output:=@aJob.Q8KInterleaved[(BlockIndex*aJob.Positions)+Position];
+   Output^.Scale:=Input^.Scale;
+   Output^.Sums:=Input^.Sums;
+   InterleaveQ8KValues(@Input^.Values,@Output^.Values,GroupStep,HalfStep);
+  end;
+ end;
+end;
+
+// One output row. Keep its eight vectors of unsigned codes live until all positions consume the superblock.
+procedure InterleavedRowAVX2(const aWeight,aInputs,aSums:pointer;const aShape:pointer); assembler;
+                             {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+const Nibbles:array[0..3] of TPasLLMUInt64=($0f0f0f0f0f0f0f0f,$0f0f0f0f0f0f0f0f,$0f0f0f0f0f0f0f0f,$0f0f0f0f0f0f0f0f);
+      HighBits:array[0..3] of TPasLLMUInt64=($3030303030303030,$3030303030303030,$3030303030303030,$3030303030303030);
+      LowSix:TPasLLMUInt32=$3f3f3f3f;
+      EvenScales:array[0..15] of TPasLLMUInt8=(0,128,0,128,2,128,2,128,4,128,4,128,6,128,6,128);
+      OddScales:array[0..15] of TPasLLMUInt8=(1,128,1,128,3,128,3,128,5,128,5,128,7,128,7,128);
+      SignedScales:array[0..31] of TPasLLMUInt8=(0,1,0,1,4,5,4,5,8,9,8,9,12,13,12,13,
+                                                2,3,2,3,6,7,6,7,10,11,10,11,14,15,14,15);
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ sub rsp,168
+ vmovdqu [rsp+0],xmm6
+ vmovdqu [rsp+16],xmm7
+ vmovdqu [rsp+32],xmm8
+ vmovdqu [rsp+48],xmm9
+ vmovdqu [rsp+64],xmm10
+ vmovdqu [rsp+80],xmm11
+ vmovdqu [rsp+96],xmm12
+ vmovdqu [rsp+112],xmm13
+ vmovdqu [rsp+128],xmm14
+ vmovdqu [rsp+144],xmm15
+ mov r10d,[r9+4]
+ cmp dword ptr [r9+8],144
+ jne @Q6Block
+
+@Q4Block:
+ // Each byte supplies an even and an odd group's level at the same column.
+ vmovdqu ymm12,[rcx+16]
+ vmovdqu ymm13,[rcx+48]
+ vmovdqu ymm14,[rcx+80]
+ vmovdqu ymm15,[rcx+112]
+ vpunpckldq ymm0,ymm12,ymm13
+ vpunpckhdq ymm1,ymm12,ymm13
+ vpunpckldq ymm2,ymm14,ymm15
+ vpunpckhdq ymm3,ymm14,ymm15
+ vpunpcklqdq ymm12,ymm0,ymm2
+ vpunpckhqdq ymm13,ymm0,ymm2
+ vpunpcklqdq ymm14,ymm1,ymm3
+ vpunpckhqdq ymm15,ymm1,ymm3
+ vpand ymm0,ymm12,[rip+Nibbles]
+ vpsrlw ymm4,ymm12,4
+ vpand ymm4,ymm4,[rip+Nibbles]
+ vpand ymm1,ymm13,[rip+Nibbles]
+ vpsrlw ymm5,ymm13,4
+ vpand ymm5,ymm5,[rip+Nibbles]
+ vpand ymm2,ymm14,[rip+Nibbles]
+ vpsrlw ymm6,ymm14,4
+ vpand ymm6,ymm6,[rip+Nibbles]
+ vpand ymm3,ymm15,[rip+Nibbles]
+ vpsrlw ymm7,ymm15,4
+ vpand ymm7,ymm7,[rip+Nibbles]
+
+ // Gather the six-bit scales and minima in group order.
+ vmovq xmm12,qword ptr [rcx+4]
+ vpsrld xmm13,xmm12,2
+ vpbroadcastd xmm14,dword ptr [rip+LowSix]
+ vpand xmm12,xmm12,xmm14
+ vpand xmm13,xmm13,[rip+HighBits]
+ mov eax,[rcx+12]
+ vmovd xmm14,eax
+ shr eax,4
+ vpinsrd xmm14,xmm14,eax,1
+ vpand xmm14,xmm14,[rip+Nibbles]
+ vpor xmm13,xmm13,xmm14
+ vpunpckldq xmm12,xmm12,xmm13
+ vpshufb xmm8,xmm12,[rip+EvenScales]
+ vinserti128 ymm8,ymm8,xmm8,1
+ vpshufb xmm9,xmm12,[rip+OddScales]
+ vinserti128 ymm9,ymm9,xmm9,1
+ vpunpckhbw xmm10,xmm12,xmm12
+ vpmovzxbw ymm10,xmm10
+ vmovd xmm11,dword ptr [rcx]
+ vcvtph2ps xmm11,xmm11
+ xor r11d,r11d
+
+@Q4Position:
+ // Eight nibble products per word fit exactly. The group scales widen their sum to dwords.
+ vpmaddubsw ymm12,ymm0,[rdx+4]
+ vpmaddubsw ymm13,ymm1,[rdx+36]
+ vpaddw ymm12,ymm12,ymm13
+ vpmaddubsw ymm13,ymm2,[rdx+68]
+ vpmaddubsw ymm14,ymm3,[rdx+100]
+ vpaddw ymm13,ymm13,ymm14
+ vpaddw ymm12,ymm12,ymm13
+ vpmaddwd ymm12,ymm12,ymm8
+ vmovdqa ymm15,ymm12
+ vpmaddubsw ymm12,ymm4,[rdx+132]
+ vpmaddubsw ymm13,ymm5,[rdx+164]
+ vpaddw ymm12,ymm12,ymm13
+ vpmaddubsw ymm13,ymm6,[rdx+196]
+ vpmaddubsw ymm14,ymm7,[rdx+228]
+ vpaddw ymm13,ymm13,ymm14
+ vpaddw ymm12,ymm12,ymm13
+ vpmaddwd ymm12,ymm12,ymm9
+ vpaddd ymm12,ymm15,ymm12
+ vpmaddwd ymm13,ymm10,[rdx+260]
+ vphaddd ymm12,ymm12,ymm13
+ vextracti128 xmm13,ymm12,1
+ vpaddd xmm12,xmm12,xmm13
+ vphaddd xmm12,xmm12,xmm12
+ vcvtdq2ps xmm12,xmm12
+ vbroadcastss xmm13,dword ptr [rdx]
+ vmulps xmm13,xmm13,xmm11
+ vmulps xmm12,xmm12,xmm13
+ vhsubps xmm12,xmm12,xmm12
+ vaddss xmm12,xmm12,[r8+r11*4]
+ vmovss [r8+r11*4],xmm12
+ add rdx,292
+ inc r11d
+ cmp r11d,[r9]
+ jb @Q4Position
+ add rcx,144
+ dec r10d
+ jnz @Q4Block
+ jmp @Done
+
+@Q6Block:
+ // Each half has two low nibble planes and a shared two-bit plane.
+ mov eax,32
+@Q6Half:
+ vmovdqu ymm12,[rcx+rax*2]
+ vmovdqu ymm13,[rcx+rax*2+32]
+ vmovdqu ymm14,[rcx+rax+128]
+ vpsllw ymm8,ymm14,4
+ vpand ymm8,ymm8,[rip+HighBits]
+ vpand ymm15,ymm12,[rip+Nibbles]
+ vpor ymm8,ymm8,ymm15
+ vpsllw ymm9,ymm14,2
+ vpand ymm9,ymm9,[rip+HighBits]
+ vpand ymm15,ymm13,[rip+Nibbles]
+ vpor ymm9,ymm9,ymm15
+ vpand ymm10,ymm14,[rip+HighBits]
+ vpsrlw ymm12,ymm12,4
+ vpand ymm12,ymm12,[rip+Nibbles]
+ vpor ymm10,ymm10,ymm12
+ vpsrlw ymm11,ymm14,2
+ vpand ymm11,ymm11,[rip+HighBits]
+ vpsrlw ymm13,ymm13,4
+ vpand ymm13,ymm13,[rip+Nibbles]
+ vpor ymm11,ymm11,ymm13
+ vpunpckldq ymm12,ymm8,ymm9
+ vpunpckhdq ymm13,ymm8,ymm9
+ vpunpckldq ymm14,ymm10,ymm11
+ vpunpckhdq ymm15,ymm10,ymm11
+ vpunpcklqdq ymm0,ymm12,ymm14
+ vpunpckhqdq ymm1,ymm12,ymm14
+ vpunpcklqdq ymm2,ymm13,ymm15
+ vpunpckhqdq ymm3,ymm13,ymm15
+ test eax,eax
+ jz @Q6Scales
+ vmovdqa ymm4,ymm0
+ vmovdqa ymm5,ymm1
+ vmovdqa ymm6,ymm2
+ vmovdqa ymm7,ymm3
+ xor eax,eax
+ jmp @Q6Half
+
+@Q6Scales:
+ // The scale of each sixteen weights follows its lane through the transpose.
+ vpmovsxbw ymm10,dqword ptr [rcx+192]
+ vperm2i128 ymm8,ymm10,ymm10,$00
+ vperm2i128 ymm9,ymm10,ymm10,$11
+ vpshufb ymm8,ymm8,[rip+SignedScales]
+ vpshufb ymm9,ymm9,[rip+SignedScales]
+ vpsllw ymm10,ymm10,5
+ movzx eax,word ptr [rcx+208]
+ vmovd xmm11,eax
+ vcvtph2ps xmm11,xmm11
+ xor r11d,r11d
+
+@Q6Position:
+ // Four unsigned six-bit products fit per word. Widen before joining the other four.
+ vpmaddubsw ymm12,ymm0,[rdx+4]
+ vpmaddubsw ymm13,ymm1,[rdx+36]
+ vpaddw ymm12,ymm12,ymm13
+ vpmaddwd ymm12,ymm12,ymm8
+ vpmaddubsw ymm13,ymm2,[rdx+68]
+ vpmaddubsw ymm14,ymm3,[rdx+100]
+ vpaddw ymm13,ymm13,ymm14
+ vpmaddwd ymm13,ymm13,ymm8
+ vpaddd ymm12,ymm12,ymm13
+ vmovdqa ymm15,ymm12
+ vpmaddubsw ymm12,ymm4,[rdx+132]
+ vpmaddubsw ymm13,ymm5,[rdx+164]
+ vpaddw ymm12,ymm12,ymm13
+ vpmaddwd ymm12,ymm12,ymm9
+ vpmaddubsw ymm13,ymm6,[rdx+196]
+ vpmaddubsw ymm14,ymm7,[rdx+228]
+ vpaddw ymm13,ymm13,ymm14
+ vpmaddwd ymm13,ymm13,ymm9
+ vpaddd ymm12,ymm12,ymm13
+ vpaddd ymm12,ymm12,ymm15
+ vpmaddwd ymm13,ymm10,[rdx+260]
+ vpsubd ymm12,ymm12,ymm13
+ vextracti128 xmm13,ymm12,1
+ vpaddd xmm12,xmm12,xmm13
+ vphaddd xmm12,xmm12,xmm12
+ vphaddd xmm12,xmm12,xmm12
+ vcvtdq2ps xmm12,xmm12
+ vmulss xmm13,xmm11,[rdx]
+ vmulss xmm12,xmm12,xmm13
+ vaddss xmm12,xmm12,[r8+r11*4]
+ vmovss [r8+r11*4],xmm12
+ add rdx,292
+ inc r11d
+ cmp r11d,[r9]
+ jb @Q6Position
+ add rcx,210
+ dec r10d
+ jnz @Q6Block
+
+@Done:
+ vmovdqu xmm6,[rsp+0]
+ vmovdqu xmm7,[rsp+16]
+ vmovdqu xmm8,[rsp+32]
+ vmovdqu xmm9,[rsp+48]
+ vmovdqu xmm10,[rsp+64]
+ vmovdqu xmm11,[rsp+80]
+ vmovdqu xmm12,[rsp+96]
+ vmovdqu xmm13,[rsp+112]
+ vmovdqu xmm14,[rsp+128]
+ vmovdqu xmm15,[rsp+144]
+ add rsp,168
+ vzeroupper
+end;
+{$endif}
+
+// Share the decoded integer levels across the Q8_K activations before advancing to the next superblock.
+procedure QuantizedBlockRows(const aJob:PPasLLMHostRows;const aFrom,aTo:TPasLLMSizeInt);
+var Row,Position,BlockIndex,Index,BlockBytes:TPasLLMSizeInt;
+    Product,Minimum:TPasLLMInt32;
+    Codes:TPasLLMScaledCodes;
+    Minima:TPasLLMGroupMinima;
+    Weight:PPasLLMUInt8Array;
+    Block:PPasLLMQ8KBlock;
+    Scale,Offset,Factor,Correction,Contribution:TPasLLMFloat;
+    Sums,Decoded:TPasLLMFloatDynamicArray;
+    FloatDot:TPasLLMRowDot;
+    {$ifdef cpuamd64}
+    Shape:TPasLLMRowBlockShape;
+    RoundToFP32:boolean;
+    Rounded:TPasLLMFloat;
+    {$endif}
+    Q4:boolean;
+begin
+
+ Q4:=aJob^.Encoding=TPasLLMGGMLType.Q4_K;
+ BlockBytes:=TPasLLMGGUF.GGMLTypeSize(aJob^.Encoding);
+ SetLength(Sums,aJob^.Positions);
+ {$ifdef cpuamd64}
+ RoundToFP32:=(PasLLMCPUFeatures and Q8KDotFeatures)=Q8KDotFeatures;
+ if assigned(aJob^.Q8KInterleaved) then begin
+  Shape.Positions:=aJob^.Positions;
+  Shape.Blocks:=aJob^.Width div 256;
+  Shape.Bytes:=BlockBytes;
+  for Row:=aFrom to aTo do begin
+   FillChar(Sums[0],length(Sums)*SizeOf(TPasLLMFloat),0);
+   InterleavedRowAVX2(@aJob^.PackedData^[Row*aJob^.Stride],pointer(aJob^.Q8KInterleaved),pointer(Sums),@Shape);
+   for Position:=0 to aJob^.Positions-1 do begin
+    if aJob^.SoftCap>0.0 then begin
+     Sums[Position]:=aJob^.SoftCap*tanh(Sums[Position]/aJob^.SoftCap);
+    end;
+    aJob^.Output^[(Position*aJob^.Outputs)+Row]:=Sums[Position];
+   end;
+  end;
+  exit;
+ end;
+ {$endif}
+ FloatDot:=DotRow;
+ Decoded:=nil;
+ if aJob^.Q8KMixed then begin
+  SetLength(Decoded,aJob^.Width);
+  {$ifdef cpuamd64}
+  if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_FMA3_Mask)<>0 then begin
+   FloatDot:=DotRowAVX;
+  end;
+  {$endif}
+ end;
+ // Q6_K has no minimum correction.
+ Minimum:=0;
+ Correction:=0.0;
+ for Row:=aFrom to aTo do begin
+  FillChar(Sums[0],length(Sums)*sizeOf(TPasLLMFloat),#0);
+  Weight:=@aJob^.PackedData^[Row*aJob^.Stride];
+  for BlockIndex:=0 to (aJob^.Width div 256)-1 do begin
+   DecodeScaledBlock(Weight,Q4,Codes,Minima,Scale,Offset);
+   if aJob^.Q8KMixed then begin
+    // The FP32 rows use the very same decoded levels as their quantized neighbors.
+    for Index:=0 to 255 do begin
+     Contribution:=Scale*Codes[Index];
+     if Q4 then begin
+      Contribution:=Contribution-(Offset*Minima[Index shr 4]);
+     end;
+     Decoded[(BlockIndex*256)+Index]:=Contribution;
+    end;
+   end;
+   for Position:=0 to aJob^.Positions-1 do begin
+    if not assigned(aJob^.Q8KRows[Position]) then begin
+     continue;
+    end;
+    Block:=@aJob^.Q8KRows[Position][BlockIndex];
+    {$ifdef cpuamd64}
+    if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
+     Product:=ScaledDotAVX2(@Codes,@Block^.Values);
+    end else
+    {$endif}
+    begin
+     Product:=0;
+     for Index:=0 to 255 do begin
+      inc(Product,Codes[Index]*Block^.Values[Index]);
+     end;
+    end;
+    Factor:=Scale*Block^.Scale;
+    if Q4 then begin
+     {$ifdef cpuamd64}
+     if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0 then begin
+      Minimum:=ScaledMinimumAVX2(@Minima,@Block^.Sums);
+     end else
+     {$endif}
+     begin
+      Minimum:=0;
+      for Index:=0 to 15 do begin
+       inc(Minimum,Minima[Index]*Block^.Sums[Index]);
+      end;
+     end;
+     Correction:=Offset*Block^.Scale;
+    end;
+
+    // The single-position SIMD dot rounds the integer conversion and both products to FP32.
+    {$ifdef cpuamd64}
+    if RoundToFP32 then begin
+     Rounded:=Product;
+     Contribution:=Factor*Rounded;
+     if Q4 then begin
+      Rounded:=Minimum;
+      Rounded:=Correction*Rounded;
+      Contribution:=Contribution-Rounded;
+     end;
+     Sums[Position]:=Sums[Position]+Contribution;
+    end else
+    {$endif}
+    if Q4 then begin
+     Contribution:=(Factor*Product)-(Correction*Minimum);
+     Sums[Position]:=Sums[Position]+Contribution;
+    end else begin
+     Sums[Position]:=Sums[Position]+(Factor*Product);
+    end;
+   end;
+   Weight:=@Weight^[BlockBytes];
+  end;
+  for Position:=0 to aJob^.Positions-1 do begin
+   if not assigned(aJob^.Q8KRows[Position]) then begin
+    Sums[Position]:=FloatDot(pointer(Decoded),@aJob^.Input^[Position*aJob^.Width],aJob^.Width);
+   end;
+   if aJob^.SoftCap>0.0 then begin
+    Sums[Position]:=aJob^.SoftCap*tanh(Sums[Position]/aJob^.SoftCap);
+   end;
+   aJob^.Output^[(Position*aJob^.Outputs)+Row]:=Sums[Position];
+  end;
+ end;
+
+end;
+
 procedure TPasLLMLanguageWeights.PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
                                            const aFromIndex,aToIndex:TPasMPNativeInt);
 {$ifdef cpuamd64}
@@ -2126,9 +2766,10 @@ const PackedFeatures=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_F
 {$endif}
 var Job:PPasLLMHostRows;
     Values:TPasLLMFloatDynamicArray;
-    Input:PPasLLMFloatArray;
+    Input,Weights:PPasLLMFloatArray;
     Row,Position:TPasLLMSizeInt;
     Dot:TPasLLMRowDot;
+    DirectFloats:boolean;
     {$ifdef cpuamd64}
     PackedDot:TPasLLMPackedDot;
     Scales:TPasLLMPackedDotScales;
@@ -2140,12 +2781,16 @@ begin
 
  // The activation blocks are shared read-only by every output row and worker.
  if assigned(Job^.Q8KDot) then begin
-  for Row:=aFromIndex to aToIndex do begin
-   Sum:=Job^.Q8KDot(@Job^.PackedData^[Row*Job^.Stride],Job^.Q8K);
-   if Job^.SoftCap>0.0 then begin
-    Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
+  if Job^.Positions>1 then begin
+   QuantizedBlockRows(Job,aFromIndex,aToIndex);
+  end else begin
+   for Row:=aFromIndex to aToIndex do begin
+    Sum:=Job^.Q8KDot(@Job^.PackedData^[Row*Job^.Stride],Job^.Q8K);
+    if Job^.SoftCap>0.0 then begin
+     Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
+    end;
+    Job^.Output^[Row]:=Sum;
    end;
-   Job^.Output^[Row]:=Sum;
   end;
   exit;
  end;
@@ -2184,12 +2829,25 @@ begin
   Dot:=DotRowAVX;
  end;
  {$endif}
- SetLength(Values,Job^.Width);
+
+ // A checkpoint may request one-byte alignment. Copy its unaligned floats before using typed loads.
+ DirectFloats:=(Job^.Encoding=TPasLLMGGMLType.F32) and ((TPasLLMPtrUInt(Job^.PackedData) and (SizeOf(TPasLLMFloat)-1))=0);
+ Values:=nil;
+ if not DirectFloats then begin
+  SetLength(Values,Job^.Width);
+ end;
+
  for Row:=aFromIndex to aToIndex do begin
-  TPasLLMGGUF.Dequantize(Job^.Encoding,@Job^.PackedData^[Row*Job^.Stride],pointer(Values),Job^.Width);
+  if DirectFloats then begin
+   Weights:=PPasLLMFloatArray(@Job^.PackedData^[Row*Job^.Stride]);
+  end else begin
+   Weights:=pointer(Values);
+   TPasLLMGGUF.Dequantize(Job^.Encoding,@Job^.PackedData^[Row*Job^.Stride],Weights,Job^.Width);
+  end;
+
   for Position:=0 to Job^.Positions-1 do begin
    Input:=@Job^.Input^[Position*Job^.Width];
-   Sum:=Dot(pointer(Values),Input,Job^.Width);
+   Sum:=Dot(Weights,Input,Job^.Width);
    if Job^.SoftCap>0.0 then begin
     Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
    end;
@@ -2205,7 +2863,9 @@ function TPasLLMLanguageWeights.TryHostRows(const aTensor:TPasLLMGGUFTensor;cons
 var Job:TPasLLMHostRows;
     Bytes:TPasLLMUInt8DynamicArray;
     Mapped:PPasLLMUInt8Array;
-    BlockSize,First,Count,TileRows,Grain:TPasLLMInt32;
+    InputRow:TPasLLMFloatDynamicArray;
+    BlockSize,First,Count,TileRows,Grain,Position:TPasLLMInt32;
+    Quantized:boolean;
     Stride:TPasLLMInt64;
     Pool:TPasMP;
 begin
@@ -2242,12 +2902,37 @@ begin
 
  // Quantize once per projection, before dividing the output rows into tiles.
  Job.Q8KDot:=nil;
- if fCPUQ8KActivations and (Job.Positions=1) and
-    (Job.Encoding in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q6_K]) and PasLLMQuantizeQ8K(aInput,Job.Q8K) then begin
-  if Job.Encoding=TPasLLMGGMLType.Q4_K then begin
-   Job.Q8KDot:=PasLLMDotQ4KQ8K;
+ Job.Q8KMixed:=false;
+ if fCPUQ8KActivations and ((Job.Positions=1) or (fVerifyProjections>0)) and
+    (Job.Encoding in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q6_K]) then begin
+  if Job.Positions=1 then begin
+   Quantized:=PasLLMQuantizeQ8K(aInput,Job.Q8K);
   end else begin
-   Job.Q8KDot:=PasLLMDotQ6KQ8K;
+   // Each speculative position uses the same activation scale and arithmetic as its scalar token.
+   Quantized:=false;
+   SetLength(Job.Q8KRows,Job.Positions);
+   for Position:=0 to Job.Positions-1 do begin
+    InputRow:=copy(aInput,TPasLLMSizeInt(Position)*aWidth,aWidth);
+    if PasLLMQuantizeQ8K(InputRow,Job.Q8KRows[Position]) then begin
+     Quantized:=true;
+    end else begin
+     Job.Q8KMixed:=true;
+    end;
+   end;
+  end;
+
+  if Quantized then begin
+   {$ifdef cpuamd64}
+   if (Job.Positions>1) and (not Job.Q8KMixed) and
+      ((PasLLMCPUFeatures and Q8KDotFeatures)=Q8KDotFeatures) then begin
+    InterleaveQ8KRows(Job);
+   end;
+   {$endif}
+   if Job.Encoding=TPasLLMGGMLType.Q4_K then begin
+    Job.Q8KDot:=PasLLMDotQ4KQ8K;
+   end else begin
+    Job.Q8KDot:=PasLLMDotQ6KQ8K;
+   end;
   end;
  end;
 
@@ -2290,7 +2975,8 @@ begin
 end;
 
 function TPasLLMLanguageWeights.TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;
-                                             const aWidth,aOutputs:TPasLLMInt32;out aOutput:TPasLLMFloatDynamicArray):boolean;
+                                             const aWidth,aOutputs:TPasLLMInt32;out aOutput:TPasLLMFloatDynamicArray;
+                                             const aPermutedHeads:boolean):boolean;
 var GPU:TPasLLMBackendGPU;
     Context:TPasLLMGPUContext;
     Matrix:TPasLLMPackedMatrix;
@@ -2308,7 +2994,7 @@ begin
  try
   Matrix:=CachedMatrix(aName);
   Positions:=length(aInput) div aWidth;
-  if (not assigned(Matrix)) or Matrix.PermutedHeads or (Matrix.Width<>aWidth) or (Matrix.Rows<>aOutputs) or
+  if (not assigned(Matrix)) or (Matrix.PermutedHeads<>aPermutedHeads) or (Matrix.Width<>aWidth) or (Matrix.Rows<>aOutputs) or
      (Positions>65535) or {$if sizeof(pointer)>4}(length(aInput)>high(TPasLLMInt32)) or {$ifend}
      ((TPasLLMInt64(Positions)*aOutputs)>high(TPasLLMInt32)) or
      ((TPasLLMUInt64(max(length(aInput),TPasLLMSizeInt(Positions)*aOutputs))*sizeof(TPasLLMFloat))>Context.MaximumStorageBufferRange) then begin
@@ -2319,7 +3005,7 @@ begin
    exit;
   end;
 
-  // Every workgroup row reads the same weights and selects one complete prompt vector.
+  // Dispatch all input positions against the resident weights before reading back their result rows.
   GPU.BeginKernelBatch;
   try
    Matrix.RecordRows(GPU,Input,fVectorOutput,Positions,0,aOutputs);
@@ -2423,6 +3109,9 @@ begin
    end;
   end else if (Rows>1) and (aExpert<0) and (aSoftCap=0.0) then begin
    if TryDeviceRows(aName,aInput,aWidth,Outputs,result) then begin
+    exit;
+   end;
+   if TryPackedRows(aName,aInput,aWidth,Outputs,result) then begin
     exit;
    end;
   end;
@@ -2529,6 +3218,7 @@ end;
 
 destructor TPasLLMLanguageDecoder.Destroy;
 begin
+ ClearVerification;
  inherited Destroy;
 end;
 
@@ -2538,15 +3228,278 @@ begin
  raise EArgumentException.Create('The selected decoder does not support audio input');
 end;
 
-function TPasLLMLanguageDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+function TPasLLMLanguageDecoder.OutputWeight:string;
 begin
  if fWeights.Has('lm_head.weight') then begin
-  result:=fWeights.Linear('lm_head.weight',aHidden);
+  result:='lm_head.weight';
  end else if fWeights.Has('model.language_model.embed_tokens.weight') then begin
-  result:=fWeights.Linear('model.language_model.embed_tokens.weight',aHidden);
+  result:='model.language_model.embed_tokens.weight';
  end else begin
-  result:=fWeights.Linear('model.embed_tokens.weight',aHidden);
+  result:='model.embed_tokens.weight';
  end;
+end;
+
+function TPasLLMLanguageDecoder.OutputSoftCap:TPasLLMFloat;
+begin
+ result:=0.0;
+end;
+
+function TPasLLMLanguageDecoder.OutputVocabulary(const aProjected:TPasLLMInt32):TPasLLMInt32;
+begin
+ result:=aProjected;
+end;
+
+function TPasLLMLanguageDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+begin
+ result:=fWeights.Linear(OutputWeight,aHidden,-1,OutputSoftCap);
+end;
+
+function TPasLLMLanguageDecoder.LogitsRows(const aRows:TPasLLMFloatDynamicArrayDynamicArray):TPasLLMFloatDynamicArrayDynamicArray;
+var Inputs,Outputs:TPasLLMFloatDynamicArray;
+    Row,Width,Stride,Vocabulary:TPasLLMInt32;
+    Column:TPasLLMSizeInt;
+    Cap:TPasLLMFloat;
+begin
+
+ // Pack the final normalized vectors as rows of a single vocabulary projection.
+ if (length(aRows)=0) or (length(aRows)>PasLLMVerifyBlockLimit) then begin
+  raise ERangeError.Create('Invalid language output block size');
+ end;
+
+ Width:=length(aRows[0]);
+ if (Width=0) or (Width>((high(TPasLLMSizeInt) div SizeOf(TPasLLMFloat)) div length(aRows))) then begin
+  raise ERangeError.Create('Invalid language output width');
+ end;
+
+ SetLength(Inputs,TPasLLMSizeInt(length(aRows))*Width);
+ for Row:=0 to length(aRows)-1 do begin
+  if length(aRows[Row])<>Width then begin
+   raise ERangeError.Create('Inconsistent language output width');
+  end;
+  Move(aRows[Row][0],Inputs[TPasLLMSizeInt(Row)*Width],Width*SizeOf(TPasLLMFloat));
+ end;
+
+ Outputs:=fWeights.VerifyLinearRows(OutputWeight,Inputs,Width);
+
+ Stride:=length(Outputs) div length(aRows);
+ Vocabulary:=OutputVocabulary(Stride);
+ if (Vocabulary<=0) or (Vocabulary>Stride) or ((length(Outputs) mod length(aRows))<>0) then begin
+  raise ERangeError.Create('Invalid language output vocabulary');
+ end;
+
+ // Discard padding separately in each row. Capping applies to logits after the full dot product.
+ result:=nil;
+ SetLength(result,length(aRows));
+ Cap:=OutputSoftCap;
+ for Row:=0 to length(aRows)-1 do begin
+
+  result[Row]:=copy(Outputs,TPasLLMSizeInt(Row)*Stride,Vocabulary);
+  if Cap>0.0 then begin
+   for Column:=0 to Vocabulary-1 do begin
+    result[Row][Column]:=Cap*tanh(result[Row][Column]/Cap);
+   end;
+  end;
+
+ end;
+
+end;
+
+function TPasLLMLanguageDecoder.Verifying:boolean;
+begin
+ result:=length(fVerifyRows)>0;
+end;
+
+function TPasLLMLanguageDecoder.NeedsVerifyBase:boolean;
+begin
+ result:=true;
+end;
+
+function TPasLLMLanguageDecoder.LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates;
+begin
+ result:=nil;
+end;
+
+function TPasLLMLanguageDecoder.CollectLayerStates(const aSlots:TPasLLMInt32):TPasLLMLanguageStates;
+var Layer,Index,Count:TPasLLMInt32;
+    States:TPasLLMLanguageStates;
+begin
+
+ result:=nil;
+ Count:=0;
+ for Layer:=0 to aSlots-1 do begin
+  States:=LayerStates(Layer);
+  if Count+length(States)>length(result) then begin
+   SetLength(result,(Count*2)+length(States)+16);
+  end;
+  for Index:=0 to length(States)-1 do begin
+   result[Count]:=States[Index];
+   inc(Count);
+  end;
+ end;
+ SetLength(result,Count);
+
+end;
+
+procedure TPasLLMLanguageDecoder.CaptureVerifyStates(const aRow,aSlot:TPasLLMInt32;const aStates:TPasLLMLanguageStates;
+                                                    const aRecording:boolean);
+var Snapshot:TPasLLMLanguageSnapshot;
+    Row:PPasLLMLanguageVerifyRow;
+begin
+
+ // The final row is already live in the decoder. Only intermediate prefixes need copies.
+ if not Verifying then begin
+  exit;
+ end;
+ if (aRow<0) or (aRow>=length(fVerifyRows)) or (aSlot<0) then begin
+  raise ERangeError.Create('Invalid speculative layer or row');
+ end;
+ if (aRow=length(fVerifyRows)-1) or (length(aStates)=0) then begin
+  exit;
+ end;
+
+ Row:=@fVerifyRows[aRow];
+ if length(Row^.Layers)<=aSlot then begin
+  SetLength(Row^.Layers,(aSlot*2)+16);
+ end;
+ if assigned(Row^.Layers[aSlot]) then begin
+  raise EInvalidOperation.Create('Speculative layer captured twice');
+ end;
+
+ Snapshot:=fWeights.SaveStates(fVerifyPosition+aRow+1,aStates,aRecording);
+ if not assigned(Snapshot) then begin
+  raise EOutOfMemory.Create('Cannot retain speculative layer state');
+ end;
+ Row^.Layers[aSlot]:=Snapshot;
+
+end;
+
+procedure TPasLLMLanguageDecoder.CaptureVerifyHidden(const aRow:TPasLLMInt32;const aHidden:TPasLLMFloatDynamicArray);
+begin
+ if Verifying then begin
+  if (aRow<0) or (aRow>=length(fVerifyRows)) then begin
+   raise ERangeError.Create('Invalid speculative hidden row');
+  end;
+  fVerifyRows[aRow].Hidden:=copy(aHidden);
+ end;
+end;
+
+function TPasLLMLanguageDecoder.VerifiedHidden(const aRow:TPasLLMInt32):TPasLLMFloatDynamicArray;
+begin
+ if (aRow<0) or (aRow>=length(fVerifyRows)) or (length(fVerifyRows[aRow].Hidden)=0) then begin
+  raise ERangeError.Create('No speculative hidden state at this row');
+ end;
+ result:=fVerifyRows[aRow].Hidden;
+end;
+
+procedure TPasLLMLanguageDecoder.VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                           out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+begin
+ aRows:=nil;
+ raise EInvalidOperation.Create('The selected decoder has no verification block implementation');
+end;
+
+procedure TPasLLMLanguageDecoder.BeginVerification(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                                  out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+var Row:TPasLLMInt32;
+    States:TPasLLMLanguageStates;
+begin
+
+ if Verifying or (aPosition<>CachedPositions) or (length(aTokens)=0) or (length(aTokens)>PasLLMVerifyBlockLimit) or
+    (aPosition>(high(TPasLLMInt32)-length(aTokens))) then begin
+  raise EInvalidOperation.Create('Invalid speculative block or decoder position');
+ end;
+
+ // Commit(0) at the empty prefix simply resets the decoder. Plain attention needs only its length.
+ fVerifyPosition:=aPosition;
+ SetLength(fVerifyRows,length(aTokens));
+ try
+  if (aPosition>0) and NeedsVerifyBase then begin
+   States:=MutableStates;
+   if length(States)>0 then begin
+    fVerifyBase:=fWeights.SaveStates(aPosition,States);
+    if not assigned(fVerifyBase) then begin
+     raise EOutOfMemory.Create('Cannot retain the start of the speculative block');
+    end;
+   end;
+  end;
+
+  inc(fWeights.fVerifyProjections);
+  try
+   VerifyRows(aTokens,aPosition,aRoPE,aRows);
+  finally
+   dec(fWeights.fVerifyProjections);
+  end;
+
+  if (length(aRows)<>length(aTokens)) or (CachedPositions<>aPosition+length(aTokens)) then begin
+   raise EInvalidOperation.Create('Decoder did not evaluate the full speculative block');
+  end;
+  for Row:=0 to length(aTokens)-1 do begin
+   if length(fVerifyRows[Row].Hidden)=0 then begin
+    raise EInvalidOperation.Create('Decoder did not capture a speculative hidden state');
+   end;
+  end;
+
+ except
+  ClearVerification;
+  raise;
+ end;
+
+end;
+
+procedure TPasLLMLanguageDecoder.CommitVerifyRows(const aCount:TPasLLMInt32);
+var Slot:TPasLLMInt32;
+    Snapshot:TPasLLMLanguageSnapshot;
+begin
+
+ if aCount=length(fVerifyRows) then begin
+  exit;
+ end;
+
+ if aCount=0 then begin
+  if fVerifyPosition=0 then begin
+   Reset;
+   exit;
+  end;
+  if assigned(fVerifyBase) then begin
+   RestoreSnapshot(fVerifyBase);
+   exit;
+  end;
+ end else begin
+
+  // KV rows are append-only. Restore only the memories and rings that later rows modified.
+  for Slot:=0 to length(fVerifyRows[aCount-1].Layers)-1 do begin
+   Snapshot:=fVerifyRows[aCount-1].Layers[Slot];
+   if assigned(Snapshot) then begin
+    fWeights.RestoreStates(Snapshot,LayerStates(Slot));
+   end;
+  end;
+
+ end;
+ Truncate(fVerifyPosition+aCount);
+
+end;
+
+procedure TPasLLMLanguageDecoder.FinishVerification(const aCount:TPasLLMInt32);
+begin
+ if (not Verifying) or (aCount<0) or (aCount>length(fVerifyRows)) then begin
+  raise ERangeError.Create('Invalid number of accepted speculative rows');
+ end;
+ CommitVerifyRows(aCount);
+ ClearVerification;
+end;
+
+procedure TPasLLMLanguageDecoder.ClearVerification;
+var Row,Slot:TPasLLMInt32;
+begin
+
+ for Row:=0 to length(fVerifyRows)-1 do begin
+  for Slot:=0 to length(fVerifyRows[Row].Layers)-1 do begin
+   FreeAndNil(fVerifyRows[Row].Layers[Slot]);
+  end;
+ end;
+ fVerifyRows:=nil;
+ FreeAndNil(fVerifyBase);
+
 end;
 
 function TPasLLMLanguageDecoder.CachedPositions:TPasLLMInt32;

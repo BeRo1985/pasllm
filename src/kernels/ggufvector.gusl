@@ -10,9 +10,11 @@ push uint inputOffset;
 push uint weightRow;
 push uint inputStride;
 push uint outputStride;
+push uint shortRows;
 spec uint fixedBlockBytes = 0;
 spec bool slicedInput = false;
 spec bool promptRows = false;
+spec uint shortPositions = 1;
 shared float partials[128];
 
 // Packed rows consume four floats at a time. Each expert starts on a vec4 boundary.
@@ -27,7 +29,104 @@ uint weightWord(uint index) {
   return weights[index];
 }
 
+// Decode four consecutive weights for all columns of a short prompt.
+vec4 shortWeights(uint row, uint index) {
+  if (fixedBlockBytes == 110u) {
+    return threeBitStripe((row * blocks) + (index / 64u), index % 64u);
+  }
+  if (fixedBlockBytes == 4u) {
+    return floatWeights((row * blocks) + (index * 4u));
+  }
+  if (fixedBlockBytes == 2u) {
+    uint address = row * (blocks / 2u) + index * 2u;
+    uint lo = weightWord(address);
+    uint hi = weightWord(address + 1u);
+    return vec4(uintBitsToFloat(lo << 16u), uintBitsToFloat(lo & 0xffff0000u),
+                uintBitsToFloat(hi << 16u), uintBitsToFloat(hi & 0xffff0000u));
+  }
+  if (fixedBlockBytes == 34u) {
+    uint address = ((row * blocks) + (index / 8u)) * 34u;
+    uint q = wordAt(address + 2u + ((index % 8u) * 4u));
+    return (bytes4(q ^ 0x80808080u) - vec4(128.0)) * halfAt(address);
+  }
+  if (fixedBlockBytes == 36u) {
+    uint address = ((row * blocks) + (index / 16u)) * 36u;
+    uint group = (index / 4u) % 4u;
+    uint q = weightWord((address / 4u) + 1u + (group * 2u) + (index % 2u));
+    return fp4Values(q >> (((index / 2u) % 2u) * 4u)) * nvScale(byteAt(address + group));
+  }
+  uint address = ((row * blocks) + (index / 64u)) * fixedBlockBytes;
+  uint group = (index / 8u) % 8u;
+  uint slot = index % 8u;
+  if (fixedBlockBytes == 136u) {
+    uint header = weightWord(address / 4u);
+    uint scales = weightWord((address / 4u) + 1u);
+    uint level = ((scales >> (group * 4u)) & 15u) | (((header >> (16u + (2u * group))) & 3u) << 4u);
+    uint q = weightWord((address / 4u) + 2u + group * 4u + (slot % 4u));
+    return iq4Values(q >> ((slot / 4u) * 4u)) * (unpackHalf2x16(header).x * float(int(level) - 32));
+  }
+  if (fixedBlockBytes == 210u) {
+    uint section = group / 4u;
+    uint lo = wordAt(address + (section * 64u) + ((group % 2u) * 32u) + (slot * 4u));
+    uint hi = wordAt(address + 128u + (section * 32u) + (slot * 4u));
+    uint q = ((lo >> (((group / 2u) % 2u) * 4u)) & 0x0f0f0f0fu) |
+             (((hi >> ((group % 4u) * 2u)) & 0x03030303u) << 4u);
+    int scale = int(byteAt(address + 192u + (group * 2u) + (slot / 4u)) ^ 128u) - 128;
+    return (bytes4(q) - vec4(32.0)) * (halfAt(address + 208u) * float(scale));
+  }
+  uint q = weightWord(((address + fixedBlockBytes - 128u) / 4u) + (group / 2u) * 8u + slot);
+  q = (q >> ((group % 2u) * 4u)) & 0x0f0f0f0fu;
+  if (fixedBlockBytes == 176u) {
+    q |= ((weightWord((address / 4u) + 4u + slot) >> group) & 0x01010101u) << 4u;
+  }
+  vec2 dm = unpackHalf2x16(weightWord(address / 4u));
+  return (bytes4(q) * (dm.x * float(scale4(address + 4u, group)))) -
+         vec4(dm.y * float(minimum4(address + 4u, group)));
+}
+
+void projectShortRows() {
+  uint row = (groupID.x * 4u) + (localIndex / 32u);
+  uint lane = localIndex % 32u;
+  uint vectors = inputStride / 4u;
+  float sums[16];
+  for (uint position = 0u; position < shortPositions; position++) {
+    sums[position] = 0.0;
+  }
+  if (row < shortRows) {
+    for (uint index = lane; index < vectors; index += 32u) {
+      vec4 values = shortWeights(weightRow + row, index);
+      for (uint position = 0u; position < shortPositions; position++) {
+        sums[position] += dot(values, inputs[(position * vectors) + index]);
+      }
+    }
+  }
+  for (uint position = 0u; position < shortPositions; position++) {
+    float sum = sums[position];
+    if (subgroupReduction && (rowWidth() == 32u)) {
+      sum = laneSum(sum);
+    } else {
+      partials[localIndex] = sum;
+      barrier();
+      for (uint stride = 16u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+          partials[localIndex] += partials[localIndex + stride];
+        }
+        barrier();
+      }
+      sum = partials[localIndex];
+      barrier();
+    }
+    if ((lane == 0u) && (row < shortRows)) {
+      target[firstRow + row + (position * outputStride)] = sum;
+    }
+  }
+}
+
 kernel(128) void main() {
+  if (shortPositions > 1u) {
+    projectShortRows();
+    return;
+  }
   uint row = groupID.x;
   uint targetBase = firstRow;
 

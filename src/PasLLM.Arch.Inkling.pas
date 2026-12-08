@@ -83,6 +83,9 @@ type TPasLLMInklingCache=record
      PPasLLMInklingHeadWeights=^TPasLLMInklingHeadWeights;
      TPasLLMInklingLayerHeadWeights=array of TPasLLMInklingHeadWeights;
      TPasLLMInklingVisit=record
+      Inputs:TPasLLMInklingAxes;
+      Messages:TPasLLMFloatDynamicArrayDynamicArray;
+      Projected:array[0..7] of TPasLLMFloatDynamicArray;
       Position:TPasLLMInt32;
       Cache:PPasLLMInklingCache;
       Filtered:array[2..3] of boolean;
@@ -93,6 +96,8 @@ type TPasLLMInklingCache=record
       Scores:TPasLLMFloatDynamicArray;
       ExpertOutput:TPasLLMFloatDynamicArray;
      end;
+     PPasLLMInklingVisit=^TPasLLMInklingVisit;
+     TPasLLMInklingVisits=array of TPasLLMInklingVisit;
 
      { TPasLLMInklingDecoder }
      TPasLLMInklingDecoder=class(TPasLLMLanguageDecoder)
@@ -120,8 +125,12 @@ type TPasLLMInklingCache=record
        fNext:TPasLLMInt32;
        function Name(const aHF,aGG:string):string;
        procedure ReleaseCaches;
+       function SlidingCache(const aSlot:TPasLLMInt32):boolean;
        function AttentionCapacity(const aLayer,aPosition,aWidth:TPasLLMInt32;const aCache:PPasLLMInklingCache):TPasLLMInt32;
        procedure ResizeHostCache(const aCount:TPasLLMSizeInt;const aCache:PPasLLMInklingCache);
+       function AttentionNorm(const aLayer,aAxis:TPasLLMInt32):TPasLLMFloatDynamicArray;
+       function AttentionWeight(const aLayer,aProjection:TPasLLMInt32):string;
+       procedure ProjectAttentionRows(const aLayer:TPasLLMInt32;var aVisits:TPasLLMInklingVisits);
        procedure ProjectAttention(const aLayer,aPosition:TPasLLMInt32;const aCache:PPasLLMInklingCache;var aInputs:TPasLLMInklingAxes;
                                   const aMessages:TPasLLMFloatDynamicArrayDynamicArray;var aVisit:TPasLLMInklingVisit;
                                   out aQuery,aKey,aValue,aRelative,aGate,aSinks,aKeyTaps,aValueTaps,aAttended:TPasLLMFloatDynamicArray);
@@ -144,12 +153,23 @@ type TPasLLMInklingCache=record
                                   var aOutputs:array of TPasLLMFloatDynamicArray):boolean;
        function Control(const aLayer,aSlot:TPasLLMInt32;const aInput,aMessage:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
        function LoopQueries(const aLayer:TPasLLMInt32):TPasLLMFloatDynamicArray;
-       function Layer(const aLayer,aCache,aPosition:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
-                      var aBlocks:TPasLLMFloatDynamicArrayDynamicArray;const aMessages:TPasLLMFloatDynamicArrayDynamicArray):TPasLLMFloatDynamicArray;
+       procedure PrepareLayer(const aLayer:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                              var aBlocks:TPasLLMFloatDynamicArrayDynamicArray;var aVisit:TPasLLMInklingVisit);
+       function Layer(const aLayer,aCache,aPosition:TPasLLMInt32;var aVisit:TPasLLMInklingVisit):TPasLLMFloatDynamicArray;
+      protected
+       function OutputWeight:string; override;
+       function OutputSoftCap:TPasLLMFloat; override;
+       function OutputVocabulary(const aProjected:TPasLLMInt32):TPasLLMInt32; override;
+       function LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates; override;
+       procedure VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                            out aRows:TPasLLMFloatDynamicArrayDynamicArray); override;
       public
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
        procedure Reset; override;
+       function CachedPositions:TPasLLMInt32; override;
+       function MutableStates:TPasLLMLanguageStates; override;
+       procedure Truncate(const aPosition:TPasLLMInt32); override;
        procedure StepBlock(const aTokens:array of TPasLLMInt32;const aPosition:TPasLLMInt32;
                            out aRows:TPasLLMFloatDynamicArrayDynamicArray;const aEmbedding:TPasLLMFloatDynamicArray=nil);
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
@@ -166,6 +186,7 @@ const HF='model.llm.';
       E2M1:array[0..7] of TPasLLMFloat=(0.0,0.5,1.0,1.5,2.0,3.0,4.0,6.0);
       HFCtrl:array[0..3] of string=('attn','k','v','mlp');
       GGCtrl:array[0..3] of string=('q','k','v','ffn');
+      AttentionAxes:array[0..7] of TPasLLMInt32=(0,1,2,0,0,0,1,2);
 
 type TPasLLMInklingControlBatch=record
       Down:array[0..2] of TPasLLMGPUBuffer;
@@ -473,6 +494,79 @@ begin
  end;
 end;
 
+function TPasLLMInklingDecoder.CachedPositions:TPasLLMInt32;
+begin
+ result:=fNext;
+end;
+
+function TPasLLMInklingDecoder.SlidingCache(const aSlot:TPasLLMInt32):boolean;
+var Layer:TPasLLMInt32;
+begin
+ Layer:=aSlot;
+ if Layer>=fLayers then begin
+  Layer:=fStart+((Layer-fLayers) mod (fStop-fStart));
+ end;
+ result:=fLocal[Layer]<>0;
+end;
+
+// Attention keeps one verification block beyond its visible window, so only the four filters need per-row copies.
+function TPasLLMInklingDecoder.LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates;
+var Cache:PPasLLMInklingCache;
+    Slot:TPasLLMInt32;
+begin
+
+ Cache:=@fCache[aLayer];
+ result:=nil;
+ SetLength(result,length(Cache^.History));
+ for Slot:=0 to length(Cache^.History)-1 do begin
+  result[Slot].Values:=Cache^.History[Slot];
+  result[Slot].Count:=length(Cache^.History[Slot]);
+ end;
+
+end;
+
+function TPasLLMInklingDecoder.MutableStates:TPasLLMLanguageStates;
+var Slot,Count:TPasLLMInt32;
+    Cache:PPasLLMInklingCache;
+begin
+
+ // A reusable checkpoint can outlive an entire sliding window. Include the local KV rings of every pass.
+ result:=CollectLayerStates(length(fCache));
+ Count:=length(result);
+ SetLength(result,Count+(2*length(fCache)));
+ for Slot:=0 to length(fCache)-1 do begin
+  if SlidingCache(Slot) then begin
+   Cache:=@fCache[Slot];
+   result[Count].Values:=Cache^.Keys;
+   result[Count].Count:=length(Cache^.Keys);
+   result[Count+1].Values:=Cache^.Values;
+   result[Count+1].Count:=length(Cache^.Values);
+   inc(Count,2);
+  end;
+ end;
+ SetLength(result,Count);
+
+end;
+
+procedure TPasLLMInklingDecoder.Truncate(const aPosition:TPasLLMInt32);
+var Slot:TPasLLMInt32;
+    Cache:PPasLLMInklingCache;
+begin
+
+ Need((aPosition>=0) and (aPosition<=fNext),'cached prefix length');
+
+ // The standalone attention kernel also owns a copy of the host KV ring. Restore its contents before a host append.
+ for Slot:=0 to length(fCache)-1 do begin
+  Cache:=@fCache[Slot];
+  if (not Cache^.DeviceAttention) and SlidingCache(Slot) then begin
+   fWeights.ReleaseState(Cache^.Keys,true);
+   fWeights.ReleaseState(Cache^.Values,true);
+  end;
+ end;
+ fNext:=aPosition;
+
+end;
+
 // All four temporal convolutions keep distinct histories for every visit to a repeated layer.
 function TPasLLMInklingDecoder.Convolve(const aLayer,aPosition,aSlot,aHeads:TPasLLMInt32;const aCache:PPasLLMInklingCache;
                                         const aInput,aDynamic:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
@@ -607,17 +701,19 @@ begin
 
 end;
 
-// Full attention grows geometrically. A sliding ring stops growing at its window.
+// Grow sliding rings through the visible window and the longest uncommitted suffix.
 function TPasLLMInklingDecoder.AttentionCapacity(const aLayer,aPosition,aWidth:TPasLLMInt32;const aCache:PPasLLMInklingCache):TPasLLMInt32;
-var Capacity:TPasLLMInt64;
+var Capacity,Limit:TPasLLMInt64;
 begin
 
  result:=length(aCache^.Keys) div aWidth;
- if (result<=aPosition) and ((fLocal[aLayer]=0) or (result<fWindow)) then begin
+ Limit:=high(TPasLLMInt32);
+ if fLocal[aLayer]<>0 then begin
+  Limit:=min(Limit,TPasLLMInt64(fWindow)+PasLLMVerifyBlockLimit);
+ end;
+ if (result<=aPosition) and (result<Limit) then begin
   Capacity:=max(TPasLLMInt64(aPosition)+1,(TPasLLMInt64(result)*2)+1);
-  if fLocal[aLayer]<>0 then begin
-   Capacity:=min(Capacity,TPasLLMInt64(fWindow));
-  end;
+  Capacity:=min(Capacity,Limit);
   Need((Capacity<=high(TPasLLMInt32)) and (Capacity*aWidth<=high(TPasLLMSizeInt) div SizeOf(TPasLLMFloat)),'attention cache size');
 
   result:=Capacity;
@@ -1234,23 +1330,92 @@ begin
 end;
 
 // Full attention predicts its convolution taps from the same normalized key and value inputs.
+function TPasLLMInklingDecoder.AttentionWeight(const aLayer,aProjection:TPasLLMInt32):string;
+const HFNames:array[0..7] of string=('wq_du.weight','wk_dv.weight','wv_dv.weight','wr_du.weight','gate_attn.weight',
+                                    'attn_sink_proj.weight','k_sconv.weight_proj','v_sconv.weight_proj');
+      GGNames:array[0..7] of string=('attn_q.weight','attn_k.weight','attn_v.weight','attn_rel.weight','attn_gate.weight',
+                                    'attn_sink_proj.weight','attn_k_conv_proj.weight','attn_v_conv_proj.weight');
+begin
+ result:=Name((H(aLayer)+'attn.')+HFNames[aProjection],G(aLayer)+GGNames[aProjection]);
+end;
+
+// Local attention shares one norm across its axes. Full attention learns three distinct norms.
+function TPasLLMInklingDecoder.AttentionNorm(const aLayer,aAxis:TPasLLMInt32):TPasLLMFloatDynamicArray;
+const Axes:array[0..2] of string=('q','k','v');
+var Slot:TPasLLMInt32;
+    Weight:string;
+begin
+
+ Slot:=aAxis;
+ if fLocal[aLayer]<>0 then begin
+  Slot:=0;
+ end;
+ if not assigned(fInputNorms[aLayer][Slot]) then begin
+  if fLocal[aLayer]<>0 then begin
+   Weight:=Name(H(aLayer)+'attn_norm.weight',G(aLayer)+'attn_norm.weight');
+  end else begin
+   Weight:=Name((H(aLayer)+Axes[Slot])+'_input_norm.weight',((G(aLayer)+'attn_')+Axes[Slot])+'_inp_norm.weight');
+  end;
+  fInputNorms[aLayer][Slot]:=fWeights.Read(Weight);
+ end;
+ result:=fInputNorms[aLayer][Slot];
+ Need(length(result)=fWidth,'attention input norm width');
+
+end;
+
+procedure TPasLLMInklingDecoder.ProjectAttentionRows(const aLayer:TPasLLMInt32;var aVisits:TPasLLMInklingVisits);
+var Inputs:TPasLLMInklingAxes;
+    Weights,Normal,Projection:TPasLLMFloatDynamicArray;
+    Axis,Row,Slot,Width,Count:TPasLLMInt32;
+    Visit:PPasLLMInklingVisit;
+begin
+
+ // Pack the controlled, normalized inputs for all queries, keys and values of this layer visit.
+ for Axis:=0 to high(Inputs) do begin
+  SetLength(Inputs[Axis],TPasLLMSizeInt(length(aVisits))*fWidth);
+  Weights:=AttentionNorm(aLayer,Axis);
+  for Row:=0 to length(aVisits)-1 do begin
+   Visit:=@aVisits[Row];
+   Normal:=Visit^.Inputs[Axis];
+   if assigned(Visit^.Messages) then begin
+    Normal:=Control(aLayer,Axis,Normal,Visit^.Messages[Axis]);
+   end;
+   Normal:=Norm(Normal,Weights,fEpsilon);
+   Move(Normal[0],Inputs[Axis][TPasLLMSizeInt(Row)*fWidth],fWidth*SizeOf(TPasLLMFloat));
+  end;
+ end;
+
+ // The two dynamic convolution filters are present only in full-attention layers.
+ Count:=6;
+ if fLocal[aLayer]=0 then begin
+  Count:=8;
+ end;
+ for Slot:=0 to Count-1 do begin
+  Projection:=fWeights.LinearRows(AttentionWeight(aLayer,Slot),Inputs[AttentionAxes[Slot]],fWidth);
+  Width:=length(Projection) div length(aVisits);
+  Need((Width>0) and ((length(Projection) mod length(aVisits))=0),'attention projection rows');
+  for Row:=0 to length(aVisits)-1 do begin
+   aVisits[Row].Projected[Slot]:=copy(Projection,TPasLLMSizeInt(Row)*Width,Width);
+  end;
+ end;
+
+end;
+
 procedure TPasLLMInklingDecoder.ProjectAttention(const aLayer,aPosition:TPasLLMInt32;const aCache:PPasLLMInklingCache;var aInputs:TPasLLMInklingAxes;
                                                  const aMessages:TPasLLMFloatDynamicArrayDynamicArray;var aVisit:TPasLLMInklingVisit;
                                                  out aQuery,aKey,aValue,aRelative,aGate,aSinks,aKeyTaps,aValueTaps,aAttended:TPasLLMFloatDynamicArray);
-const Axes:array[0..2] of string=('q','k','v');
-      AttentionCount=6;
+const AttentionCount=6;
 var Projections:TPasLLMInklingProjections;
     Norms:TPasLLMInklingAxes;
-    HP,GP:string;
-    Index,WeightIndex,Count,First:TPasLLMInt32;
+    Index,Count,First:TPasLLMInt32;
     Projection:PPasLLMInklingProjection;
 
- procedure Bind(const aIndex,aInputIndex:TPasLLMInt32;const aHFName,aGGName:string;var aOutput:TPasLLMFloatDynamicArray);
+ procedure Bind(const aIndex:TPasLLMInt32;var aOutput:TPasLLMFloatDynamicArray);
  var Item:PPasLLMInklingProjection;
  begin
   Item:=@Projections[aIndex];
-  Item^.Name:=Name(HP+aHFName,GP+aGGName);
-  Item^.InputIndex:=aInputIndex;
+  Item^.Name:=AttentionWeight(aLayer,aIndex);
+  Item^.InputIndex:=AttentionAxes[aIndex];
   Item^.Output:=@aOutput;
  end;
 
@@ -1286,7 +1451,7 @@ var Projections:TPasLLMInklingProjections;
    Experts.Banks:=nil;
    if (aLayer in [6..11,16,17]) and (aLayer>=fStart) and (aLayer<fStop) and (fPasses>1) then begin
     Experts.Banks:=fWeights.PrepareExpertBanks(Context,aLayer,fWidth,TPasJSON.GetInt64(fConfig.Properties['n_routed_experts'],128),
-                                               GP+'ffn_gate_up_exps.weight',GP+'ffn_down_exps.weight');
+                                               G(aLayer)+'ffn_gate_up_exps.weight',G(aLayer)+'ffn_down_exps.weight');
    end;
 
    if aWithControls and (not Controls.Resolve(self,aLayer,0,length(aInputs))) then begin
@@ -1497,41 +1662,27 @@ var Projections:TPasLLMInklingProjections;
 
 begin
 
- HP:=H(aLayer)+'attn.';
- GP:=G(aLayer);
  aAttended:=nil;
- Bind(0,0,'wq_du.weight','attn_q.weight',aQuery);
- Bind(1,1,'wk_dv.weight','attn_k.weight',aKey);
- Bind(2,2,'wv_dv.weight','attn_v.weight',aValue);
- Bind(3,0,'wr_du.weight','attn_rel.weight',aRelative);
- Bind(4,0,'gate_attn.weight','attn_gate.weight',aGate);
- Bind(5,0,'attn_sink_proj.weight','attn_sink_proj.weight',aSinks);
+ Bind(0,aQuery);
+ Bind(1,aKey);
+ Bind(2,aValue);
+ Bind(3,aRelative);
+ Bind(4,aGate);
+ Bind(5,aSinks);
  Count:=AttentionCount;
  if fLocal[aLayer]=0 then begin
-  Bind(6,1,'k_sconv.weight_proj','attn_k_conv_proj.weight',aKeyTaps);
-  Bind(7,2,'v_sconv.weight_proj','attn_v_conv_proj.weight',aValueTaps);
+  Bind(6,aKeyTaps);
+  Bind(7,aValueTaps);
   Count:=length(Projections);
  end else begin
   Projections[6].Offset:=0;
   Projections[7].Offset:=0;
  end;
 
- // Local attention shares one norm across its axes. Full attention learns three distinct norms.
+ // Share each resolved scale between the device and host paths.
  for Index:=0 to high(aInputs) do begin
-  if fLocal[aLayer]<>0 then begin
-   WeightIndex:=0;
-   if length(fInputNorms[aLayer][0])=0 then begin
-    fInputNorms[aLayer][0]:=fWeights.Read(Name(H(aLayer)+'attn_norm.weight',GP+'attn_norm.weight'));
-   end;
-  end else begin
-   WeightIndex:=Index;
-   if length(fInputNorms[aLayer][Index])=0 then begin
-    fInputNorms[aLayer][Index]:=fWeights.Read(Name((H(aLayer)+Axes[Index])+'_input_norm.weight',
-                                                   ((GP+'attn_')+Axes[Index])+'_inp_norm.weight'));
-   end;
-  end;
-  Norms[Index]:=fInputNorms[aLayer][WeightIndex];
-  Need((length(Norms[Index])=fWidth) and (length(aInputs[Index])=fWidth),'attention input norm width');
+  Norms[Index]:=AttentionNorm(aLayer,Index);
+  Need(length(aInputs[Index])=fWidth,'attention input norm width');
  end;
 
  First:=0;
@@ -1676,9 +1827,20 @@ begin
  end;
  Profiles:=fProfiles[aLayer];
 
- ProjectAttention(aLayer,aPosition,aCache,aInputs,aMessages,aVisit,Q,K,V,R,Gate,Sinks,KeyTaps,ValueTaps,result);
- if assigned(result) then begin
-  exit;
+ if assigned(aVisit.Projected[0]) then begin
+  Q:=aVisit.Projected[0];
+  K:=aVisit.Projected[1];
+  V:=aVisit.Projected[2];
+  R:=aVisit.Projected[3];
+  Gate:=aVisit.Projected[4];
+  Sinks:=aVisit.Projected[5];
+  KeyTaps:=aVisit.Projected[6];
+  ValueTaps:=aVisit.Projected[7];
+ end else begin
+  ProjectAttention(aLayer,aPosition,aCache,aInputs,aMessages,aVisit,Q,K,V,R,Gate,Sinks,KeyTaps,ValueTaps,result);
+  if assigned(result) then begin
+   exit;
+  end;
  end;
 
  // Restore device-owned rows before an ordinary visit appends to the host history.
@@ -2596,13 +2758,9 @@ begin
 
 end;
 
-function TPasLLMInklingDecoder.Layer(const aLayer,aCache,aPosition:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
-                                     var aBlocks:TPasLLMFloatDynamicArrayDynamicArray;
-                                     const aMessages:TPasLLMFloatDynamicArrayDynamicArray):TPasLLMFloatDynamicArray;
-var Inputs:TPasLLMInklingAxes;
-    Visit:TPasLLMInklingVisit;
-    Residual,Part:TPasLLMFloatDynamicArray;
-    Sources:TPasLLMFloatDynamicArrayDynamicArray;
+procedure TPasLLMInklingDecoder.PrepareLayer(const aLayer:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                                             var aBlocks:TPasLLMFloatDynamicArrayDynamicArray;var aVisit:TPasLLMInklingVisit);
+var Sources:TPasLLMFloatDynamicArrayDynamicArray;
     Axis,Offset:TPasLLMInt32;
 begin
 
@@ -2611,16 +2769,15 @@ begin
   fAttentionQueries[aLayer]:=fWeights.Read(Name((HF+'attn_res.attn_queries.')+IntToStr(aLayer-1),G(aLayer)+'attn_res_query.weight'));
  end;
  Sources:=ResidualBank(aBlocks,0,aInput);
- Inputs[0]:=aInput;
  for Axis:=0 to 2 do begin
 
   if aLayer=0 then begin
-   Inputs[Axis]:=aInput;
+   aVisit.Inputs[Axis]:=aInput;
   end else if (fLocal[aLayer]<>0) and (Axis>0) then begin
-   Inputs[Axis]:=Inputs[0];
+   aVisit.Inputs[Axis]:=aVisit.Inputs[0];
   end else begin
    Offset:=Axis*fWidth;
-   Inputs[Axis]:=Mix(fAttentionQueries[aLayer],Offset,Sources);
+   aVisit.Inputs[Axis]:=Mix(fAttentionQueries[aLayer],Offset,Sources);
   end;
 
  end;
@@ -2630,12 +2787,18 @@ begin
   SetLength(aBlocks,length(aBlocks)+1);
   aBlocks[length(aBlocks)-1]:=Sources[length(Sources)-1];
  end else begin
-  Visit.Skip:=aInput;
+  aVisit.Skip:=aInput;
  end;
- Visit.Blocks:=aBlocks;
- if length(aMessages)>0 then begin
-  Visit.Message:=aMessages[3];
+ aVisit.Blocks:=aBlocks;
+ if assigned(aVisit.Messages) then begin
+  aVisit.Message:=aVisit.Messages[3];
  end;
+
+end;
+
+function TPasLLMInklingDecoder.Layer(const aLayer,aCache,aPosition:TPasLLMInt32;var aVisit:TPasLLMInklingVisit):TPasLLMFloatDynamicArray;
+var Residual,Part:TPasLLMFloatDynamicArray;
+begin
 
  // Keep stable host copies for the ordinary mix and the resident router.
  if not assigned(fMLPNorms[aLayer]) then begin
@@ -2647,29 +2810,27 @@ begin
  Need(length(fMLPNorms[aLayer])=fWidth,'MLP normalization width');
  Need(length(fMLPQueries[aLayer])>=fWidth,'MLP residual query width');
 
- Visit.Position:=aPosition;
- Visit.Cache:=@fCache[aCache];
- Visit.Filtered[2]:=false;
- Visit.Filtered[3]:=false;
- Residual:=Attention(aLayer,aPosition,@fCache[aCache],Inputs,aMessages,Visit);
- if not Visit.Filtered[2] then begin
+ aVisit.Position:=aPosition;
+ aVisit.Cache:=@fCache[aCache];
+ Residual:=Attention(aLayer,aPosition,aVisit.Cache,aVisit.Inputs,aVisit.Messages,aVisit);
+ if not aVisit.Filtered[2] then begin
   Residual:=Convolve(aLayer,aPosition,2,1,@fCache[aCache],Residual,nil);
  end;
  Part:=nil;
- if (not assigned(Visit.Scores)) and (not assigned(Visit.ExpertOutput)) then begin
-  if assigned(Visit.Skip) then begin
-   Residual:=Add(Visit.Skip,Residual);
+ if (not assigned(aVisit.Scores)) and (not assigned(aVisit.ExpertOutput)) then begin
+  if assigned(aVisit.Skip) then begin
+   Residual:=Add(aVisit.Skip,Residual);
   end;
-  Part:=Mix(fMLPQueries[aLayer],0,ResidualBank(aBlocks,0,Residual));
+  Part:=Mix(fMLPQueries[aLayer],0,ResidualBank(aVisit.Blocks,0,Residual));
  end;
 
- if assigned(Visit.ExpertOutput) then begin
-  Part:=Visit.ExpertOutput;
+ if assigned(aVisit.ExpertOutput) then begin
+  Part:=aVisit.ExpertOutput;
  end else begin
-  Part:=MoE(aLayer,Part,Visit.Message,Visit);
+  Part:=MoE(aLayer,Part,aVisit.Message,aVisit);
  end;
- if not Visit.Filtered[3] then begin
-  Part:=Convolve(aLayer,aPosition,3,1,Visit.Cache,Part,nil);
+ if not aVisit.Filtered[3] then begin
+  Part:=Convolve(aLayer,aPosition,3,1,aVisit.Cache,Part,nil);
  end;
  result:=Add(Residual,Part);
 
@@ -2705,27 +2866,41 @@ var Rows:TPasLLMPromptRows;
  var Slot,RowIndex:TPasLLMInt32;
      Item:PPasLLMPromptRow;
      Queries:TPasLLMFloatDynamicArray;
-     Messages:TPasLLMFloatDynamicArrayDynamicArray;
+     Visits:TPasLLMInklingVisits;
+     LayerVisit:PPasLLMInklingVisit;
  begin
 
   // Only repeated visits receive cross-pass messages.
   Queries:=nil;
-  Messages:=nil;
+  SetLength(Visits,length(Rows));
   if aControlled then begin
    Queries:=LoopQueries(aLayer);
-   SetLength(Messages,4);
   end;
 
   // Each position reads its own previous pass and advances the shared cache chronologically.
   for RowIndex:=0 to length(Rows)-1 do begin
 
    Item:=@Rows[RowIndex];
-   for Slot:=0 to length(Messages)-1 do begin
-    Messages[Slot]:=Mix(Queries,Slot*fWidth,Item^.Bank);
+   LayerVisit:=@Visits[RowIndex];
+   if aControlled then begin
+    SetLength(LayerVisit^.Messages,4);
+    for Slot:=0 to 3 do begin
+     LayerVisit^.Messages[Slot]:=Mix(Queries,Slot*fWidth,Item^.Bank);
+    end;
    end;
+   PrepareLayer(aLayer,Item^.State,Item^.Blocks,LayerVisit^);
 
-   Item^.State:=Layer(aLayer,aCache,aPosition+RowIndex,Item^.State,Item^.Blocks,Messages);
+  end;
 
+  // The verification block shares projection weights across positions before the temporal filters advance.
+  if Verifying and (length(Rows)>1) then begin
+   ProjectAttentionRows(aLayer,Visits);
+  end;
+  for RowIndex:=0 to length(Rows)-1 do begin
+   Rows[RowIndex].State:=Layer(aLayer,aCache,aPosition+RowIndex,Visits[RowIndex]);
+   if Verifying then begin
+    CaptureVerifyStates(RowIndex,aCache,LayerStates(aCache));
+   end;
   end;
 
  end;
@@ -2788,25 +2963,43 @@ begin
  SetLength(aRows,length(Rows));
  for Index:=0 to length(Rows)-1 do begin
   Row:=@Rows[Index];
-  aRows[Index]:=Norm(Mix(Query,0,ResidualBank(Row^.Blocks,0,Row^.State)),NormWeights,fEpsilon);
+  Row^.State:=Mix(Query,0,ResidualBank(Row^.Blocks,0,Row^.State));
+  CaptureVerifyHidden(Index,Row^.State);
+  aRows[Index]:=Norm(Row^.State,NormWeights,fEpsilon);
  end;
  inc(fNext,length(Rows));
 
 end;
 
-function TPasLLMInklingDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
-var Count:TPasLLMInt64;
-    Cap:TPasLLMFloat;
+procedure TPasLLMInklingDecoder.VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                          out aRows:TPasLLMFloatDynamicArrayDynamicArray);
 begin
+ StepBlock(aTokens,aPosition,aRows);
+end;
 
- Cap:=TPasJSON.GetNumber(fConfig.Properties['final_logit_softcapping'],30.0);
- result:=fWeights.Linear(Name(HF+'unembed.weight','output.weight'),aHidden,-1,Cap);
+function TPasLLMInklingDecoder.OutputWeight:string;
+begin
+ result:=Name(HF+'unembed.weight','output.weight');
+end;
 
+function TPasLLMInklingDecoder.OutputSoftCap:TPasLLMFloat;
+begin
+ result:=TPasJSON.GetNumber(fConfig.Properties['final_logit_softcapping'],30.0);
+end;
+
+function TPasLLMInklingDecoder.OutputVocabulary(const aProjected:TPasLLMInt32):TPasLLMInt32;
+var Count:TPasLLMInt64;
+begin
  // Expose only token IDs from the active vocabulary.
- Count:=TPasJSON.GetInt64(fConfig.Properties['unpadded_vocab_size'],length(result));
- Need((Count>0) and (Count<=length(result)),'unpadded vocabulary');
- SetLength(result,Count);
+ Count:=TPasJSON.GetInt64(fConfig.Properties['unpadded_vocab_size'],aProjected);
+ Need((Count>0) and (Count<=aProjected),'unpadded vocabulary');
+ result:=Count;
+end;
 
+function TPasLLMInklingDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+begin
+ result:=inherited Logits(aHidden);
+ SetLength(result,OutputVocabulary(length(result)));
 end;
 
 function TPasLLMInklingDecoder.EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens;

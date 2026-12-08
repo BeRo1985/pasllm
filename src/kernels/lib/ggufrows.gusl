@@ -2,6 +2,37 @@
 import lanes;
 import ggufbytes;
 
+// The tile starts with the GGML type. Q3_K and IQ3_S have the same size but different scales, signs and codes.
+vec4 threeBitStripe(uint block, uint stripe) {
+  uint base = 4u + (block * 110u);
+  if (weightWord(0u) == 11u) {
+    uint group = stripe / 4u;
+    uint lowScale = (byteAt(base + 96u + (group % 8u)) >> ((group / 8u) * 4u)) & 15u;
+    uint highScale = (byteAt(base + 104u + (group % 4u)) >> ((group / 4u) * 2u)) & 3u;
+    float scale = halfAt(base + 108u) * float(int(lowScale | (highScale << 4u)) - 32);
+
+    uint slot = (stripe % 8u) * 4u;
+    uint low = (wordAt(base + 32u + ((stripe / 32u) * 32u) + slot) >> (((stripe / 8u) % 4u) * 2u)) & 0x03030303u;
+    uint negative = ((~wordAt(base + slot)) >> (stripe / 8u)) & 0x01010101u;
+    return (bytes4(low) - (4.0 * bytes4(negative))) * scale;
+  }
+
+  // IQ3_S stores the common 512-entry grid after the type and before the packed weights.
+  base += 1024u;
+  uint high = (byteAt(base + 66u + (stripe / 8u)) >> (stripe % 8u)) & 1u;
+  uint code = byteAt(base + 2u + stripe) | (high << 8u);
+  uint grid = weightWord(1u + (code / 2u)) >> ((code % 2u) * 16u);
+  vec4 levels = vec4(float(grid & 15u), float((grid >> 4u) & 15u),
+                     float((grid >> 8u) & 15u), float((grid >> 12u) & 15u));
+
+  uint signs = byteAt(base + 74u + (stripe / 2u)) >> ((stripe % 2u) * 4u);
+  vec4 negative = vec4(float(signs & 1u), float((signs >> 1u) & 1u),
+                       float((signs >> 2u) & 1u), float((signs >> 3u) & 1u));
+  uint selector = (byteAt(base + 106u + (stripe / 16u)) >> (((stripe / 8u) % 2u) * 4u)) & 15u;
+  float scale = halfAt(base) * float((2u * selector) + 1u);
+  return ((vec4(1.0) + (2.0 * levels)) * (vec4(1.0) - (2.0 * negative))) * scale;
+}
+
 // Four biased bytes per word encode the sixteen signed IQ4 codebook levels.
 float iq4Value(uint code) {
   uint levels;
@@ -126,6 +157,16 @@ float packedRowSum(uint row) {
   float sum = 0.0;
   if (fixedBlockBytes != 0u) {
     sum = kQuantSum(row, fixedBlockBytes);
+  } else if (blockBytes == 110u) {
+    uint firstBlock = row * blocks;
+    for (uint index = localIndex; index < (blocks * 64u); index += 128u) {
+      sum += dot(inputs[inputBase() + index], threeBitStripe(firstBlock + (index / 64u), index % 64u));
+    }
+  } else if (blockBytes == 4u) {
+    uint base = row * blocks;
+    for (uint index = localIndex; index < (blocks / 4u); index += 128u) {
+      sum += dot(inputs[inputBase() + index], floatWeights(base + (index * 4u)));
+    }
   } else if (blockBytes == 2u) {
     // Four consecutive BF16 weights correspond to one input vector.
     uint base = row * (blocks / 2u);

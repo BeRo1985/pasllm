@@ -216,7 +216,53 @@ begin
   exit;
  end;
 
- if (not LayerName(aName,'model.language_model.layers.',Index,Tail)) and (not LayerName(aName,'model.layers.',Index,Tail)) then begin
+ // NextN appends its transformer after the trunk in GGUF and starts its own layer numbering in HF.
+ if copy(aName,1,4)='mtp.' then begin
+
+  Config:=aConfig.Properties['text_config'] as TPasJSONItemObject;
+  if not assigned(Config) then begin
+   Config:=aConfig;
+  end;
+  if TPasJSON.GetInt64(Config.Properties['mtp_num_hidden_layers'],0)<>1 then begin
+   exit;
+  end;
+
+  if LayerName(aName,'mtp.layers.',Index,Tail) then begin
+   if Index<>0 then begin
+    exit;
+   end;
+   Index:=TPasJSON.GetInt64(Config.Properties['num_hidden_layers']);
+  end else begin
+
+   Block:='blk.'+IntToStr(TPasJSON.GetInt64(Config.Properties['num_hidden_layers']))+'.nextn.';
+   Transform:=TPasLLMGGUFTransform.Identity;
+   if aName='mtp.fc.weight' then begin
+    Name:='eh_proj.weight';
+   end else if aName='mtp.embed_tokens.weight' then begin
+    Name:='embed_tokens.weight';
+   end else if aName='mtp.lm_head.weight' then begin
+    Name:='shared_head_head.weight';
+   end else begin
+    Transform:=TPasLLMGGUFTransform.CenteredNorm;
+    if aName='mtp.pre_fc_norm_embedding.weight' then begin
+     Name:='enorm.weight';
+    end else if aName='mtp.pre_fc_norm_hidden.weight' then begin
+     Name:='hnorm.weight';
+    end else if aName='mtp.norm.weight' then begin
+     Name:='shared_head_norm.weight';
+    end else begin
+     exit;
+    end;
+   end;
+
+   result:=Direct(aFind(Block+Name));
+   result.Transform:=Transform;
+   exit;
+
+  end;
+
+ end else if (not LayerName(aName,'model.language_model.layers.',Index,Tail)) and
+             (not LayerName(aName,'model.layers.',Index,Tail)) then begin
   exit;
  end;
  Block:=('blk.'+IntToStr(Index))+'.';

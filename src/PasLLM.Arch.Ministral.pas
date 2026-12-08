@@ -97,6 +97,10 @@ type TPasLLMMinistralLayer=record
        function Attention(var aLayer:TPasLLMMinistralLayer;const aInput,aRotary,aScales:TPasLLMFloatDynamicArray;
                           const aPosition:TPasLLMInt32):TPasLLMFloatDynamicArray;
        procedure ForwardRows(var aHidden:TPasLLMFloatDynamicArray;const aPositions,aRoPE:TPasLLMInt32);
+      protected
+       function OutputWeight:string; override;
+       procedure VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                            out aRows:TPasLLMFloatDynamicArrayDynamicArray); override;
       public
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
@@ -108,7 +112,6 @@ type TPasLLMMinistralLayer=record
        procedure StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
                            out aRows:TPasLLMFloatDynamicArrayDynamicArray);
        function EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens; override;
-       function Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray; override;
      end;
 
 implementation
@@ -655,6 +658,11 @@ begin
   fNorm:=fWeights.Read(Language+'norm.weight');
  end;
  RequireWidth(fNorm,fWidth);
+ if Verifying then begin
+  for Position:=0 to aPositions-1 do begin
+   CaptureVerifyHidden(Position,copy(aHidden,Position*fWidth,fWidth));
+  end;
+ end;
  aHidden:=RMS(aHidden,fNorm,fEpsilon);
  inc(fLength,aPositions);
 
@@ -747,7 +755,7 @@ begin
  try
 
   // The first scalar visit admits the packed matrices to the device cache.
-  if not Ready then begin
+  if (not Verifying) and (not Ready) then begin
    SingleStep;
    if (First<Positions) and (not Ready) then begin
     while First<Positions do begin
@@ -756,7 +764,7 @@ begin
    end;
   end;
   dec(Positions,First);
-  if Positions<=1 then begin
+  if (not Verifying) and (Positions<=1) then begin
    if Positions=1 then begin
     SingleStep;
    end;
@@ -782,12 +790,18 @@ begin
 
 end;
 
-function TPasLLMMinistralDecoder.Logits(const aHidden:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+procedure TPasLLMMinistralDecoder.VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                            out aRows:TPasLLMFloatDynamicArrayDynamicArray);
+begin
+ StepBlock(aTokens,aPosition,aRoPE,aRows);
+end;
+
+function TPasLLMMinistralDecoder.OutputWeight:string;
 begin
  if fWeights.Has('lm_head.weight') then begin
-  result:=fWeights.Linear('lm_head.weight',aHidden);
+  result:='lm_head.weight';
  end else begin
-  result:=fWeights.Linear(Language+'embed_tokens.weight',aHidden);
+  result:=Language+'embed_tokens.weight';
  end;
 end;
 

@@ -37,7 +37,38 @@ spec uint weightType = 0;
 spec uint activationType = 0;
 spec uint experts = 0;
 spec uint groupSize = 256;
+spec uint blockColumns = 1;
+spec uint cacheWords = 1;
 shared float partials[groupSize];
+shared uint packedTile[cacheWords];
+
+uint weightWordAt(uint address) {
+  if (cacheWords > 1u) {
+    return packedTile[address % cacheWords];
+  }
+  return wu32[address];
+}
+
+uint weightHalfAt(uint address) {
+  if (cacheWords > 1u) {
+    return (weightWordAt(address / 2u) >> ((address & 1u) * 16u)) & 65535u;
+  }
+  return w16[address];
+}
+
+uint weightByteAt(uint address) {
+  if (cacheWords > 1u) {
+    return (weightWordAt(address / 4u) >> ((address & 3u) * 8u)) & 255u;
+  }
+  return w8[address];
+}
+
+int signedWeightAt(uint address) {
+  if (cacheWords > 1u) {
+    return int(weightByteAt(address) ^ 128u) - 128;
+  }
+  return wi8[address];
+}
 
 // A half from its two bytes, the low one first
 float halfOf(uint low, uint high) {
@@ -94,11 +125,11 @@ float packedGroupDot(uint wBase, uint g, uint xGroup) {
     int bias = 4;
     float scale = 0.0;
     if (weightType == 9u) {
-      low = wu32[(wBase / 4u) + (g * 4u) + word];
+      low = weightWordAt((wBase / 4u) + (g * 4u) + word);
       scale = fp8E5M2(low & 0xffu) * -0.25;
     } else {
-      low = wu32[(wBase / 4u) + (g * 8u) + (word * 2u)];
-      high = wu32[(wBase / 4u) + (g * 8u) + (word * 2u) + 1u];
+      low = weightWordAt((wBase / 4u) + (g * 8u) + (word * 2u));
+      high = weightWordAt((wBase / 4u) + (g * 8u) + (word * 2u) + 1u);
       if (weightType == 10u) {
         position = 16u;
         width = 6u;
@@ -139,42 +170,47 @@ uint weightWords() {
 
 uint weightPacket(uint wWord, uint part) {
   if (weightType == 0u) {
-    return w16[wWord + (part * 2u)] | (w16[wWord + (part * 2u) + 1u] << 16);
+    return weightHalfAt(wWord + (part * 2u)) | (weightHalfAt(wWord + (part * 2u) + 1u) << 16);
   }
-  uint pair = w16[wWord + part];
+  uint pair = weightHalfAt(wWord + part);
   uint tableBase = 32u + ((weightType - 1u) * 256u);
   return uint(tables[tableBase + (pair & 255u)]) | (uint(tables[tableBase + (pair >> 8)]) << 16);
 }
 
 float integerGroupScale(uint wWord, uint xWord) {
-  float scale = unpackHalf2x16(w16[(wWord + weightWords()) - 1u]).x;
+  float scale = unpackHalf2x16(weightHalfAt((wWord + weightWords()) - 1u)).x;
   if (weightType >= 2u) {
     scale *= 1.0 / 127.0;
   }
   return scale * unpackHalf2x16(x16[xWord + 16u]).x;
 }
 
-// Four independent floating-point sums, each with exact integer products over one quantization group
+// Four independent floating-point sums, each with exact integer products over one quantization group.
+float integerTile(uint wBase, uint xBase, uint groups, uint base, uint lane, float sum) {
+  uint g = base + lane;
+  float groupProduct = 0.0;
+  float scale = 0.0;
+  if (g < groups) {
+    uint xWord = (xBase / 2u) + (g * 17u);
+    uint wWord = (wBase / 2u) + (g * weightWords());
+    int product = 0;
+    for (uint part = 0u; part < 8u; part++) {
+      product += dot4I8Packed(weightPacket(wWord, part), activationPacket(xWord, part));
+    }
+    groupProduct = float(product);
+    scale = integerGroupScale(wWord, xWord);
+  }
+  for (uint offset = 0u; offset < 32u; offset += 4u) {
+    uint sourceLane = (lane % 4u) + offset;
+    sum += packetAt(groupProduct, sourceLane) * packetAt(scale, sourceLane);
+  }
+  return sum;
+}
+
 float integerRow(uint wBase, uint xBase, uint groups, uint lane) {
   float sum = 0.0;
   for (uint base = 0u; base < groups; base += 32u) {
-    uint g = base + lane;
-    float groupProduct = 0.0;
-    float scale = 0.0;
-    if (g < groups) {
-      uint xWord = (xBase / 2u) + (g * 17u);
-      uint wWord = (wBase / 2u) + (g * weightWords());
-      int product = 0;
-      for (uint part = 0u; part < 8u; part++) {
-        product += dot4I8Packed(weightPacket(wWord, part), activationPacket(xWord, part));
-      }
-      groupProduct = float(product);
-      scale = integerGroupScale(wWord, xWord);
-    }
-    for (uint offset = 0u; offset < 32u; offset += 4u) {
-      uint sourceLane = (lane % 4u) + offset;
-      sum += packetAt(groupProduct, sourceLane) * packetAt(scale, sourceLane);
-    }
+    sum = integerTile(wBase, xBase, groups, base, lane, sum);
   }
   sum += packetXor(sum, 1u);
   return sum + packetXor(sum, 2u);
@@ -193,17 +229,17 @@ float fourProducts(uint wBase, uint g, uint part, uint xGroup) {
     groupBytes = 19u;
   }
   uint groupBase = wBase + (g * groupBytes);
-  uint low = w8[groupBase + (part * 2u)];
-  uint high = w8[groupBase + (part * 2u) + 1u];
+  uint low = weightByteAt(groupBase + (part * 2u));
+  uint high = weightByteAt(groupBase + (part * 2u) + 1u);
   uint weight = uint(tables[32u + low]) | (uint(tables[32u + high]) << 16);
   float linear = float(dot4I8Packed(weight, activation));
   uint squared = uint(tables[800u + low]) | (uint(tables[800u + high]) << 16);
   float quadratic = float(dot4I8Packed(squared, activation));
-  float scale = fp8E5M2(w8[groupBase + 16u]);
+  float scale = fp8E5M2(weightByteAt(groupBase + 16u));
   if (weightType == 5u) {
-    scale = halfOf(w8[groupBase + 16u], w8[groupBase + 17u]);
+    scale = halfOf(weightByteAt(groupBase + 16u), weightByteAt(groupBase + 17u));
   }
-  float curve = float(wi8[(groupBase + groupBytes) - 1u]) * (1.0 / 127.0);
+  float curve = float(signedWeightAt((groupBase + groupBytes) - 1u)) * (1.0 / 127.0);
   float xScale = unpackHalf2x16(x16[xWord + 16u]).x;
   return ((linear * ((1.0 - curve) / 7.0)) + (quadratic * (curve / 49.0))) * (scale * xScale);
 }
@@ -216,7 +252,7 @@ float groupDot(uint wBase, uint g, uint xGroup) {
     uint wByte = wBase + (g * 32u);
     float sum = 0.0;
     for (uint k = 0u; k < 32u; k++) {
-      sum += fp8E5M2(w8[wByte + k]) * activationValue(xGroup + k);
+      sum += fp8E5M2(weightByteAt(wByte + k)) * activationValue(xGroup + k);
     }
     if (activationType == 1u) {
       return sum;
@@ -228,14 +264,14 @@ float groupDot(uint wBase, uint g, uint xGroup) {
     uint wGroup = wBase + (g * 34u);
     int sum = 0;
     for (uint k = 0u; k < 32u; k++) {
-      sum += wi8[wGroup + k] * x[xGroup + k];
+      sum += signedWeightAt(wGroup + k) * x[xGroup + k];
     }
-    return float(sum) * (halfOf(w8[wGroup + 32u], w8[wGroup + 33u]) * xScale);
+    return float(sum) * (halfOf(weightByteAt(wGroup + 32u), weightByteAt(wGroup + 33u)) * xScale);
   } else if ((weightType >= 1u) && (weightType <= 3u)) {
     uint wGroup = wBase + (g * 18u);
     int sum = 0;
     for (uint k = 0u; k < 16u; k++) {
-      uint value = w8[wGroup + k];
+      uint value = weightByteAt(wGroup + k);
       int low = int(value & 15u) - 8;
       int high = int(value >> 4) - 8;
       if (weightType == 2u) {
@@ -247,7 +283,7 @@ float groupDot(uint wBase, uint g, uint xGroup) {
       }
       sum += (low * x[xGroup + (k * 2u)]) + (high * x[xGroup + (k * 2u) + 1u]);
     }
-    float scale = halfOf(w8[wGroup + 16u], w8[wGroup + 17u]) * xScale;
+    float scale = halfOf(weightByteAt(wGroup + 16u), weightByteAt(wGroup + 17u)) * xScale;
     if (weightType != 1u) {
       scale = scale * (1.0 / 127.0);
     }
@@ -257,16 +293,16 @@ float groupDot(uint wBase, uint g, uint xGroup) {
     float wScale = 0.0;
     float curve = 0.0;
     if (weightType == 4u) {
-      wScale = fp8E5M2(w8[wGroup + 16u]);
-      curve = float(wi8[wGroup + 17u]) * (1.0 / 127.0);
+      wScale = fp8E5M2(weightByteAt(wGroup + 16u));
+      curve = float(signedWeightAt(wGroup + 17u)) * (1.0 / 127.0);
     } else {
       wGroup = wBase + (g * 19u);
-      wScale = halfOf(w8[wGroup + 16u], w8[wGroup + 17u]);
-      curve = float(wi8[wGroup + 18u]) * (1.0 / 127.0);
+      wScale = halfOf(weightByteAt(wGroup + 16u), weightByteAt(wGroup + 17u));
+      curve = float(signedWeightAt(wGroup + 18u)) * (1.0 / 127.0);
     }
     float sum = 0.0;
     for (uint k = 0u; k < 16u; k++) {
-      uint value = w8[wGroup + k];
+      uint value = weightByteAt(wGroup + k);
       sum += (curved(value & 15u, curve) * wScale) * (float(x[xGroup + (k * 2u)]) * xScale);
       sum += (curved(value >> 4, curve) * wScale) * (float(x[xGroup + (k * 2u) + 1u]) * xScale);
     }
@@ -275,14 +311,14 @@ float groupDot(uint wBase, uint g, uint xGroup) {
     uint wFloat = (wBase / 4u) + (g * 32u);
     float sum = 0.0;
     for (uint k = 0u; k < 32u; k++) {
-      sum += w32[wFloat + k] * float(x[xGroup + k]);
+      sum += uintBitsToFloat(weightWordAt(wFloat + k)) * float(x[xGroup + k]);
     }
     return sum * xScale;
   }
   uint wWord = (wBase / 2u) + (g * 32u);
   float sum = 0.0;
   for (uint k = 0u; k < 32u; k++) {
-    uint bits = w16[wWord + k];
+    uint bits = weightHalfAt(wWord + k);
     float weight = 0.0;
     if (weightType == 6u) {
       weight = uintBitsToFloat(bits << 16);
@@ -292,6 +328,155 @@ float groupDot(uint wBase, uint g, uint xGroup) {
     sum += weight * float(x[xGroup + k]);
   }
   return sum * xScale;
+}
+
+// Each lane decodes one quantization group into eight packet registers for every position.
+void integerBlock(uint row, uint lane, uint groups) {
+  float sums[16];
+  for (uint column = 0u; column < blockColumns; column++) {
+    sums[column] = 0.0;
+  }
+  for (uint base = 0u; base < groups; base += 32u) {
+    uint g = base + lane;
+    uvec4 low = uvec4(0u);
+    uvec4 high = uvec4(0u);
+    float scale = 0.0;
+    if ((row < countOutputs) && (g < groups)) {
+      uint wWord = ((wOffset + (row * rowBytes)) / 2u) + (g * weightWords());
+      low = uvec4(weightPacket(wWord, 0u), weightPacket(wWord, 1u), weightPacket(wWord, 2u), weightPacket(wWord, 3u));
+      high = uvec4(weightPacket(wWord, 4u), weightPacket(wWord, 5u), weightPacket(wWord, 6u), weightPacket(wWord, 7u));
+      scale = unpackHalf2x16(weightHalfAt((wWord + weightWords()) - 1u)).x;
+      if (weightType >= 2u) {
+        scale *= 1.0 / 127.0;
+      }
+    }
+    for (uint column = 0u; column < blockColumns; column++) {
+      int product = 0;
+      float factor = 0.0;
+      if (g < groups) {
+        uint xWord = ((xOffset + (column * xStride)) / 2u) + (g * 17u);
+        product = dot4I8Packed(low.x, activationPacket(xWord, 0u)) + dot4I8Packed(low.y, activationPacket(xWord, 1u));
+        product += dot4I8Packed(low.z, activationPacket(xWord, 2u)) + dot4I8Packed(low.w, activationPacket(xWord, 3u));
+        product += dot4I8Packed(high.x, activationPacket(xWord, 4u)) + dot4I8Packed(high.y, activationPacket(xWord, 5u));
+        product += dot4I8Packed(high.z, activationPacket(xWord, 6u)) + dot4I8Packed(high.w, activationPacket(xWord, 7u));
+        factor = scale * unpackHalf2x16(x16[xWord + 16u]).x;
+      }
+      for (uint offset = 0u; offset < 32u; offset += 4u) {
+        uint sourceLane = (lane % 4u) + offset;
+        sums[column] += packetAt(float(product), sourceLane) * packetAt(factor, sourceLane);
+      }
+    }
+  }
+  for (uint column = 0u; column < blockColumns; column++) {
+    float sum = sums[column];
+    sum += packetXor(sum, 1u);
+    sum += packetXor(sum, 2u);
+    if ((lane == 0u) && (row < countOutputs)) {
+      y[yOffset + (column * yStride) + row] = sum;
+    }
+  }
+}
+
+int columnExpert(uint column) {
+  if (experts == 0u) {
+    return 0;
+  }
+  uint chosen = selectionOffset + (expertSlot * selectionStride1) + (column * selectionStride2);
+  if (abs(selection[chosen + 1u]) > 0.0) {
+    return int(selection[chosen] + 0.5);
+  }
+  return -1;
+}
+
+// Each workgroup owns an output row. Cooperating lanes stage the packed bytes once per distinct expert.
+void cachedBlock(uint groups, uint lane, uint width, bool usePackets, uint groupBytes) {
+  uint row = groupID.x;
+  uint weightBytes = rowBytes / groups;
+  float sums[16];
+  for (uint column = 0u; column < blockColumns; column++) {
+    sums[column] = 0.0;
+  }
+  uint leaders = 1u;
+  if (experts != 0u) {
+    leaders = blockColumns;
+  }
+  for (uint leader = 0u; leader < leaders; leader++) {
+    int expert = columnExpert(leader);
+    bool first = expert >= 0;
+    for (uint prev = 0u; prev < leader; prev++) {
+      if (columnExpert(prev) == expert) {
+        first = false;
+      }
+    }
+    if (first) {
+      uint wBase = wOffset + (row * rowBytes) + (uint(expert) * expertBytes);
+      for (uint start = 0u; start < groups; start += 32u) {
+        uint endGroup = min(start + 32u, groups);
+        uint beginByte = wBase + (start * weightBytes);
+        uint endByte = wBase + (endGroup * weightBytes);
+        for (uint word = (beginByte / 4u) + localIndex; word < ((endByte + 3u) / 4u); word += groupSize) {
+          uint value = 0u;
+          if (((word * 4u) >= beginByte) && (((word + 1u) * 4u) <= endByte)) {
+            value = wu32[word];
+          } else {
+            for (uint part = 0u; part < 4u; part++) {
+              uint address = (word * 4u) + part;
+              if ((address >= beginByte) && (address < endByte)) {
+                value |= uint(w8[address]) << (part * 8u);
+              }
+            }
+          }
+          packedTile[word % cacheWords] = value;
+        }
+        barrier();
+        for (uint column = rowSlot(); column < blockColumns; column += groupSize / width) {
+          if (columnExpert(column) == expert) {
+            uint xBase = xOffset + (column * xStride);
+            if ((shufflePackets && usePackets) && (weightType <= 3u)) {
+              sums[column] = integerTile(wBase, xBase, groups, start, lane, sums[column]);
+            } else if (usePackets) {
+              for (uint packet = (start * 8u) + lane; packet < (endGroup * 8u); packet += width) {
+                uint g = packet / 8u;
+                sums[column] += fourProducts(wBase, g, packet % 8u, xBase + (g * groupBytes));
+              }
+            } else {
+              for (uint g = start + lane; g < endGroup; g += width) {
+                sums[column] += groupDot(wBase, g, xBase + (g * groupBytes));
+              }
+            }
+          }
+        }
+        barrier();
+      }
+    }
+  }
+  for (uint base = 0u; base < blockColumns; base += groupSize / width) {
+    uint column = base + rowSlot();
+    float sum = 0.0;
+    if (column < blockColumns) {
+      sum = sums[column];
+    }
+    if ((shufflePackets && usePackets) && (weightType <= 3u)) {
+      sum += packetXor(sum, 1u);
+      sum += packetXor(sum, 2u);
+    } else if (subgroupReduction) {
+      sum = laneSum(sum);
+    } else {
+      partials[localIndex] = sum;
+      barrier();
+      for (uint stride = 16u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+          partials[localIndex] += partials[localIndex + stride];
+        }
+        barrier();
+      }
+      sum = partials[localIndex];
+      barrier();
+    }
+    if ((column < blockColumns) && (lane == 0u)) {
+      y[yOffset + (column * yStride) + row] = sum;
+    }
+  }
 }
 
 kernel(groupSize) void main() {
@@ -306,6 +491,15 @@ kernel(groupSize) void main() {
   uint groupBytes = 34u;
   if (activationType == 1u) {
     groupBytes = 32u;
+  }
+
+  if (blockColumns > 1u) {
+    if (cacheWords > 1u) {
+      cachedBlock(groups, lane, width, usePackets, groupBytes);
+    } else {
+      integerBlock(row, lane, groups);
+    }
+    return;
   }
 
   // Distribute activation columns across workgroups.

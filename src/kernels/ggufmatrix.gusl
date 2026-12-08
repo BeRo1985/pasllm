@@ -2,7 +2,7 @@
 // weights of a tile of rows once into shared memory and applies it to a tile of 32 positions. Each invocation sums four
 // rows times four positions over a slice of the 32 vectors of a step; the slices are added in order at the end.
 // Spec constants:
-// blockBytes: 2 BF16, 34 Q8_0, 144 Q4_K, 176 Q5_K, 210 Q6_K
+// blockBytes: 2 BF16, 4 F32, 34 Q8_0, 144 Q4_K, 176 Q5_K, 210 Q6_K
 // tileRows: the rows of a workgroup, a multiple of four
 // groupSize: 2 * tileRows times the number of slices; weightVectors: 33 * tileRows
 // The rows of a dispatch start at weightRow in the weights and at firstRow in each position of the target. A row holds
@@ -32,7 +32,7 @@ uint weightWord(uint index) {
 
 // The parts of 64 weights in a row
 uint partCount() {
-  if (blockBytes == 2u) {
+  if ((blockBytes == 2u) || (blockBytes == 4u)) {
     return blocks / 64u;
   }
   if (blockBytes == 34u) {
@@ -43,7 +43,11 @@ uint partCount() {
 
 // Weights 4 * slot to 4 * slot + 3 of a part of a row into first, the same weights 32 later into second
 void decodeWeights(uint row, uint part, uint slot, out vec4 first, out vec4 second) {
-  if (blockBytes == 2u) {
+  if (blockBytes == 4u) {
+    uint base = ((row * blocks) + (part * 64u)) + (slot * 4u);
+    first = floatWeights(base);
+    second = floatWeights(base + 32u);
+  } else if (blockBytes == 2u) {
     // Four consecutive BF16 weights fill two words.
     uint base = (row * (blocks / 2u)) + (part * 32u) + (slot * 2u);
     uint lo = weightWord(base);

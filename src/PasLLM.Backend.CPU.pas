@@ -100,9 +100,10 @@ type // State shared by the parallel loops of one node
        fUseAssembler:Boolean; // False selects the Pascal kernels where they are available separately, for the compare mode
        fAttentionScores:TPasLLMFloatDynamicArray; // Score rows of the attention
        fRoPECache:TPasLLMFloatDynamicArray; // Sine and cosine pairs of the current position
-       procedure RunParallel(const aJob:PPasLLMBackendCPUJob;const aCount,aGranularity:TPasLLMSizeInt;const aMethod:TPasMPParallelForMethod);
+       procedure RunParallel(const aJob:pointer;const aCount,aGranularity:TPasLLMSizeInt;const aMethod:TPasMPParallelForMethod);
        function HeadGranularity(const aCount,aLimit:TPasLLMSizeInt):TPasLLMSizeInt;
        procedure MatMulParallelForMethod(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
+       procedure MatMulBlockRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
        procedure RMSNormParallelForMethod(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
        procedure RoPEParallelForMethod(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
        procedure AttentionParallelForMethod(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
@@ -110,6 +111,7 @@ type // State shared by the parallel loops of one node
        procedure ComputeGetRows(const aTensor:TPasLLMGraphTensor);
        procedure ComputeQuantize(const aTensor:TPasLLMGraphTensor);
        procedure ComputeMatMul(const aTensor:TPasLLMGraphTensor);
+       procedure ComputeShortMatMul(const aTensor:TPasLLMGraphTensor;const aGranularity:TPasLLMSizeInt);
        procedure ComputeAdd(const aTensor:TPasLLMGraphTensor);
        procedure ComputeScale(const aTensor:TPasLLMGraphTensor);
        procedure ComputeClip(const aTensor:TPasLLMGraphTensor);
@@ -140,6 +142,8 @@ procedure AddFloats(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt);
 procedure AddFloatsWithFactor(const aX,aY:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aScale:TPasLLMFloat);
 procedure SoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt);
 procedure VocabularySoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aPool:TPasMP);
+// The same values as dividing every logit by aTemperature followed by VocabularySoftMax
+procedure VocabularySoftMaxWithTemperature(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aTemperature:TPasLLMFloat;const aPool:TPasMP);
 function CheckNaNs(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt):Boolean;
 procedure QuantizedMatMul(const aXOut:PPasLLMFloatArray;const aX,aW:TPasLLMTensor;const aN,aA,aB:TPasLLMInt32);
 
@@ -866,6 +870,42 @@ begin
 {$ifend}
 
  SoftMax(aX,aSize);
+
+end;
+
+// On the parallel path of VocabularySoftMax the division by the temperature, the maximum and the scaling run in vector
+// instructions and the sum in scalar ones: each quotient and product is rounded as on its own, the maximum does not
+// depend on the order and the sum keeps the token order, so every value is the same. Elsewhere the plain division
+// comes before VocabularySoftMax.
+procedure VocabularySoftMaxWithTemperature(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aTemperature:TPasLLMFloat;const aPool:TPasMP);
+var Index:TPasLLMSizeInt;
+{$if defined(cpuamd64)}
+    Job:TPasLLMVocabularyExponentials;
+    Granularity:TPasLLMSizeInt;
+    Sum,Reciprocal:TPasLLMFloat;
+{$ifend}
+begin
+
+{$if defined(cpuamd64)}
+ if (aSize>=65536) and assigned(aPool) and (aPool.CountJobWorkerThreads>1) and
+    ((PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0) then begin
+
+  Job.Values:=aX;
+  Job.Maximum:=AMD64DivideMaximum(aX,aSize,aTemperature);
+  Granularity:=max(8192,1+((aSize-1) div min(16,aPool.CountJobWorkerThreads)));
+  aPool.Invoke(aPool.ParallelFor(@Job,0,aSize-1,ExponentiateVocabularyRange,Granularity,PasMPDefaultDepth,nil,0,0,0,false));
+  Sum:=AMD64SequentialSum(aX,aSize);
+  Reciprocal:=1.0/Sum;
+  AMD64ScaleFloats(aX,aSize,Reciprocal);
+  exit;
+
+ end;
+{$ifend}
+
+ for Index:=0 to aSize-1 do begin
+  aX^[Index]:=aX^[Index]/aTemperature;
+ end;
+ VocabularySoftMax(aX,aSize,aPool);
 
 end;
 
@@ -1712,7 +1752,7 @@ begin
 end;
 
 // Runs a loop over aCount items in blocks of aGranularity on the worker threads, or directly
-procedure TPasLLMBackendCPU.RunParallel(const aJob:PPasLLMBackendCPUJob;const aCount,aGranularity:TPasLLMSizeInt;const aMethod:TPasMPParallelForMethod);
+procedure TPasLLMBackendCPU.RunParallel(const aJob:pointer;const aCount,aGranularity:TPasLLMSizeInt;const aMethod:TPasMPParallelForMethod);
 begin
  if aCount>0 then begin
   if assigned(fPasMPInstance) and (aCount>1) and (aGranularity<aCount) then begin
@@ -1767,6 +1807,328 @@ begin
  end else begin
   QuantizedMatMul(Job^.Output,Job^.Activations,Job^.Weight,Job^.CountInputs,aFromIndex,aToIndex);
  end;
+end;
+
+type TPasLLMBlockColumns=array[0..15] of TPasLLMSizeInt;
+     TPasLLMBlockActivation=packed record
+      Values:array[0..31] of TPasLLMInt8;
+      Scale:TPasLLMFloat;
+     end;
+     TPasLLMBlockActivations=array of TPasLLMBlockActivation;
+     TPasLLMBlockLayout=record
+      Groups:TPasLLMInt32;
+      Columns:TPasLLMInt32;
+      WeightBytes:TPasLLMInt32;
+      Nonlinear:TPasLLMInt32;
+      Levels:pointer;
+     end;
+     TPasLLMBlockMatMulJob=record
+      Tensor:TPasLLMGraphTensor;
+      Weight:TPasLLMTensor;
+      CountInputs:TPasLLMSizeInt;
+      BlockCount:TPasLLMSizeInt;
+      BlockColumns:TPasLLMBlockColumns;
+      BlockActivations:TPasLLMBlockActivations;
+      BlockLayout:TPasLLMBlockLayout;
+     end;
+     PPasLLMBlockMatMulJob=^TPasLLMBlockMatMulJob;
+
+{$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+// One register holds the decoded group of a weight row while all columns use its integer levels and scale.
+procedure BlockRowAVX2(const aWeight,aInputs,aSums,aLayout:pointer); assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+const One:TPasLLMUInt16=1;
+      Nibbles:TPasLLMUInt8=15;
+      InverseScale:TPasLLMFloat=Q40NLInverseScale;
+      NineNibbles:array[0..3] of TPasLLMUInt64=($0f0f0f0f0f0f0f0f,$0f0f0f0f0f0f0f0f,$0f0f0f0f0f0f0f0f,$0f0f0f0f0f0f0f0f);
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ sub rsp,72
+ vmovups dqword ptr [rsp],xmm6
+ vmovups dqword ptr [rsp+16],xmm7
+ vmovups dqword ptr [rsp+32],xmm8
+ vmovups dqword ptr [rsp+48],xmm9
+ vpbroadcastw ymm6,word ptr [rip+One]
+ vpbroadcastb ymm7,byte ptr [rip+Nibbles]
+ mov r10,[r9+16]
+ test r10,r10
+ jz @Start
+ vbroadcasti128 ymm8,dqword ptr [r10]
+@Start:
+ mov r11d,[r9]
+ cmp dword ptr [r9+4],9
+ jne @Group
+ cmp dword ptr [r9+12],0
+ je @Group
+
+ // Keep the nine accumulators of a verification pass live for the complete nonlinear weight row.
+ sub rsp,128
+ vmovups dqword ptr [rsp+0],xmm10
+ vmovups dqword ptr [rsp+16],xmm11
+ vmovups dqword ptr [rsp+32],xmm12
+ vmovups dqword ptr [rsp+48],xmm13
+ vmovups dqword ptr [rsp+64],xmm14
+ vmovups dqword ptr [rsp+80],xmm15
+ vmovdqa ymm5,ymm6
+ vmovdqa ymm6,ymm8
+ vxorps ymm7,ymm7,ymm7
+ vxorps ymm8,ymm8,ymm8
+ vxorps ymm9,ymm9,ymm9
+ vxorps ymm10,ymm10,ymm10
+ vxorps ymm11,ymm11,ymm11
+ vxorps ymm12,ymm12,ymm12
+ vxorps ymm13,ymm13,ymm13
+ vxorps ymm14,ymm14,ymm14
+ vxorps ymm15,ymm15,ymm15
+@NineGroups:
+ vmovdqu xmm0,dqword ptr [rcx]
+ vpsrlw xmm1,xmm0,4
+ vpunpckhbw xmm2,xmm0,xmm1
+ vpunpcklbw xmm0,xmm0,xmm1
+ vinserti128 ymm0,ymm0,xmm2,1
+ vpand ymm0,ymm0,yword ptr [rip+NineNibbles]
+ vpshufb ymm0,ymm6,ymm0
+ vpsignb ymm1,ymm0,ymm0
+ vpxor xmm2,xmm2,xmm2
+ vpinsrw xmm2,xmm2,word ptr [rcx+16],0
+ vcvtph2ps xmm2,xmm2
+ vbroadcastss ymm4,xmm2
+ vmulps ymm4,ymm4,yword ptr [rdx+288]
+ vbroadcastss ymm3,dword ptr [rip+InverseScale]
+ vmulps ymm4,ymm4,ymm3
+ vmovups yword ptr [rsp+96],ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+0]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+96]
+ vfmadd231ps ymm7,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+32]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+100]
+ vfmadd231ps ymm8,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+64]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+104]
+ vfmadd231ps ymm9,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+96]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+108]
+ vfmadd231ps ymm10,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+128]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+112]
+ vfmadd231ps ymm11,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+160]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+116]
+ vfmadd231ps ymm12,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+192]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+120]
+ vfmadd231ps ymm13,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+224]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vbroadcastss ymm4,dword ptr [rsp+124]
+ vfmadd231ps ymm14,ymm3,ymm4
+
+ vmovdqu ymm3,yword ptr [rdx+256]
+ vpsignb ymm3,ymm3,ymm0
+ vpmaddubsw ymm3,ymm1,ymm3
+ vpmaddwd ymm3,ymm3,ymm5
+ vcvtdq2ps ymm3,ymm3
+ vmulss xmm4,xmm2,dword ptr [rdx+320]
+ vmulss xmm4,xmm4,dword ptr [rip+InverseScale]
+ vbroadcastss ymm4,xmm4
+ vfmadd231ps ymm15,ymm3,ymm4
+ add rcx,18
+ add rdx,324
+ dec r11d
+ jnz @NineGroups
+ vmovups yword ptr [r8+0],ymm7
+ vmovups yword ptr [r8+32],ymm8
+ vmovups yword ptr [r8+64],ymm9
+ vmovups yword ptr [r8+96],ymm10
+ vmovups yword ptr [r8+128],ymm11
+ vmovups yword ptr [r8+160],ymm12
+ vmovups yword ptr [r8+192],ymm13
+ vmovups yword ptr [r8+224],ymm14
+ vmovups yword ptr [r8+256],ymm15
+ vmovups xmm10,dqword ptr [rsp+0]
+ vmovups xmm11,dqword ptr [rsp+16]
+ vmovups xmm12,dqword ptr [rsp+32]
+ vmovups xmm13,dqword ptr [rsp+48]
+ vmovups xmm14,dqword ptr [rsp+64]
+ vmovups xmm15,dqword ptr [rsp+80]
+ add rsp,128
+ jmp @ReduceRow
+
+@Group:
+ mov r10d,[r9+8]
+ cmp r10d,34
+ je @Bytes
+ vmovdqu xmm0,dqword ptr [rcx]
+ vpsrlw xmm1,xmm0,4
+ vpunpckhbw xmm2,xmm0,xmm1
+ vpunpcklbw xmm0,xmm0,xmm1
+ vinserti128 ymm0,ymm0,xmm2,1
+ vpand ymm0,ymm0,ymm7
+ vpshufb ymm0,ymm8,ymm0
+ jmp @Scale
+@Bytes:
+ vmovdqu ymm0,yword ptr [rcx]
+@Scale:
+ vpsignb ymm9,ymm0,ymm0
+ vpxor xmm1,xmm1,xmm1
+ vpinsrw xmm1,xmm1,word ptr [rcx+r10-2],0
+ vcvtph2ps xmm1,xmm1
+ add rcx,r10
+ xor eax,eax
+ mov r10d,[r9+4]
+@Column:
+ vmovdqu ymm2,yword ptr [rdx]
+ cmp dword ptr [r9+8],34
+ je @SignedBytes
+ vpsignb ymm2,ymm2,ymm0
+ vpmaddubsw ymm2,ymm9,ymm2
+ jmp @Product
+@SignedBytes:
+ vpsignb ymm3,ymm2,ymm2
+ vpsignb ymm2,ymm0,ymm2
+ vpmaddubsw ymm2,ymm3,ymm2
+@Product:
+ vpmaddwd ymm2,ymm2,ymm6
+ vcvtdq2ps ymm2,ymm2
+ vmulss xmm3,xmm1,dword ptr [rdx+32]
+ cmp dword ptr [r9+12],0
+ je @Sum
+ vmulss xmm3,xmm3,dword ptr [rip+InverseScale]
+@Sum:
+ vbroadcastss ymm3,xmm3
+ vfmadd213ps ymm2,ymm3,yword ptr [r8+rax]
+ vmovups yword ptr [r8+rax],ymm2
+ add rdx,36
+ add eax,32
+ dec r10d
+ jnz @Column
+ dec r11d
+ jnz @Group
+
+ // Reduce the eight lanes in the same order used by each scalar-column assembler kernel.
+@ReduceRow:
+ mov r10d,[r9+4]
+ xor eax,eax
+@Reduce:
+ vmovups ymm0,yword ptr [r8+rax]
+ vextractf128 xmm1,ymm0,1
+ vaddps xmm0,xmm0,xmm1
+ cmp dword ptr [r9+8],34
+ je @Pairs
+ vshufpd xmm1,xmm0,xmm0,1
+ vaddps xmm0,xmm0,xmm1
+ vmovshdup xmm1,xmm0
+ vaddss xmm0,xmm0,xmm1
+ jmp @Store
+@Pairs:
+ vhaddps xmm0,xmm0,xmm0
+ vhaddps xmm0,xmm0,xmm0
+@Store:
+ vmovss dword ptr [r8+rax],xmm0
+ add eax,32
+ dec r10d
+ jnz @Reduce
+ vmovups xmm6,dqword ptr [rsp]
+ vmovups xmm7,dqword ptr [rsp+16]
+ vmovups xmm8,dqword ptr [rsp+32]
+ vmovups xmm9,dqword ptr [rsp+48]
+ add rsp,72
+ vzeroupper
+end;
+{$ifend}
+
+// Stage one packed row per worker and apply it to every selected activation column.
+procedure TPasLLMBackendCPU.MatMulBlockRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                                           const aFromIndex,aToIndex:TPasMPNativeInt);
+var Job:PPasLLMBlockMatMulJob;
+    DotProduct:TDotProduct;
+    Inputs:array[0..15] of pointer;
+    Outputs:array[0..15] of PPasLLMFloatArray;
+    Source:TPasLLMGraphTensor;
+    PackedRow:TPasLLMUInt8DynamicArray;
+    Row,Column,RowBytes:TPasLLMSizeInt;
+    {$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+    Sums:array[0..15,0..7] of TPasLLMFloat;
+    {$ifend}
+begin
+
+ Job:=aData;
+ Source:=Job^.Tensor.Sources[1];
+ RowBytes:=TPasLLMGraph.RowBytes(Job^.Weight.DataType,Job^.CountInputs);
+ if fUseAssembler then begin
+  DotProduct:=TensorDataTypeDotProductMatrix[Source.DataType,Job^.Weight.DataType];
+ end else begin
+  DotProduct:=PascalDotProductFunction(Job^.Weight.DataType,Source.DataType);
+ end;
+ FillChar(Inputs,sizeOf(Inputs),#0);
+ FillChar(Outputs,sizeOf(Outputs),#0);
+ for Column:=0 to Job^.BlockCount-1 do begin
+  Inputs[Column]:=Source.RowPointer(Job^.BlockColumns[Column],0,0);
+  Outputs[Column]:=Job^.Tensor.RowPointer(Job^.BlockColumns[Column],0,0);
+ end;
+
+ {$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+ if Job^.BlockLayout.Groups>0 then begin
+  for Row:=aFromIndex to aToIndex do begin
+   FillChar(Sums,Job^.BlockCount*sizeOf(Sums[0]),#0);
+   BlockRowAVX2(@PPasLLMUInt8Array(Job^.Weight.Values)^[Row*RowBytes],pointer(Job^.BlockActivations),@Sums,@Job^.BlockLayout);
+   for Column:=0 to Job^.BlockCount-1 do begin
+    Outputs[Column]^[Row]:=Sums[Column,0];
+   end;
+  end;
+  exit;
+ end;
+ {$ifend}
+
+ // The scratch row stays local to the worker, including for expert projections with disjoint output columns.
+ SetLength(PackedRow,RowBytes);
+ for Row:=aFromIndex to aToIndex do begin
+  Move(PPasLLMUInt8Array(Job^.Weight.Values)^[Row*RowBytes],PackedRow[0],RowBytes);
+  for Column:=0 to Job^.BlockCount-1 do begin
+   Outputs[Column]^[Row]:=DotProduct(pointer(PackedRow),Inputs[Column],Job^.CountInputs);
+  end;
+ end;
+
 end;
 
 procedure TPasLLMBackendCPU.RMSNormParallelForMethod(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
@@ -1908,6 +2270,120 @@ begin
  end;
 end;
 
+// Pack the Q80 columns group first so each worker can consume them sequentially.
+procedure PrepareBlockInputs(var aJob:TPasLLMBlockMatMulJob;const aSource:TPasLLMGraphTensor;const aAssembler:boolean);
+{$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+const Features=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask) or PasLLMCPUFeatures_X86_F16C_Mask;
+      Linear:array[0..15] of TPasLLMInt8=(-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3,4,5,6,7);
+var Column,GroupIndex:TPasLLMSizeInt;
+    Input:PPasLLMUInt8Array;
+    Activation:^TPasLLMBlockActivation;
+    GroupData:PPasLLMUInt8Array;
+{$ifend}
+begin
+
+ aJob.BlockLayout.Groups:=0;
+ {$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+ if (not aAssembler) or ((PasLLMCPUFeatures and Features)<>Features) or
+    (aSource.DataType<>TPasLLMTensorDataType.Q80) or (aJob.CountInputs<32) then begin
+  exit;
+ end;
+ aJob.BlockLayout.Nonlinear:=0;
+ case aJob.Weight.DataType of
+  TPasLLMTensorDataType.Q80:begin
+   aJob.BlockLayout.Levels:=nil;
+  end;
+  TPasLLMTensorDataType.Q40:begin
+   aJob.BlockLayout.Levels:=@Linear;
+  end;
+  TPasLLMTensorDataType.Q40NL:begin
+   aJob.BlockLayout.Levels:=@Q40NLLookUpTable;
+   aJob.BlockLayout.Nonlinear:=1;
+  end;
+  TPasLLMTensorDataType.Q41NL:begin
+   aJob.BlockLayout.Levels:=@Q41NLLookUpTable;
+   aJob.BlockLayout.Nonlinear:=1;
+  end;
+  else begin
+   exit;
+  end;
+ end;
+
+ aJob.BlockLayout.WeightBytes:=PasLLMTensorDataTypes[aJob.Weight.DataType].GroupBytes;
+ aJob.BlockLayout.Groups:=aJob.CountInputs div 32;
+ aJob.BlockLayout.Columns:=aJob.BlockCount;
+ SetLength(aJob.BlockActivations,aJob.BlockLayout.Groups*aJob.BlockCount);
+ for Column:=0 to aJob.BlockCount-1 do begin
+  Input:=aSource.RowPointer(aJob.BlockColumns[Column],0,0);
+  for GroupIndex:=0 to aJob.BlockLayout.Groups-1 do begin
+   if (aJob.BlockCount=9) and (aJob.BlockLayout.Nonlinear<>0) then begin
+    // Keep eight adjacent scales available to one vector operation in the nine-column kernel.
+    GroupData:=pointer(@aJob.BlockActivations[GroupIndex*9]);
+    Move(Input^[0],GroupData^[Column*32],32);
+    PPasLLMFloat(@GroupData^[288+(Column*4)])^:=ConvertFloat16ToFloat32(PPasLLMUInt16(@Input^[32])^);
+   end else begin
+    Activation:=@aJob.BlockActivations[(GroupIndex*aJob.BlockCount)+Column];
+    Move(Input^[0],Activation^.Values,32);
+    Activation^.Scale:=ConvertFloat16ToFloat32(PPasLLMUInt16(@Input^[32])^);
+   end;
+   Input:=@Input^[34];
+  end;
+ end;
+ {$ifend}
+
+end;
+
+procedure TPasLLMBackendCPU.ComputeShortMatMul(const aTensor:TPasLLMGraphTensor;const aGranularity:TPasLLMSizeInt);
+var Job:TPasLLMBlockMatMulJob;
+    WeightTensor,Activations:TPasLLMGraphTensor;
+    Selected:PPasLLMFloatArray;
+    Experts:TPasLLMBlockColumns;
+    CountOutputs,Column,Other,Expert:TPasLLMSizeInt;
+begin
+
+ WeightTensor:=aTensor.Sources[0];
+ Activations:=aTensor.Sources[1];
+ CountOutputs:=aTensor.Counts[0];
+ Job.Tensor:=aTensor;
+ Job.CountInputs:=WeightTensor.Counts[0];
+
+ // Classify the columns once. An inactive expert contributes a zero vector.
+ FillChar(Experts,SizeOf(Experts),#0);
+ for Column:=0 to aTensor.Counts[1]-1 do begin
+  if aTensor.Operation=TPasLLMGraphOperation.MatMulExpert then begin
+   Selected:=aTensor.Sources[2].RowPointer(aTensor.IntegerParameters[0],Column,0);
+   if abs(Selected^[1])>0.0 then begin
+    Experts[Column]:=round(Selected^[0]);
+   end else begin
+    Experts[Column]:=-1;
+    FillChar(aTensor.RowPointer(Column,0,0)^,CountOutputs*SizeOf(TPasLLMFloat),#0);
+   end;
+  end;
+ end;
+
+ // Each distinct expert matrix is visited once for the columns that actually selected it.
+ for Column:=0 to aTensor.Counts[1]-1 do begin
+  Expert:=Experts[Column];
+  if Expert>=0 then begin
+   Job.Weight:=WeightTensor.Weight;
+   if aTensor.Operation=TPasLLMGraphOperation.MatMulExpert then begin
+    Job.Weight:=WeightTensor.Experts[Expert];
+   end;
+   Job.BlockCount:=0;
+   for Other:=Column to aTensor.Counts[1]-1 do begin
+    if Experts[Other]=Expert then begin
+     Job.BlockColumns[Job.BlockCount]:=Other;
+     inc(Job.BlockCount);
+     Experts[Other]:=-1;
+    end;
+   end;
+   PrepareBlockInputs(Job,Activations,fUseAssembler);
+   RunParallel(@Job,CountOutputs,aGranularity,MatMulBlockRows);
+  end;
+ end;
+
+end;
+
 procedure TPasLLMBackendCPU.ComputeMatMul(const aTensor:TPasLLMGraphTensor);
 var Column,CountOutputs,CountInputs,DesiredChunks,CountTotalValues,ValuesPerChunk,Granularity:TPasLLMSizeInt;
     Job:TPasLLMBackendCPUJob;
@@ -1933,6 +2409,12 @@ begin
 
  Job.Tensor:=aTensor;
  Job.CountInputs:=CountInputs;
+ if ((aTensor.Counts[1]>=2) and (aTensor.Counts[1]<=16)) and
+    assigned(TensorDataTypeDotProductMatrix[Activations.DataType,WeightTensor.DataType]) then begin
+  ComputeShortMatMul(aTensor,Granularity);
+  exit;
+ end;
+
  for Column:=0 to aTensor.Counts[1]-1 do begin
 
   Job.Column:=Column;
