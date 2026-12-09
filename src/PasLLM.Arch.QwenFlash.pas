@@ -91,6 +91,7 @@ type TPasLLMQwenFlashPLE=record
       Keys:TPasLLMFloatDynamicArray;
       Values:TPasLLMFloatDynamicArray;
       DeviceKV:boolean;
+      RefusedKVSize:TPasLLMSizeInt;
       BlockKeys:TPasLLMFloatDynamicArray;
       SumKey:TPasLLMFloatDynamicArray;
       BlockRoPE:TPasLLMFloatDynamicArray;
@@ -1128,6 +1129,49 @@ var GPU:TPasLLMBackendGPU;
     CacheOffset:TPasLLMSizeInt;
     PackedInput:TPasLLMFloatDynamicArray;
     Sparse:boolean;
+
+ // When the full mirror cannot fit, share two upload buffers across all indexed layers.
+ // Copy adjacent selected rows together in their causal order.
+ function UploadWindow(const aSlot:TPasLLMInt32;const aMemory:TPasLLMFloatDynamicArray):TPasLLMGPUBuffer;
+ var First,Next:TPasLLMInt32;
+     RowBytes,Source:TPasLLMSizeInt;
+     Capacity,Limit:TPasLLMUInt64;
+ begin
+
+  RowBytes:=TPasLLMSizeInt(KVWidth)*sizeof(TPasLLMFloat);
+  Limit:=min(TPasLLMUInt64(high(TPasLLMSizeInt)),Context.MaximumStorageBufferRange) div TPasLLMUInt64(RowBytes);
+  Limit:=min(Limit,TPasLLMUInt64(high(TPasLLMUInt32)) div TPasLLMUInt64(KVWidth));
+  if TPasLLMUInt64(aCount)>Limit then begin
+   result:=nil;
+   exit;
+  end;
+
+  // Round up the allocation so a growing prefix reuses it for subsequent tokens.
+  Capacity:=min((TPasLLMUInt64(aCount)+31) and (not TPasLLMUInt64(31)),Limit);
+  result:=fWeights.PrepareUpload(Context,aSlot,TPasLLMSizeInt(Capacity)*RowBytes,true);
+  if (not assigned(result)) and (Capacity<>TPasLLMUInt64(aCount)) then begin
+   result:=fWeights.PrepareUpload(Context,aSlot,TPasLLMSizeInt(aCount)*RowBytes,true);
+  end;
+  if not assigned(result) then begin
+   exit;
+  end;
+
+  First:=0;
+  while First<aCount do begin
+   Next:=aCount;
+   if Sparse then begin
+    Next:=First+1;
+    while (Next<aCount) and (aTokens[Next]=(aTokens[Next-1]+1)) do begin
+     inc(Next);
+    end;
+   end;
+   Source:=TPasLLMSizeInt(aTokens[First])*KVWidth;
+   Context.WriteBuffer(result,TPasLLMSizeInt(First)*RowBytes,@aMemory[Source],TPasLLMSizeInt(Next-First)*RowBytes);
+   First:=Next;
+  end;
+
+ end;
+
 begin
 
  result:=false;
@@ -1139,8 +1183,7 @@ begin
  QueryWidth:=length(aQuery);
  KVWidth:=length(aKey);
  Sparse:=aCount<>(aPosition+1);
- if (TPasLLMUInt64(length(aLayer^.Keys))>high(TPasLLMUInt32)) or
-    ((((TPasLLMInt64(QueryWidth)+KVWidth)*2)+aCount)>min(TPasLLMInt64(high(TPasLLMInt32)),high(TPasLLMSizeInt) div sizeof(TPasLLMFloat))) then begin
+ if (((TPasLLMInt64(QueryWidth)+KVWidth)*2)+aCount)>min(TPasLLMInt64(high(TPasLLMInt32)),high(TPasLLMSizeInt) div sizeof(TPasLLMFloat)) then begin
   exit;
  end;
  KeyOffset:=QueryWidth*2;
@@ -1152,18 +1195,37 @@ begin
  end;
 
  Context:=GPU.GPUContext;
- if (TPasLLMUInt64(length(aLayer^.Keys))*sizeof(TPasLLMFloat)>Context.MaximumStorageBufferRange) or
-    (TPasLLMUInt64(Count)*sizeof(TPasLLMFloat)>Context.MaximumStorageBufferRange) then begin
-  exit;
- end;
  Context.Lock.Acquire;
  try
 
-  // The host cache remains authoritative across device switches, partial commits and scarce memory.
-  Keys:=fWeights.StateBuffer(Context,aLayer^.Keys,false);
-  Values:=fWeights.StateBuffer(Context,aLayer^.Values,false);
-  aLayer^.DeviceKV:=assigned(Keys) or assigned(Values);
-  if (not assigned(Keys)) or (not assigned(Values)) then begin
+  // Growing the active history may use part of the memory reserved by the weight cache.
+  Keys:=nil;
+  Values:=nil;
+  if (aLayer^.RefusedKVSize<>length(aLayer^.Keys)) and
+     (TPasLLMUInt64(length(aLayer^.Keys))<=high(TPasLLMUInt32)) and
+     (TPasLLMUInt64(length(aLayer^.Keys))*sizeof(TPasLLMFloat)<=Context.MaximumStorageBufferRange) then begin
+   Keys:=fWeights.StateBuffer(Context,aLayer^.Keys,false,true,PasLLMGPUHistoryReserve);
+   if assigned(Keys) then begin
+    Values:=fWeights.StateBuffer(Context,aLayer^.Values,false,true,PasLLMGPUHistoryReserve);
+   end;
+  end;
+  aLayer^.DeviceKV:=assigned(Keys) and assigned(Values);
+  if not aLayer^.DeviceKV then begin
+   if assigned(Keys) then begin
+    fWeights.ReleaseState(aLayer^.Keys);
+   end;
+   aLayer^.RefusedKVSize:=length(aLayer^.Keys);
+
+   Keys:=UploadWindow(1,aLayer^.Keys);
+   Values:=UploadWindow(2,aLayer^.Values);
+   if (not assigned(Keys)) or (not assigned(Values)) then begin
+    exit;
+   end;
+   Sparse:=false;
+   Count:=KeyOffset;
+  end;
+
+  if TPasLLMUInt64(Count)*sizeof(TPasLLMFloat)>Context.MaximumStorageBufferRange then begin
    exit;
   end;
   Matrix:=nil;
@@ -1174,28 +1236,32 @@ begin
     Matrix:=nil;
    end;
   end;
+  Output:=nil;
   if assigned(Matrix) then begin
-   OutputWidth:=fWidth;
+   Output:=fWeights.Scratch(Context,8,QueryWidth,true);
+   if assigned(Output) then begin
+    OutputWidth:=fWidth;
+   end else begin
+    Matrix:=nil;
+   end;
   end;
   if not fWeights.TryPrepareReadback(Context,OutputWidth) then begin
    exit;
   end;
-  Output:=fWeights.VectorOutput;
-  if assigned(Matrix) then begin
-   Output:=fWeights.Scratch(Context,8,QueryWidth,true);
-   if not assigned(Output) then begin
-    exit;
-   end;
+  if not assigned(Output) then begin
+   Output:=fWeights.VectorOutput;
   end;
 
   // Upload the new row alongside its query, gate and optional indices in a single transfer.
   SetLength(PackedInput,Count);
   Move(aQuery[0],PackedInput[0],QueryWidth*sizeof(TPasLLMFloat));
   Move(aGate[0],PackedInput[QueryWidth],QueryWidth*sizeof(TPasLLMFloat));
-  Move(aKey[0],PackedInput[KeyOffset],KVWidth*sizeof(TPasLLMFloat));
-  Move(aValue[0],PackedInput[ValueOffset],KVWidth*sizeof(TPasLLMFloat));
-  if Sparse then begin
-   Move(aTokens[0],PackedInput[IndexOffset],aCount*sizeof(TPasLLMInt32));
+  if aLayer^.DeviceKV then begin
+   Move(aKey[0],PackedInput[KeyOffset],KVWidth*sizeof(TPasLLMFloat));
+   Move(aValue[0],PackedInput[ValueOffset],KVWidth*sizeof(TPasLLMFloat));
+   if Sparse then begin
+    Move(aTokens[0],PackedInput[IndexOffset],aCount*sizeof(TPasLLMInt32));
+   end;
   end;
   Input:=fWeights.UploadVector(Context,0,PackedInput,true);
   if not assigned(Input) then begin
@@ -1205,8 +1271,10 @@ begin
   CacheOffset:=(TPasLLMSizeInt(aPosition)*KVWidth)*sizeof(TPasLLMFloat);
   GPU.BeginKernelBatch;
   try
-   GPU.RecordCopy(Input,Keys,KeyOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat),false);
-   GPU.RecordCopy(Input,Values,ValueOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat));
+   if aLayer^.DeviceKV then begin
+    GPU.RecordCopy(Input,Keys,KeyOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat),false);
+    GPU.RecordCopy(Input,Values,ValueOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat));
+   end;
    GPU.RecordKernel(Context.GetKernel('attention',['indexedKeys','gatedOutput'],[ord(Sparse),1]),[Input,Keys,Values,Output],
                     ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','columns','kStride','vStride','indicesOffset','gateOffset'],
                     [fHeadWidth,fHeads,fKVHeads,aCount-1,aCount,1,KVWidth,KVWidth,IndexOffset,QueryWidth],fHeads,1,(fHeadWidth+255) div 256);
@@ -1406,6 +1474,7 @@ begin
    fWeights.ReleaseState(Layer^.Values);
    Layer^.DeviceKV:=false;
   end;
+  Layer^.RefusedKVSize:=0;
   Layer^.Keys:=nil;
   Layer^.Values:=nil;
   Layer^.BlockKeys:=nil;

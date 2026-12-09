@@ -244,11 +244,12 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function CachedDenseMatrix(const aName:string;const aWidth:TPasLLMInt32;out aRows:TPasLLMInt32):TPasLLMGPUBuffer;
        // Skip the initial upload only when the caller initializes every element on the device under the lock.
        function StateBuffer(const aContext:TPasLLMGPUContext;const aMemory:TPasLLMFloatDynamicArray;
-                            const aMutable:boolean=true;const aUpload:boolean=true):TPasLLMGPUBuffer;
+                            const aMutable:boolean=true;const aUpload:boolean=true;const aReserveLimit:TPasLLMUInt64=PasLLMGPUWeightCacheReserve):TPasLLMGPUBuffer;
        function TryGrowKV(const aGPU:TPasLLMBackendGPU;var aKeys,aValues:TPasLLMFloatDynamicArray;
                           const aCount,aUsed:TPasLLMSizeInt):boolean;
        function Scratch(const aContext:TPasLLMGPUContext;const aSlot,aFloats:TPasLLMInt32;
                         const aOptional:boolean=false):TPasLLMGPUBuffer;
+       function PrepareUpload(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;const aBytes:TPasLLMSizeInt;const aOptional:boolean):TPasLLMGPUBuffer;
        function UploadVector(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
                              const aOptional:boolean=false):TPasLLMGPUBuffer;
        function TryPrepareReadback(const aContext:TPasLLMGPUContext;const aFloats:TPasLLMInt32):boolean;
@@ -1095,27 +1096,37 @@ begin
  result:=TryEnsureBuffer(aContext,fVectorOutput,TPasLLMSizeInt(aFloats)*SizeOf(TPasLLMFloat),TPasLLMGPUBufferUsage.ReadBack);
 end;
 
-// Keep distinct input rows available throughout a batch of projections.
-function TPasLLMLanguageWeights.UploadVector(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;
-                                            const aInput:TPasLLMFloatDynamicArray;const aOptional:boolean):TPasLLMGPUBuffer;
-var Bytes:TPasLLMSizeInt;
+// Keep distinct upload buffers available throughout a batch of projections.
+function TPasLLMLanguageWeights.PrepareUpload(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;
+                                             const aBytes:TPasLLMSizeInt;const aOptional:boolean):TPasLLMGPUBuffer;
 begin
 
  if (aSlot<0) or (aSlot>=length(fVectorInputs)) then begin
   raise ERangeError.Create('Invalid language input vector slot');
  end;
 
- Bytes:=length(aInput)*SizeOf(TPasLLMFloat);
  if aOptional then begin
-  if not TryEnsureBuffer(aContext,fVectorInputs[aSlot],Bytes,TPasLLMGPUBufferUsage.Upload) then begin
+  if not TryEnsureBuffer(aContext,fVectorInputs[aSlot],aBytes,TPasLLMGPUBufferUsage.Upload) then begin
    result:=nil;
    exit;
   end;
  end else begin
-  EnsureBuffer(aContext,fVectorInputs[aSlot],Bytes,TPasLLMGPUBufferUsage.Upload);
+  EnsureBuffer(aContext,fVectorInputs[aSlot],aBytes,TPasLLMGPUBufferUsage.Upload);
  end;
  result:=fVectorInputs[aSlot];
- aContext.WriteBuffer(result,0,pointer(aInput),Bytes);
+
+end;
+
+function TPasLLMLanguageWeights.UploadVector(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;
+                                            const aInput:TPasLLMFloatDynamicArray;const aOptional:boolean):TPasLLMGPUBuffer;
+var Bytes:TPasLLMSizeInt;
+begin
+
+ Bytes:=length(aInput)*SizeOf(TPasLLMFloat);
+ result:=PrepareUpload(aContext,aSlot,Bytes,aOptional);
+ if assigned(result) then begin
+  aContext.WriteBuffer(result,0,pointer(aInput),Bytes);
+ end;
 
 end;
 
@@ -1373,7 +1384,7 @@ begin
 end;
 
 function TPasLLMLanguageWeights.StateBuffer(const aContext:TPasLLMGPUContext;const aMemory:TPasLLMFloatDynamicArray;
-                                           const aMutable,aUpload:boolean):TPasLLMGPUBuffer;
+                                           const aMutable,aUpload:boolean;const aReserveLimit:TPasLLMUInt64):TPasLLMGPUBuffer;
 var Index:TPasLLMInt32;
     State:TPasLLMRecurrentState;
     Bytes:TPasLLMSizeInt;
@@ -1388,7 +1399,7 @@ begin
  end;
 
  Bytes:=length(aMemory)*SizeOf(TPasLLMFloat);
- if not aContext.CanCacheDeviceBuffer(Bytes) then begin
+ if not aContext.CanCacheDeviceBuffer(Bytes,aReserveLimit) then begin
   result:=nil;
   exit;
  end;

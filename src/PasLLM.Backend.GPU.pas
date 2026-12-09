@@ -82,6 +82,10 @@ uses SysUtils,
 // Maximum number of 32-bit words in a kernel's push constants.
 const PasLLMGPUMaximumPushConstantWords=32;
 
+// Cached weights leave room for active inference buffers. A growing KV history still leaves room for scratch allocations.
+const PasLLMGPUWeightCacheReserve=TPasLLMUInt64(2) shl 30;
+      PasLLMGPUHistoryReserve=TPasLLMUInt64(256) shl 20;
+
 type EPasLLMBackendGPU=class(Exception);
 
      TPasLLMGPUPushConstantData=array[0..PasLLMGPUMaximumPushConstantWords-1] of TPasLLMUInt32;
@@ -193,7 +197,7 @@ type EPasLLMBackendGPU=class(Exception);
        // Optional persistent storage. Insufficient memory returns nil, other failures propagate.
        function TryAllocateBuffer(const aSize:TPasLLMSizeInt;const aUsage:TPasLLMGPUBufferUsage):TPasLLMGPUBuffer; virtual;
        function TryAllocateDeviceBuffer(const aSize:TPasLLMSizeInt):TPasLLMGPUBuffer; virtual;
-       function CanCacheDeviceBuffer(const aBytes:TPasLLMUInt64):boolean;
+       function CanCacheDeviceBuffer(const aBytes:TPasLLMUInt64;const aReserveLimit:TPasLLMUInt64=PasLLMGPUWeightCacheReserve):boolean;
        procedure WriteBuffer(const aBuffer:TPasLLMGPUBuffer;const aOffset:TPasLLMSizeInt;const aData:Pointer;const aSize:TPasLLMSizeInt); virtual; abstract;
        procedure ReadBuffer(const aBuffer:TPasLLMGPUBuffer;const aOffset:TPasLLMSizeInt;const aData:Pointer;const aSize:TPasLLMSizeInt); virtual; abstract;
        // The named specialization. A lookup with aCompile=false returns nil for a cold pipeline.
@@ -847,11 +851,11 @@ begin
 end;
 
 // Leave room for transient activations when weights and history share a device.
-function TPasLLMGPUContext.CanCacheDeviceBuffer(const aBytes:TPasLLMUInt64):boolean;
+function TPasLLMGPUContext.CanCacheDeviceBuffer(const aBytes,aReserveLimit:TPasLLMUInt64):boolean;
 var Available,Reserve:TPasLLMUInt64;
 begin
  Available:=AvailableDeviceMemoryBytes;
- Reserve:=min(fDeviceMemoryBytes div 4,TPasLLMUInt64(2) shl 30);
+ Reserve:=min(fDeviceMemoryBytes div 4,aReserveLimit);
  result:=(Available>=Reserve) and (aBytes<=(Available-Reserve));
 end;
 
