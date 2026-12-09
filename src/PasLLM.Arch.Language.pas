@@ -1193,6 +1193,7 @@ end;
 // Only a complete FP32 tile can be bound directly as a dense matrix.
 function TPasLLMLanguageWeights.CachedDenseMatrix(const aName:string;const aWidth:TPasLLMInt32;out aRows:TPasLLMInt32):TPasLLMGPUBuffer;
 var Dims:TPasLLMSafeTensorsShape;
+    Matrix:TPasLLMPackedMatrix;
 begin
 
  result:=nil;
@@ -1203,6 +1204,15 @@ begin
 
  Dims:=Shape(aName);
  if (length(Dims)<>2) or (Dims[1]<>aWidth) or (Dims[0]<1) or (Dims[0]>high(TPasLLMInt32)) then begin
+  exit;
+ end;
+
+ // A single unpermuted GGUF F32 tile already has the layout of a dense projection.
+ if fMatrices.TryGet(aName,Matrix) and (Matrix.fBlockBytes=SizeOf(TPasLLMFloat)) and (Matrix.fBlocks=aWidth) and
+    (Matrix.Width=aWidth) and (Matrix.Rows=Dims[0]) and (Matrix.fWeightRow=0) and (not Matrix.PermutedHeads) and
+    (length(Matrix.Tiles)=1) then begin
+  aRows:=Matrix.Rows;
+  result:=Matrix.Tiles[0];
   exit;
  end;
 
