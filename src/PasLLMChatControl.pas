@@ -454,6 +454,7 @@ type { TPasLLMChatControl }
             TModelChangedEvent=procedure(aSender:TObject;const aModel:TPasLLMUTF8String) of object;
             TRequestModelListEvent=procedure(aSender:TObject;var aModels:TPasLLMModels) of object;
             TLoadToolConfigurationEvent=procedure(aSender:TObject;const aSession:TPasLLMModelInferenceInstance.TChatSession) of object;
+            TToolDecision=TPasLLMModelInferenceInstance.TChatSession.TToolDecision;
 
             // Threading types
             TStringQueue=TPasMPUnboundedQueue<TPasLLMUTF8String>;
@@ -477,6 +478,9 @@ type { TPasLLMChatControl }
               fOutputQueueLock:TPasMPCriticalSection;
               fEvent:TPasMPEvent;
               fActionDoneEvent:TPasMPEvent; // Event signaled when action is complete
+              fConfirmationEvent:TPasMPEvent;
+              fConfirmationDecision:TPasMPInt32;
+              fConfirmationText:TPasLLMUTF8String;
               fAction:TPasMPInt32; // Atomic action flag
               fProcessing:TPasMPBool32;
               fActiveModel:TPasLLMInt32;
@@ -506,6 +510,11 @@ type { TPasLLMChatControl }
               procedure SynchronizedSessionOnUserSide;
               procedure SynchronizedSessionOnAssistantSide;
               procedure SynchronizedSessionOnToolSide;
+              function ConfirmToolCall(const aSender:TPasLLMModelInferenceInstance.TChatSession;
+                                       const aTool:TPasLLMModelInferenceInstance.TChatSession.TTool;
+                                       const aCall:TPasLLMModelInferenceInstance.TChatSession.TToolCall):TToolDecision;
+              procedure ShowToolConfirmation;
+              procedure HideToolConfirmation;
               procedure SessionOnMessage(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aMessage:TPasLLMModelInferenceInstance.TChatSession.TMessage);
               procedure SynchronizedSessionOnMessage;
               procedure SessionOnTokenGenerated(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aToken:TPasLLMUTF8String);
@@ -579,6 +588,10 @@ type { TPasLLMChatControl }
 {$endif}
        fComboBoxModel:TComboBox;
        fMemoInput:TMemo;
+       fConfirmationPanel:TPanel;
+       fConfirmationDetails:TMemo;
+       fConfirmationButtons:array[0..3] of TButton;
+       fConfirmationKey:Word;
        fButtonSend:TButton;
        fButtonStop:TButton;
        fButtonClear:TButton;
@@ -677,6 +690,11 @@ type { TPasLLMChatControl }
        // Input handling
        procedure SetupInputArea;
        procedure SetupMessageArea;
+       procedure SetupToolConfirmation;
+       procedure LayoutToolConfirmation(aSender:TObject);
+       procedure OnConfirmationClick(aSender:TObject);
+       procedure OnConfirmationKeyDown(aSender:TObject;var aKey:Word;{$ifdef FMX}var aKeyChar:WideChar;{$endif}aShift:TShiftState);
+       procedure OnConfirmationKeyUp(aSender:TObject;var aKey:Word;{$ifdef FMX}var aKeyChar:WideChar;{$endif}aShift:TShiftState);
        procedure OnComboModelChangeClear;
        procedure OnComboModelChange(aSender:TObject);
        procedure OnMemoInputKeyDown(aSender:TObject;var aKey:Word;{$ifdef FMX}var aKeyChar:WideChar;{$endif}aShift:TShiftState);
@@ -3274,6 +3292,7 @@ begin
  fOutputQueueLock:=TPasMPCriticalSection.Create;
  fEvent:=TPasMPEvent.Create(nil,false,false,'');
  fActionDoneEvent:=TPasMPEvent.Create(nil,false,false,'');
+ fConfirmationEvent:=TPasMPEvent.Create(nil,false,false,'');
  fActiveModel:=-1;
  fModel:=0;
  fAction:=ActionNone;
@@ -3288,6 +3307,7 @@ begin
  FreeAndNil(fOutputQueueLock);
  FreeAndNil(fEvent);
  FreeAndNil(fActionDoneEvent);
+ FreeAndNil(fConfirmationEvent);
  inherited Destroy;
 end;
 
@@ -3409,6 +3429,73 @@ begin
    result:=false;
   end;
  end;
+end;
+
+function TPasLLMChatControl.TChatThread.ConfirmToolCall(const aSender:TPasLLMModelInferenceInstance.TChatSession;
+                                                        const aTool:TPasLLMModelInferenceInstance.TChatSession.TTool;
+                                                        const aCall:TPasLLMModelInferenceInstance.TChatSession.TToolCall):TToolDecision;
+var Document:TPasJSONItemObject;
+    Decision:TPasMPInt32;
+begin
+
+ // Show exactly the pending call as plain text, including its arguments and server.
+ result:=TToolDecision.Reject;
+ if Terminated or OnCheckAbortHook(aSender) then begin
+  exit;
+ end;
+ Document:=aCall.ToJSON(false);
+ try
+  if assigned(aTool.MCPBinding) then begin
+   Document.Add('server',TPasJSONItemString.Create(aTool.MCPBinding.ServerID));
+  end;
+  fConfirmationText:='Confirm tool call'+sLineBreak+TPasJSON.Stringify(Document,false,[]);
+ finally
+  Document.Free;
+ end;
+
+ // Only the inference thread waits. Model changes, Stop and close can interrupt the wait.
+ fConfirmationEvent.ResetEvent;
+ TPasMPInterlocked.Write(fConfirmationDecision,-1);
+ try
+  Synchronize(ShowToolConfirmation);
+  while (not Terminated) and (not OnCheckAbortHook(aSender)) and (TPasMPInterlocked.Read(fConfirmationDecision)<0) do begin
+   fConfirmationEvent.WaitFor(100);
+  end;
+ finally
+  Synchronize(HideToolConfirmation);
+  fConfirmationText:='';
+ end;
+
+ Decision:=TPasMPInterlocked.Read(fConfirmationDecision);
+ if (Decision>=0) and (not Terminated) and (not OnCheckAbortHook(aSender)) then begin
+  result:=TToolDecision(Decision);
+ end;
+
+end;
+
+procedure TPasLLMChatControl.TChatThread.ShowToolConfirmation;
+begin
+
+ if Terminated or OnCheckAbortHook(fChatSession) or (fChatControl.fSession<>fChatSession) or fChatControl.fInLoadSession then begin
+  TPasMPInterlocked.Write(fConfirmationDecision,ord(TToolDecision.Reject));
+  exit;
+ end;
+
+ fChatControl.fConfirmationDetails.Lines.Text:=string(fConfirmationText);
+ fChatControl.fConfirmationKey:=0;
+ fChatControl.fConfirmationPanel.Visible:=true;
+ fChatControl.fConfirmationPanel.BringToFront;
+ fChatControl.LayoutToolConfirmation(nil);
+ if fChatControl.fConfirmationDetails.{$ifdef LCL}CanSetFocus{$else}CanFocus{$endif} then begin
+  fChatControl.fConfirmationDetails.SetFocus;
+ end;
+
+end;
+
+procedure TPasLLMChatControl.TChatThread.HideToolConfirmation;
+begin
+ fChatControl.fConfirmationPanel.Visible:=false;
+ fChatControl.fConfirmationDetails.Lines.Clear;
 end;
 
 procedure TPasLLMChatControl.TChatThread.OnSideTurnHook(const aSender:TPasLLMModelInferenceInstance.TChatSession;const aSide:TPasLLMUTF8String);
@@ -3754,8 +3841,10 @@ var Action:TPasLLMInt32;
     Path,ModelFileName,DiscardedInput:TPasLLMUTF8String;
     Options:TPasLLMApplicationOptions;
     SavedConversation:TPasJSONItemObject;
+    SavedToolApproval:boolean;
 begin
  SavedConversation:=nil;
+ SavedToolApproval:=false;
  Path:=IncludeTrailingPathDelimiter(fChatControl.fModelDirectory);
 
  fProcessing:=false;
@@ -3872,12 +3961,14 @@ begin
         fChatSession.OnCheckTerminated:=OnCheckTerminatedHook;
         fChatSession.OnCheckAbort:=OnCheckAbortHook;
         fChatSession.OnSideTurn:=OnSideTurnHook;
+        fChatSession.OnConfirmToolCall:=ConfirmToolCall;
         fChatSession.State:=TPasLLMModelInferenceInstance.TChatSession.TState.UserInput;
 
         // Handle actions
         case Action of
          ActionResizeContext:begin
           fChatSession.LoadSessionContentFromJSONObject(SavedConversation);
+          fChatSession.AllToolsApproved:=SavedToolApproval;
           FreeAndNil(SavedConversation);
           // The queued prompt can proceed as soon as replay finishes.
           fEvent.SetEvent;
@@ -3940,6 +4031,7 @@ begin
         if TPasMPInterlocked.Read(fAction)=ActionResizeContext then begin
          FreeAndNil(SavedConversation);
          SavedConversation:=fChatSession.SaveToJSONObject;
+         SavedToolApproval:=fChatSession.AllToolsApproved;
          SavedConversation.Properties['state']:=TPasJSONItemString.Create('user_input');
         end;
 
@@ -4280,6 +4372,7 @@ begin
 
  // Set up input area
  SetupMessageArea;
+ SetupToolConfirmation;
 
  // Start chat thread
  StartChatThread;
@@ -4353,6 +4446,9 @@ begin
   end;
   if assigned(fChatThread) and fIsWorking and (not fInLoadSession) then begin
    TPasMPInterlocked.CompareExchange(fChatThread.fAction,TChatThread.ActionToolsChanged,TChatThread.ActionNone);
+   fChatThread.fConfirmationEvent.SetEvent;
+  end else if assigned(fSession) and (not fInLoadSession) then begin
+   fSession.ToolsEnabled:=fToolsEnabled;
   end;
  end;
 end;
@@ -4963,6 +5059,113 @@ begin
 
 end;
 
+procedure TPasLLMChatControl.SetupToolConfirmation;
+const Captions:array[0..3] of string=('Accept (Ctrl+1)','Reject (Ctrl+2)','Accept All Same (Ctrl+3)','Accept All (Ctrl+4)');
+      Decisions:array[0..3] of TToolDecision=(TToolDecision.Accept,TToolDecision.Reject,TToolDecision.AcceptAllSame,TToolDecision.AcceptAll);
+var Index:TPasLLMInt32;
+    Button:TButton;
+begin
+
+ // Keep tool arguments in a selectable native text field, independent of chat Markdown.
+ fConfirmationPanel:=TPanel.Create(fMessageArea);
+ fConfirmationPanel.Visible:=false;
+ fConfirmationPanel.Parent:=fMessageArea;
+ fConfirmationPanel.Align:={$ifdef FMX}TAlignLayout.Top{$else}alTop{$endif};
+ fConfirmationDetails:=TMemo.Create(fConfirmationPanel);
+ fConfirmationDetails.Parent:=fConfirmationPanel;
+ fConfirmationDetails.ReadOnly:=true;
+ fConfirmationDetails.WordWrap:=true;
+{$ifdef FMX}
+ fConfirmationDetails.ShowScrollBars:=true;
+{$else}
+ fConfirmationDetails.ScrollBars:=ssVertical;
+{$endif}
+ fConfirmationDetails.OnKeyDown:=OnConfirmationKeyDown;
+ fConfirmationDetails.OnKeyUp:=OnConfirmationKeyUp;
+ fMessageArea.OnKeyDown:=OnConfirmationKeyDown;
+ fMessageArea.OnKeyUp:=OnConfirmationKeyUp;
+
+ // Mouse, keyboard and accessibility activation all use the same buttons.
+ for Index:=0 to high(fConfirmationButtons) do begin
+  Button:=TButton.Create(fConfirmationPanel);
+  fConfirmationButtons[Index]:=Button;
+  Button.Parent:=fConfirmationPanel;
+  Button.{$ifdef FMX}Text{$else}Caption{$endif}:=Captions[Index];
+  Button.Tag:=ord(Decisions[Index]);
+  Button.OnClick:=OnConfirmationClick;
+  Button.OnKeyDown:=OnConfirmationKeyDown;
+  Button.OnKeyUp:=OnConfirmationKeyUp;
+ end;
+ fConfirmationPanel.OnResize:=LayoutToolConfirmation;
+
+end;
+
+procedure TPasLLMChatControl.LayoutToolConfirmation(aSender:TObject);
+var Index,Columns,Width,RowHeight,DetailsHeight,LeftEdge,RightEdge:TPasLLMInt32;
+begin
+
+ // Wrap the action row on narrow chat panes.
+ Width:=max(1,trunc(fConfirmationPanel.Width));
+ Columns:=4;
+ if Width<trunc(DIP(660)) then begin
+  Columns:=2;
+ end;
+ if Width<trunc(DIP(330)) then begin
+  Columns:=1;
+ end;
+ RowHeight:=trunc(DIP(32));
+ DetailsHeight:=trunc(DIP(88));
+ fConfirmationPanel.Height:=DetailsHeight+((4 div Columns)*RowHeight);
+ fConfirmationDetails.SetBounds(0,0,Width,DetailsHeight);
+
+ for Index:=0 to high(fConfirmationButtons) do begin
+  LeftEdge:=((Index mod Columns)*Width) div Columns;
+  RightEdge:=(((Index mod Columns)+1)*Width) div Columns;
+  fConfirmationButtons[Index].SetBounds(LeftEdge,DetailsHeight+((Index div Columns)*RowHeight),RightEdge-LeftEdge,RowHeight);
+ end;
+
+end;
+
+procedure TPasLLMChatControl.OnConfirmationClick(aSender:TObject);
+begin
+
+ if assigned(fChatThread) and fConfirmationPanel.Visible and (not fInLoadSession) and
+    (TPasMPInterlocked.Read(fChatThread.fAction)=TChatThread.ActionNone) then begin
+  if TPasMPInterlocked.CompareExchange(fChatThread.fConfirmationDecision,TPasMPInt32(TButton(aSender).Tag),-1)=-1 then begin
+   fConfirmationPanel.Visible:=false;
+   fChatThread.fConfirmationEvent.SetEvent;
+  end;
+ end;
+
+end;
+
+procedure TPasLLMChatControl.OnConfirmationKeyDown(aSender:TObject;var aKey:Word;{$ifdef FMX}var aKeyChar:WideChar;{$endif}aShift:TShiftState);
+begin
+ if fConfirmationPanel.Visible and (aKey>=ord('1')) and (aKey<=ord('4')) then begin
+  fConfirmationKey:=0;
+  if (aShift*[ssCtrl,ssShift,ssAlt])=[ssCtrl] then begin
+   fConfirmationKey:=aKey;
+   aKey:=0;
+{$ifdef FMX}
+   aKeyChar:=#0;
+{$endif}
+  end;
+ end;
+end;
+
+procedure TPasLLMChatControl.OnConfirmationKeyUp(aSender:TObject;var aKey:Word;{$ifdef FMX}var aKeyChar:WideChar;{$endif}aShift:TShiftState);
+begin
+ // Act once on release, even if Ctrl was released first or the digit autorepeated.
+ if fConfirmationPanel.Visible and (fConfirmationKey<>0) and (aKey=fConfirmationKey) then begin
+  fConfirmationKey:=0;
+  OnConfirmationClick(fConfirmationButtons[aKey-ord('1')]);
+  aKey:=0;
+{$ifdef FMX}
+  aKeyChar:=#0;
+{$endif}
+ end;
+end;
+
 procedure TPasLLMChatControl.SetupMessageArea;
 begin
 {$ifdef FMX}
@@ -5336,17 +5539,17 @@ begin
    if fChatThread.fModel<>fComboBoxModel.ItemIndex then begin
 {$ifdef FMX}
     if fMessages.Count>0 then begin
-     MessageDlg('Are you to sure to change the model? It will clear the session!',
-                TMsgDlgType.mtConfirmation,
-                [TMsgDlgBtn.mbYes,TMsgDlgBtn.mbNo],
-                0,
-                procedure(const aResult:TModalResult)
-                begin
-                 if aResult=mrYes then begin
-                  OnComboModelChangeClear;
-                 end;
-                end
-               );
+     FMX.Dialogs.MessageDlg('Are you to sure to change the model? It will clear the session!',
+                            TMsgDlgType.mtConfirmation,
+                            [TMsgDlgBtn.mbYes,TMsgDlgBtn.mbNo],
+                            0,
+                            procedure(const aResult:System.UITypes.TModalResult)
+                            begin
+                             if aResult=mrYes then begin
+                              OnComboModelChangeClear;
+                             end;
+                            end
+                           );
      exit;
     end;
 {$else}
@@ -5658,27 +5861,7 @@ end;
 
 procedure TPasLLMChatControl.OnCheckBoxToolsClick(aSender:TObject);
 begin
-{$ifdef FMX}
- if fToolsEnabled<>fCheckBoxTools.IsChecked then begin
-  fToolsEnabled:=fCheckBoxTools.IsChecked;
-  if assigned(fChatThread) and assigned(fSession) then begin
-   fSession.ToolsEnabled:=fToolsEnabled;
-   if assigned(fChatThread) and fIsWorking then begin
-    TPasMPInterlocked.CompareExchange(fChatThread.fAction,TChatThread.ActionAborted,TChatThread.ActionToolsChanged);
-   end;
-  end;
- end;
-{$else}
- if fToolsEnabled<>fCheckBoxTools.Checked then begin
-  fToolsEnabled:=fCheckBoxTools.Checked;
-  if assigned(fChatThread) and assigned(fSession) then begin
-   fSession.ToolsEnabled:=fToolsEnabled;
-   if assigned(fChatThread) and fIsWorking then begin
-    TPasMPInterlocked.CompareExchange(fChatThread.fAction,TChatThread.ActionAborted,TChatThread.ActionToolsChanged);
-   end;
-  end;
- end;
-{$endif}
+ SetToolsEnabled(fCheckBoxTools.{$ifdef FMX}IsChecked{$else}Checked{$endif});
 end;
 
 procedure TPasLLMChatControl.OnTimerOutput(aSender:TObject);
@@ -6653,12 +6836,12 @@ begin
 
   // Show confirmation dialog
 {$ifdef FMX}
-  MessageDlg(
+  FMX.Dialogs.MessageDlg(
    'Delete session "'+DisplayName+'"?',
    TMsgDlgType.mtConfirmation,
    [TMsgDlgBtn.mbYes,TMsgDlgBtn.mbNo],
    0,
-   procedure(const aResult:TModalResult)
+   procedure(const aResult:System.UITypes.TModalResult)
    begin
     if aResult=mrYes then begin
 {$else}

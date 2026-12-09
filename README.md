@@ -117,6 +117,32 @@ In the desktop chat, select **GPU** below **Tools** to use Vulkan on Linux and W
 
 Selecting a saved chat displays its transcript. PasLLM restores the model context when you send the next message. You can select another chat while that restoration is in progress.
 
+To ask before running a particular MCP tool, set `requires_confirmation` under that tool's name in the server entry in `tools.json`. Tools default to running immediately. For example, this configuration asks before `delete_track` on the local server.
+
+```json
+{
+  "mcp": {
+    "studio": {
+      "endpoint": "http://localhost:8000/mcp",
+      "tools": {
+        "delete_track": { "requires_confirmation": true }
+      }
+    }
+  }
+}
+```
+
+The chat shows the pending call and its arguments. Click an action or use its shortcut.
+
+| Action | Shortcut | Effect |
+|---|---|---|
+| Accept | Ctrl+1 | Run this call once. |
+| Reject | Ctrl+2 | Return a rejection to the model for this call. |
+| Accept All Same | Ctrl+3 | Run this call and all remaining calls in this assistant response. |
+| Accept All | Ctrl+4 | Run this call and allow all tools for the rest of the open chat. |
+
+Starting or reopening a chat clears its approvals. An MCP server can also request confirmation in a `tools/list` entry with `"_meta": { "pasllm/requires_confirmation": true }`. In a Pascal host, set `TChatSession.TTool.RequiresConfirmation` and handle `TChatSession.OnConfirmToolCall`. A flagged call with no handler returns a rejection.
+
 **Auto-compact at (%)**, below **Context Window Size**, is off by default. When enabled, the chat checks the rendered prompt after a new message or tool result. At the selected threshold (80% by default), the local model summarizes earlier turns. The current request and its tool calls stay together. The visible history keeps every message. The session file caches the summary so reopening the chat can reuse it. Turning the option off stops future summaries.
 
 | Setting | CLI option | Environment variable used by all four applications |

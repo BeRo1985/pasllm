@@ -1272,6 +1272,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
                      fOnMethodCall:TOnMethodCall; // Event triggered when the tool is called
                      fArguments:TArguments; // Arguments for the tool
                      fEnabled:Boolean; // Whether the tool is enabled
+                     fRequiresConfirmation:Boolean;
                      fMCPBinding:TMCPToolBinding;
                      fInputSchema:TPasJSONItemObject;
                      function ParameterSchema:TPasJSONItemObject;
@@ -1289,6 +1290,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
                      property OnMethodCall:TOnMethodCall read fOnMethodCall write fOnMethodCall;
                      property Arguments:TArguments read fArguments write fArguments;
                      property Enabled:Boolean read fEnabled write fEnabled;
+                     property RequiresConfirmation:Boolean read fRequiresConfirmation write fRequiresConfirmation;
                      property MCPBinding:TMCPToolBinding read fMCPBinding write fMCPBinding;
                    end;
 
@@ -1347,6 +1349,8 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
                    TOnInput=function(const aSender:TChatSession;const aPrompt:TPasLLMUTF8String):TPasLLMUTF8String of object;
                    TOnOutput=procedure(const aSender:TChatSession;const aOutput:TPasLLMUTF8String) of object;
                    TOnSideTurn=procedure(const aSender:TChatSession;const aSide:TPasLLMUTF8String) of object;
+                   TToolDecision=(Reject,Accept,AcceptAllSame,AcceptAll);
+                   TOnConfirmToolCall=function(const aSender:TChatSession;const aTool:TTool;const aCall:TToolCall):TToolDecision of object;
                    TOnCheckAbort=function(const aSender:TChatSession):Boolean of object;
                    TOnCheckTerminated=function(const aSender:TChatSession):Boolean of object;
                    TOnGetModelInfo=function(const aSender:TChatSession):TPasLLMUTF8String of object; // Callback to get current model information
@@ -1418,6 +1422,9 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
 
               // Tool calling support
               fToolsEnabled:Boolean; // Whether tool calling is enabled
+              fAllToolsApproved:boolean;
+              fResponseToolsApproved:boolean;
+              fOnConfirmToolCall:TOnConfirmToolCall;
               fPendingToolCalls:TToolCalls; // Tool calls waiting for results
               fToolResults:TToolResults; // Tool results to be processed
               fAvailableTools:TPasJSONItemArray; // Available tool definitions
@@ -1496,6 +1503,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               procedure FinishCompaction;
               procedure DiscardCompaction;
               function GetContextFillPercent:TPasLLMInt32;
+              function ApproveToolCall(const aTool:TTool;const aCall:TToolCall):boolean;
 
               // Default tools
               function ToolOnGetGurrentDatetime(const aChatSession:TChatSession;const aToolCall:TToolCall;const aToolResult:TToolResult):Boolean;
@@ -1522,7 +1530,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
 
               // MCP
               function RegisterMCPServer(const aID,aEndpoint,aAuthorization:TPasLLMUTF8String;const aTimeoutMilliseconds:TPasLLMInt32=30000):Boolean;
-              function RegisterMCPToolsFromServer(const aServerID:TPasLLMUTF8String):Boolean;
+              function RegisterMCPToolsFromServer(const aServerID:TPasLLMUTF8String;const aToolOptions:TPasJSONItem=nil):Boolean;
               function UnregisterMCPServer(const aServerID:TPasLLMUTF8String):Boolean;
               function ToolOnMCPCall(const aChatSession:TChatSession;const aToolCall:TToolCall;const aToolResult:TToolResult):Boolean; // bind to OnMethodCall
               procedure LoadMCPServersFromJSON(const aJSON:TPasJSONItem);
@@ -1625,6 +1633,8 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
               
               // Tool calling properties
               property ToolsEnabled:Boolean read fToolsEnabled write fToolsEnabled;
+              property AllToolsApproved:boolean read fAllToolsApproved write fAllToolsApproved;
+              property OnConfirmToolCall:TOnConfirmToolCall read fOnConfirmToolCall write fOnConfirmToolCall;
               property PendingToolCalls:TToolCalls read fPendingToolCalls;
               property ToolResults:TToolResults read fToolResults;
               property AvailableTools:TPasJSONItemArray read fAvailableTools;
@@ -9550,11 +9560,12 @@ begin
  end;
 end;
 
-function TPasLLMModelInferenceInstance.TChatSession.RegisterMCPToolsFromServer(const aServerID:TPasLLMUTF8String):Boolean;
+function TPasLLMModelInferenceInstance.TChatSession.RegisterMCPToolsFromServer(const aServerID:TPasLLMUTF8String;const aToolOptions:TPasJSONItem):Boolean;
 var TargetMCPServer:TMCPServer;
     MCPClientInstance:TMCPClient;
     JSONToolsArray:TPasJSONItemArray;
     JSONToolObject:TPasJSONItemObject;
+    Options:TPasJSONItem;
     JSONInputSchema:TPasJSONItem;
     JSONInputSchemaProperties:TPasJSONItem;
     JSONInputSchemaProperty:TPasJSONItem;
@@ -9588,6 +9599,20 @@ begin
          ImportedTool.fEnabled:=true;
          ImportedTool.fOnMethodCall:=ToolOnMCPCall;
          ImportedTool.fMCPBinding:=TMCPToolBinding.Create(aServerID,RemoteToolName);
+
+         // Either the server or the local host may request confirmation for this tool.
+         Options:=JSONToolObject.Properties['_meta'];
+         if Options is TPasJSONItemObject then begin
+          ImportedTool.RequiresConfirmation:=TPasJSON.GetBoolean(TPasJSONItemObject(Options).Properties['pasllm/requires_confirmation'],false);
+         end;
+         if aToolOptions is TPasJSONItemObject then begin
+          Options:=TPasJSONItemObject(aToolOptions).Properties[RemoteToolName];
+          if Options is TPasJSONItemObject then begin
+           ImportedTool.RequiresConfirmation:=ImportedTool.RequiresConfirmation or
+                                              TPasJSON.GetBoolean(TPasJSONItemObject(Options).Properties['requires_confirmation'],false);
+          end;
+         end;
+
          // Parse input schema for arguments
          JSONInputSchema:=JSONToolObject.Properties['inputSchema'];
          if not (JSONInputSchema is TPasJSONItemObject) then begin
@@ -9774,7 +9799,7 @@ begin
      if length(ServerID)>0 then begin
       RegisterMCPServer(ServerID,ServerEndpoint,ServerAuthorization,ServerTimeoutMilliseconds);
       try
-       RegisterMCPToolsFromServer(ServerID);
+       RegisterMCPToolsFromServer(ServerID,ServerObject.Properties['tools']);
       except
       end;
      end;
@@ -9796,7 +9821,7 @@ begin
       ServerTimeoutMilliseconds:=TPasJSON.GetInt64(ServerObject.Properties['timeout_milliseconds'],30000);
       RegisterMCPServer(ServerID,ServerEndpoint,ServerAuthorization,ServerTimeoutMilliseconds);
       try
-       RegisterMCPToolsFromServer(ServerID);
+       RegisterMCPToolsFromServer(ServerID,ServerObject.Properties['tools']);
       except
       end;
      end;
@@ -9846,8 +9871,6 @@ begin
  fTitle:='';
  fTimeStamp:=Now;
  ClearMessages;
- fPendingToolCalls.Clear;
- fToolResults.Clear;
  SetState(TState.Initial);
  fTokenList.Clear;
  fPlaybackTokenList.Clear;
@@ -9880,6 +9903,16 @@ procedure TPasLLMModelInferenceInstance.TChatSession.SetState(const aNewState:TS
 begin
 
  if fState<>aNewState then begin
+
+  // A grant for sibling calls ends when the current answer's queue is left.
+  if (fState=TState.ProcessPendingToolCalls) or (aNewState=TState.ProcessPendingToolCalls) then begin
+   fResponseToolsApproved:=false;
+  end;
+  if (aNewState in [TState.Aborted,TState.Terminated]) and
+     (fState in [TState.ProcessPendingToolCalls,TState.SetupToolPromptProcessing,TState.ProcessingToolPromptToken]) then begin
+   fPendingToolCalls.Clear;
+   fToolResults.Clear;
+  end;
 
   // An interrupted deferred replay has accepted a question beyond its partially evaluated prefix.
   // Rebuild from the complete messages on the next prompt, including that question.
@@ -11219,7 +11252,9 @@ begin
        Tool:=nil;
       end;
 
-      if assigned(Tool) and assigned(Tool.fOnFunctionCall) then begin
+      if assigned(Tool) and (not ApproveToolCall(Tool,ToolCall)) then begin
+       AddToolResult(TToolResult.Create(ToolCall.Name,ToolCall.ID,'Tool call rejected. It was not executed.',true));
+      end else if assigned(Tool) and assigned(Tool.fOnFunctionCall) then begin
        ToolResult:=TToolResult.Create(ToolCall.fName,ToolCall.fID,'',false);
        try
         ToolResult.fIsError:=false;
@@ -11561,6 +11596,23 @@ begin
  fToolResults.Add(aToolResult);
 end;
 
+function TPasLLMModelInferenceInstance.TChatSession.ApproveToolCall(const aTool:TTool;const aCall:TToolCall):boolean;
+var Decision:TToolDecision;
+begin
+
+ // Ordinary tools and previously granted scopes need no interaction.
+ result:=(not aTool.RequiresConfirmation) or fAllToolsApproved or fResponseToolsApproved;
+ if result or (not assigned(fOnConfirmToolCall)) then begin
+  exit;
+ end;
+
+ Decision:=fOnConfirmToolCall(self,aTool,aCall);
+ result:=Decision<>TToolDecision.Reject;
+ fAllToolsApproved:=Decision=TToolDecision.AcceptAll;
+ fResponseToolsApproved:=Decision=TToolDecision.AcceptAllSame;
+
+end;
+
 procedure TPasLLMModelInferenceInstance.TChatSession.SetAvailableTools(const aTools:TPasJSONItemArray);
 begin
  if assigned(fAvailableTools) then begin
@@ -11589,6 +11641,10 @@ end;
 
 procedure TPasLLMModelInferenceInstance.TChatSession.ClearMessages;
 begin
+ fAllToolsApproved:=false;
+ fResponseToolsApproved:=false;
+ fPendingToolCalls.Clear;
+ fToolResults.Clear;
  fPlaybackOnNextPrompt:=false;
  DiscardCompaction;
  fCompactFrom:=0;
