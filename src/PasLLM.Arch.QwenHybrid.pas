@@ -190,7 +190,7 @@ procedure PasLLMQwenResetDelta(const aWeights:TPasLLMLanguageWeights;var aState:
 function PasLLMQwenDenseMLP(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;
                             const aInput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32=1):TPasLLMFloatDynamicArray;
 function PasLLMQwenExperts(const aWeights:TPasLLMLanguageWeights;const aHF,aGG:string;const aInput:TPasLLMFloatDynamicArray;
-                           const aExperts,aTop:TPasLLMInt32;const aNormTop:boolean):TPasLLMFloatDynamicArray;
+                           const aExperts,aTop:TPasLLMInt32;const aNormTop:boolean;const aBatchRouted:boolean=false):TPasLLMFloatDynamicArray;
 
 implementation
 
@@ -746,8 +746,134 @@ begin
 
 end;
 
+// Submit the resident slices together when a layer cannot keep all its experts in device memory.
+function TrySelectedQwenExperts(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;
+                               const aInput,aRouter:TPasLLMFloatDynamicArray;const aChosen:TPasLLMInt32DynamicArray;
+                               const aSum:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean;
+type TPasLLMQwenSelectedExpert=record
+      Gate:TPasLLMPackedMatrix;
+      Up:TPasLLMPackedMatrix;
+      Down:TPasLLMPackedMatrix;
+      Offset:TPasLLMInt32;
+     end;
+     PPasLLMQwenSelectedExpert=^TPasLLMQwenSelectedExpert;
+     TPasLLMQwenSelectedExperts=array of TPasLLMQwenSelectedExpert;
+var Experts:TPasLLMQwenSelectedExperts;
+    Expert:PPasLLMQwenSelectedExpert;
+    GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Input,Gate,Up,Down,Factors:TPasLLMGPUBuffer;
+    Scale,SharedGate:TPasLLMFloatDynamicArray;
+    Slot,Index,Width,Count,Inner,Tiles:TPasLLMInt32;
+    Limit:TPasLLMUInt64;
+    Suffix:string;
+    Factor:TPasLLMFloat;
+    Project:TPasLLMGPUKernel;
+begin
+
+ result:=false;
+ GPU:=aWeights.DeviceForLayer(aPrefix);
+ if not assigned(GPU) then begin
+  exit;
+ end;
+ Context:=GPU.GPUContext;
+ Width:=length(aInput);
+ Count:=length(aChosen)+1;
+ Limit:=min(TPasLLMUInt64(high(TPasLLMSizeInt)),Context.MaximumStorageBufferRange) div sizeof(TPasLLMFloat);
+ Limit:=min(Limit,TPasLLMUInt64(high(TPasLLMInt32)));
+ if (Count>65535) or ((TPasLLMUInt64(Count)*max(Width,3))>Limit) then begin
+  exit;
+ end;
+
+ Context.Lock.Acquire;
+ try
+
+  // The final slot is the shared expert. Its intermediate width may differ from the routed ones.
+  SetLength(Experts,Count);
+  SetLength(Scale,Count*3);
+  Tiles:=0;
+  Inner:=0;
+  for Slot:=0 to Count-1 do begin
+   Expert:=@Experts[Slot];
+   if Slot<length(aChosen) then begin
+    Suffix:='_exps.weight#'+IntToStr(aChosen[Slot]);
+    Scale[(Slot*3)+2]:=aRouter[aChosen[Slot]]/aSum;
+   end else begin
+    Suffix:='_shexp.weight';
+   end;
+   Scale[(Slot*3)+1]:=1.0;
+   Expert^.Gate:=aWeights.CachedMatrix(aPrefix+'gate'+Suffix);
+   Expert^.Up:=aWeights.CachedMatrix(aPrefix+'up'+Suffix);
+   Expert^.Down:=aWeights.CachedMatrix(aPrefix+'down'+Suffix);
+   if (not assigned(Expert^.Gate)) or (not assigned(Expert^.Up)) or (not assigned(Expert^.Down)) then begin
+    exit;
+   end;
+   if (Expert^.Gate.Width<>Width) or (Expert^.Up.Width<>Width) or (Expert^.Up.Rows<>Expert^.Gate.Rows) or
+      (Expert^.Down.Width<>Expert^.Gate.Rows) or (Expert^.Down.Rows<>Width) or ((Expert^.Gate.Rows mod 4)<>0) or
+      ((TPasLLMUInt64(Inner)+TPasLLMUInt32(Expert^.Gate.Rows))>Limit) then begin
+    exit;
+   end;
+   Expert^.Offset:=Inner;
+   inc(Inner,Expert^.Gate.Rows);
+   inc(Tiles,length(Expert^.Gate.Tiles)+length(Expert^.Up.Tiles)+length(Expert^.Down.Tiles));
+  end;
+
+  // Use exactly the host router's selection order and normalization, including the independent shared gate.
+  SharedGate:=aWeights.Read(aPrefix+'gate_inp_shexp.weight');
+  RequireSize(SharedGate,Width,'shared expert gate');
+  Factor:=0.0;
+  for Index:=0 to Width-1 do begin
+   Factor:=Factor+(SharedGate[Index]*aInput[Index]);
+  end;
+  Scale[(Count*3)-1]:=Sigmoid(Factor);
+  Gate:=aWeights.Scratch(Context,0,Inner,true);
+  Up:=aWeights.Scratch(Context,1,Inner,true);
+  Down:=aWeights.Scratch(Context,2,Width*Count,true);
+  if (not assigned(Gate)) or (not assigned(Up)) or (not assigned(Down)) or (not aWeights.TryPrepareReadback(Context,Width)) then begin
+   exit;
+  end;
+  Input:=aWeights.UploadVector(Context,0,aInput,true);
+  Factors:=aWeights.UploadVector(Context,1,Scale,true);
+  if (not assigned(Input)) or (not assigned(Factors)) then begin
+   exit;
+  end;
+
+  // Independent gate and up projections write disjoint slices of one activation batch.
+  Project:=Context.GetKernel('ggufvector',['slicedInput'],[1]);
+  GPU.BeginKernelBatch;
+  try
+   for Slot:=0 to Count-1 do begin
+    Expert:=@Experts[Slot];
+    Expert^.Gate.RecordProjection(GPU,Expert^.Gate.ProjectionKernel(Context),Input,Gate,Expert^.Offset,false);
+    Expert^.Up.RecordProjection(GPU,Expert^.Up.ProjectionKernel(Context),Input,Up,Expert^.Offset,Slot=(Count-1));
+   end;
+   GPU.RecordKernel(Context.GetKernel('gated',[],[]),[Gate,Up,Gate],
+                    ['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2'],
+                    [1,Inner,1,1,1,1,1,1],min(65535,1+((Inner-1) div 256)));
+   for Slot:=0 to Count-1 do begin
+    Expert:=@Experts[Slot];
+    Expert^.Down.RecordProjection(GPU,Project,Gate,Down,Slot*Width,Slot=(Count-1),Expert^.Offset);
+   end;
+   GPU.RecordKernel(Context.GetKernel('inklingexpert',['mixExperts'],[1]),[Down,Factors,aWeights.VectorOutput],
+                    ['width','experts'],[Width,Count],min(65535,1+((Width-1) div 256)));
+  except
+   GPU.EndKernelBatch(false);
+   raise;
+  end;
+  GPU.EndKernelBatch(true);
+
+  SetLength(aOutput,Width);
+  Context.ReadBuffer(aWeights.VectorOutput,0,pointer(aOutput),Width*sizeof(TPasLLMFloat));
+  aWeights.CountResident(Tiles);
+  result:=true;
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
 function PasLLMQwenExperts(const aWeights:TPasLLMLanguageWeights;const aHF,aGG:string;const aInput:TPasLLMFloatDynamicArray;
-                           const aExperts,aTop:TPasLLMInt32;const aNormTop:boolean):TPasLLMFloatDynamicArray;
+                           const aExperts,aTop:TPasLLMInt32;const aNormTop,aBatchRouted:boolean):TPasLLMFloatDynamicArray;
 var Router,Gate,Up,Down,GateUp,SharedGate:TPasLLMFloatDynamicArray;
     Chosen:TPasLLMInt32DynamicArray;
     Index,Slot,Expert:TPasLLMInt32;
@@ -822,6 +948,9 @@ begin
 
  // Read and evaluate only the experts chosen for this token.
  Separate:=aWeights.GGUF and (not aWeights.Has(aGG+'gate_up_exps.weight'));
+ if aBatchRouted and Separate and TrySelectedQwenExperts(aWeights,aGG,aInput,Router,Chosen,Sum,result) then begin
+  exit;
+ end;
  result:=nil;
  SetLength(result,length(aInput));
  FillChar(result[0],length(aInput)*SizeOf(TPasLLMFloat),0);

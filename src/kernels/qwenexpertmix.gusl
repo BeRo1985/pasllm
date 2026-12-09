@@ -1,0 +1,39 @@
+// Combine routed and shared expert outputs in the target row.
+buffer readonly float inputs[];
+buffer readonly float gate[];
+buffer readonly float routed[];
+buffer readonly float selected[];
+buffer readonly float common[];
+buffer writeonly float outputValues[];
+push uint width;
+push uint countActive;
+shared float partials[128];
+
+kernel(128) void main() {
+  uint position = groupID.y;
+  uint base = position * width;
+  float sum = 0.0;
+  for (uint index = localIndex; index < width; index += 128u) {
+    sum += inputs[base + index] * gate[index];
+  }
+
+  // The shared branch has an independent sigmoid gate for each token.
+  partials[localIndex] = sum;
+  barrier();
+  for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      partials[localIndex] += partials[localIndex + stride];
+    }
+    barrier();
+  }
+
+  uint channel = globalID.x;
+  if (channel < width) {
+    sum = 0.0;
+    for (uint rank = 0u; rank < countActive; rank++) {
+      uint slot = (position * countActive) + rank;
+      sum += selected[(slot * 2u) + 1u] * routed[(slot * width) + channel];
+    }
+    outputValues[base + channel] = sum + (common[base + channel] / (1.0 + exp(-partials[0])));
+  }
+}

@@ -146,7 +146,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
      { TPasLLMPackedExpertBanks }
      TPasLLMPackedExpertBanks=class
       private
-       fMatrices:array[0..1] of TPasLLMPackedExpertBank;
+       fMatrices:array[0..2] of TPasLLMPackedExpertBank;
       public
        constructor Create;
        destructor Destroy; override;
@@ -239,7 +239,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        // The layer holds the device lock while recording commands with these session-owned buffers.
        function CachedMatrix(const aName:string):TPasLLMPackedMatrix;
        function PrepareExpertBanks(const aContext:TPasLLMGPUContext;const aLayer,aWidth,aExperts:TPasLLMInt32;
-                                   const aGate,aDown:string):TPasLLMPackedExpertBanks;
+                                   const aGate,aDown:string;const aUp:string=''):TPasLLMPackedExpertBanks;
        procedure CountExpertBankBatch;
        function CachedDenseMatrix(const aName:string;const aWidth:TPasLLMInt32;out aRows:TPasLLMInt32):TPasLLMGPUBuffer;
        // Skip the initial upload only when the caller initializes every element on the device under the lock.
@@ -1447,22 +1447,22 @@ end;
 
 // Admit both banks under the same lock and budget as the individual packed projections.
 function TPasLLMLanguageWeights.PrepareExpertBanks(const aContext:TPasLLMGPUContext;const aLayer,aWidth,aExperts:TPasLLMInt32;
-                                                   const aGate,aDown:string):TPasLLMPackedExpertBanks;
+                                                   const aGate,aDown:string;const aUp:string):TPasLLMPackedExpertBanks;
 var Banks:TPasLLMPackedExpertBanks;
     Bank:PPasLLMPackedExpertBank;
-    Tensors:array[0..1] of TPasLLMGGUFTensor;
+    Tensors:array[0..2] of TPasLLMGGUFTensor;
     Tensor:TPasLLMGGUFTensor;
-    Locks:array[0..1] of TCriticalSection;
+    Locks:array[0..2] of TCriticalSection;
     Tile:TPasLLMPackedTiles;
     Data:TPasLLMUInt8DynamicArray;
-    Index,Expert,Depth,BlockSize,Count:TPasLLMInt32;
+    Index,Expert,Depth,BlockSize,Count,MatrixCount,Inner:TPasLLMInt32;
     Bytes,Limit,Offset:TPasLLMInt64;
-    Key,GatePrefix,DownPrefix:string;
+    Key,GatePrefix,DownPrefix,UpPrefix:string;
 begin
 
  result:=nil;
  if (not fGGUF) or (fPlacement<>TPasLLMLanguagePlacement.Layers) or (aLayer<0) or (aLayer>=fDepth) or
-    (aExperts<1) or (aExperts>128) then begin
+    (aExperts<1) or (aExperts>256) or ((aUp='') and (aExperts>128)) then begin
   exit;
  end;
  if (not (fOps is TPasLLMCondLayersGPU)) or (TPasLLMCondLayersGPU(fOps).Backend.GPUContext<>aContext) or
@@ -1473,7 +1473,11 @@ begin
   SetLength(fBankLayers,fDepth);
  end;
  if fBankLayers[aLayer].Checked then begin
-  result:=fBankLayers[aLayer].Banks;
+  Banks:=fBankLayers[aLayer].Banks;
+  if assigned(Banks) and (Banks.fMatrices[0].Name=aGate) and (Banks.fMatrices[1].Name=aDown) and
+     (Banks.fMatrices[2].Name=aUp) then begin
+   result:=Banks;
+  end;
   exit;
  end;
  fBankLayers[aLayer].Checked:=true;
@@ -1489,8 +1493,9 @@ begin
  // A previously streamed expert can own only its last tile if the other tiles exceeded the budget.
  GatePrefix:='gguf/'+aGate+'#';
  DownPrefix:='gguf/'+aDown+'#';
+ UpPrefix:='gguf/'+aUp+'#';
  for Key in fDense.Keys do begin
-  if (pos(GatePrefix,Key)=1) or (pos(DownPrefix,Key)=1) then begin
+  if (pos(GatePrefix,Key)=1) or (pos(DownPrefix,Key)=1) or ((aUp<>'') and (pos(UpPrefix,Key)=1)) then begin
    exit;
   end;
  end;
@@ -1499,10 +1504,13 @@ begin
  try
   Banks.fMatrices[0].Name:=aGate;
   Banks.fMatrices[1].Name:=aDown;
+  Banks.fMatrices[2].Name:=aUp;
+  MatrixCount:=2+ord(aUp<>'');
+  Inner:=0;
   Bytes:=0;
 
-  // Check descriptor range and model shapes before allocating either buffer.
-  for Index:=0 to length(Tensors)-1 do begin
+  // Check descriptor ranges and model shapes before allocating any buffers.
+  for Index:=0 to MatrixCount-1 do begin
 
    Bank:=@Banks.fMatrices[Index];
    Tensor:=PackedSource(Bank^.Name,Locks[Index]);
@@ -1510,7 +1518,10 @@ begin
    if not assigned(Tensor) then begin
     exit;
    end;
-   if (Tensor.GGMLType<>TPasLLMGGMLType.NVFP4) or (Tensor.CountDimensions<>3) or (Tensor.Dimensions[2]<>aExperts) or
+   if ((aUp='') and (Tensor.GGMLType<>TPasLLMGGMLType.NVFP4)) or
+      ((aUp<>'') and (not (Tensor.GGMLType in [TPasLLMGGMLType.F32,TPasLLMGGMLType.BF16,TPasLLMGGMLType.Q8_0,
+                                               TPasLLMGGMLType.IQ4_XS,TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q5_K,TPasLLMGGMLType.Q6_K]))) or
+      (Tensor.CountDimensions<>3) or (Tensor.Dimensions[2]<>aExperts) or
       (Tensor.Dimensions[0]<1) or (Tensor.Dimensions[0]>65535) or (Tensor.Dimensions[1]<1) or (Tensor.Dimensions[1]>65535) or
       (Tensor.DataSize<1) or (Tensor.DataSize>high(TPasLLMInt32)) or (TPasLLMUInt64(Tensor.DataSize)>aContext.MaximumStorageBufferRange) then begin
     exit;
@@ -1521,16 +1532,19 @@ begin
    BlockSize:=TPasLLMGGUF.GGMLTypeBlockSize(Tensor.GGMLType);
    Bank^.Blocks:=Depth div BlockSize;
    Bank^.BlockBytes:=TPasLLMGGUF.GGMLTypeSize(Tensor.GGMLType);
-   if ((Depth mod BlockSize)<>0) or (Tensor.DataSize<>(((Int64(aExperts)*Bank^.Rows)*Bank^.Blocks)*Bank^.BlockBytes)) then begin
+   if ((Depth mod BlockSize)<>0) or ((Depth mod 4)<>0) or
+      ((Tensor.DataSize mod 4)<>0) or (Tensor.DataSize<>(((Int64(aExperts)*Bank^.Rows)*Bank^.Blocks)*Bank^.BlockBytes)) then begin
     exit;
    end;
    inc(Bytes,Tensor.DataSize);
 
    if Index=0 then begin
-    if (Depth<>aWidth) or odd(Bank^.Rows) then begin
+    if (Depth<>aWidth) or ((aUp='') and odd(Bank^.Rows)) then begin
      exit;
     end;
-   end else if (Depth<>(Banks.fMatrices[0].Rows div 2)) or (Bank^.Rows<>aWidth) then begin
+    Inner:=Bank^.Rows div (1+ord(aUp=''));
+   end else if ((Index=1) and ((Depth<>Inner) or (Bank^.Rows<>aWidth))) or
+               ((Index=2) and ((Depth<>aWidth) or (Bank^.Rows<>Inner))) then begin
     exit;
    end;
 
@@ -1539,7 +1553,12 @@ begin
   if (Bytes>(Limit-fStats.DenseBytes)) or (not aContext.CanCacheDeviceBuffer(Bytes)) then begin
    exit;
   end;
-  for Index:=0 to length(Tensors)-1 do begin
+  // Keep room for the remaining layers, vocabulary projection and growing verification workspace.
+  if (aUp<>'') and (((Bytes+fStats.ExpertBankBytes)>(Limit div 2)) or
+                     (not aContext.CanCacheDeviceBuffer((Bytes*2)+fStats.ExpertBankBytes))) then begin
+   exit;
+  end;
+  for Index:=0 to MatrixCount-1 do begin
    Banks.fMatrices[Index].Buffer:=aContext.TryAllocateDeviceBuffer(Tensors[Index].DataSize);
    if not assigned(Banks.fMatrices[Index].Buffer) then begin
     exit;
@@ -1548,7 +1567,7 @@ begin
 
   // Each ordinary expert descriptor addresses its own rows in the same allocation.
   SetLength(Data,4 shl 20);
-  for Index:=0 to length(Tensors)-1 do begin
+  for Index:=0 to MatrixCount-1 do begin
    Bank:=@Banks.fMatrices[Index];
    Offset:=0;
    while Offset<Tensors[Index].DataSize do begin

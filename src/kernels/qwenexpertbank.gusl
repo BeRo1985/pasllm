@@ -1,0 +1,36 @@
+// Project every selected expert of every token in a block.
+import ggufrows;
+buffer readonly vec4 inputs[];
+buffer readonly uint weights[];
+buffer readonly float selected[];
+buffer writeonly float target[];
+push uint blocks;
+push uint blockBytes;
+push uint rows;
+push uint inputStride;
+push uint countActive;
+spec uint fixedBlockBytes = 0;
+spec bool perExpertInput = false;
+shared float partials[128];
+
+uint inputBase() {
+  uint slot = groupID.z;
+  if (perExpertInput) {
+    slot = (slot * countActive) + groupID.y;
+  }
+  return (slot * inputStride) / 4u;
+}
+
+uint weightWord(uint index) {
+  return weights[index];
+}
+
+kernel(128) void main() {
+  uint slot = (groupID.z * countActive) + groupID.y;
+  uint expert = uint(selected[slot * 2u]);
+  uint row = groupID.x;
+  float sum = packedRowSum((expert * rows) + row);
+  if (localIndex == 0u) {
+    target[(slot * rows) + row] = sum;
+  }
+}

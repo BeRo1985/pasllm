@@ -1,0 +1,44 @@
+// Carry each residual stream into the next branch and normalize it for its mixer.
+buffer readonly float previous[];
+buffer readonly float branch[];
+buffer readonly float weights[];
+buffer float residual[];
+buffer writeonly float normal[];
+push uint width;
+push uint weightCount;
+push uint hasBranch;
+push float epsilon;
+shared float partials[128];
+
+kernel(128) void main() {
+  uint base = groupID.x * width;
+  float gate = 0.0;
+  if (hasBranch != 0u) {
+    gate = branch[width + groupID.x];
+  }
+
+  // Store the new residual and reduce its squared norm within this stream.
+  float sum = 0.0;
+  for (uint column = localIndex; column < width; column += 128u) {
+    float value = previous[base + column];
+    if (hasBranch != 0u) {
+      value += gate * branch[column];
+    }
+    residual[base + column] = value;
+    sum += value * value;
+  }
+  partials[localIndex] = sum;
+  barrier();
+  for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      partials[localIndex] += partials[localIndex + stride];
+    }
+    barrier();
+  }
+
+  // The checkpoint may provide one norm weight per channel or one per stream and channel.
+  float scale = 1.0 / sqrt((partials[0] / float(width)) + epsilon);
+  for (uint column = localIndex; column < width; column += 128u) {
+    normal[base + column] = (residual[base + column] * scale) * weights[(base + column) % weightCount];
+  }
+}

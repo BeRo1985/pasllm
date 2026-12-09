@@ -30,12 +30,24 @@ push uint vStride;
 push uint yOffset;
 push uint yStride;
 push float softcap;
+push uint indicesOffset;
+push uint gateOffset;
 spec uint groupSize = 256;
 spec uint tiled = 0;
 spec uint unscaled = 0;
+spec bool indexedKeys = false;
+spec bool gatedOutput = false;
 shared float queries[512];
 shared float probabilities[groupSize];
 shared float reduction[groupSize];
+
+// A sparse query lists its visible cache rows after the query and gate vectors.
+uint cacheRow(uint index) {
+  if (indexedKeys) {
+    return floatBitsToUint(q[indicesOffset + index]);
+  }
+  return index;
+}
 
 // Reduce one position per invocation, leaving the scratch array free for the next chunk
 float reduceScores(float value, bool maximum) {
@@ -98,7 +110,7 @@ void writeTile(uint head, uint length_, uint kBase, uint vBase, float inverseSca
   for (uint key = firstKey; key < 32u; key += keyStep) {
     float product = 0.0;
     if (key < count) {
-      uint keyRow = kBase + ((first + key) * kStride);
+      uint keyRow = kBase + (cacheRow(first + key) * kStride);
       for (uint i = firstChannel; i < headDim; i += channelStep) {
         product += queries[i] * k[keyRow + i];
       }
@@ -142,7 +154,7 @@ void writeTile(uint head, uint length_, uint kBase, uint vBase, float inverseSca
   for (uint channel = localIndex; channel < headDim; channel += groupSize) {
     float sum = 0.0;
     for (uint key = 0u; key < count; key++) {
-      sum += probabilities[key] * v[vBase + ((first + key) * vStride) + channel];
+      sum += probabilities[key] * v[vBase + (cacheRow(first + key) * vStride) + channel];
     }
     y[base + channel] = sum;
   }
@@ -213,7 +225,7 @@ kernel(groupSize) void main() {
       uint t = chunk + localIndex;
       float score = -3.0e38;
       if (t < length_) {
-        uint keyRow = kBase + (t * kStride);
+        uint keyRow = kBase + (cacheRow(t) * kStride);
         float dotProduct = 0.0;
         for (uint i = 0u; i < headDim; i++) {
           dotProduct += queries[i] * k[keyRow + i];
@@ -235,7 +247,7 @@ kernel(groupSize) void main() {
         float sum = accumulator * correction;
         uint count = min(groupSize, length_ - chunk);
         for (uint j = 0u; j < count; j++) {
-          sum += probabilities[j] * v[vBase + ((chunk + j) * vStride) + channel];
+          sum += probabilities[j] * v[vBase + (cacheRow(chunk + j) * vStride) + channel];
         }
         accumulator = sum;
       }
@@ -243,7 +255,11 @@ kernel(groupSize) void main() {
       barrier();
     }
     if (channel < headDim) {
-      y[yOffset + (column * yStride) + (head * headDim) + channel] = accumulator / runningSum;
+      float value = accumulator / runningSum;
+      if (gatedOutput) {
+        value /= 1.0 + exp(-q[gateOffset + (head * headDim) + channel]);
+      }
+      y[yOffset + (column * yStride) + (head * headDim) + channel] = value;
     }
     barrier();
   }

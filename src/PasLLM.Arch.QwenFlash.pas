@@ -66,7 +66,8 @@ unit PasLLM.Arch.QwenFlash;
 
 interface
 
-uses SysUtils,PasJSON,PasLLM.Types,PasLLM.SafeTensors,PasLLM.Arch.Language,PasLLM.Arch.QwenHybrid,PasLLM.Arch.MTP;
+uses SysUtils,PasJSON,PasLLM.Types,PasLLM.SafeTensors,PasLLM.Arch.Language,PasLLM.Arch.QwenHybrid,PasLLM.Arch.MTP,
+     PasLLM.Backend.GPU;
 
 type TPasLLMQwenFlashPLE=record
       Prefix:string;
@@ -89,12 +90,25 @@ type TPasLLMQwenFlashPLE=record
       PLE:TPasLLMQwenFlashPLE;
       Keys:TPasLLMFloatDynamicArray;
       Values:TPasLLMFloatDynamicArray;
+      DeviceKV:boolean;
       BlockKeys:TPasLLMFloatDynamicArray;
       SumKey:TPasLLMFloatDynamicArray;
       BlockRoPE:TPasLLMFloatDynamicArray;
+      SharedGate:TPasLLMFloatDynamicArray;
+      AttentionScale:TPasLLMFloatDynamicArray;
+      FFNScale:TPasLLMFloatDynamicArray;
      end;
      PPasLLMQwenFlashLayer=^TPasLLMQwenFlashLayer;
      TPasLLMQwenFlashLayers=array of TPasLLMQwenFlashLayer;
+
+     TPasLLMQwenFlashStreams=record
+      Device:TPasLLMBackendGPU;
+      Residual:TPasLLMGPUBuffer;
+      Branch:TPasLLMFloatDynamicArray;
+      Gates:TPasLLMFloatDynamicArray;
+      Scale:TPasLLMFloatDynamicArray;
+     end;
+     PPasLLMQwenFlashStreams=^TPasLLMQwenFlashStreams;
 
      { TPasLLMQwenFlashDecoder }
      TPasLLMQwenFlashDecoder=class(TPasLLMLanguageDecoder)
@@ -137,14 +151,19 @@ type TPasLLMQwenFlashPLE=record
        function Rotations(const aPosition:TPasLLMLanguagePosition):TPasLLMFloatDynamicArray;
        procedure Norm(var aData:TPasLLMFloatDynamicArray;const aName:string;const aGroup:TPasLLMInt32;const aRows:TPasLLMInt32=1);
        function TryDeviceMix(const aNormal:TPasLLMFloatDynamicArray;const aGG:string;const aOutput:boolean;
-                             out aMixed,aGates:TPasLLMFloatDynamicArray):boolean;
+                             out aMixed,aGates:TPasLLMFloatDynamicArray;const aStreams:PPasLLMQwenFlashStreams=nil):boolean;
        function Mix(const aInput:TPasLLMFloatDynamicArray;const aHF,aGG:string;const aOutput:boolean;
                     out aGates:TPasLLMFloatDynamicArray;const aRows:TPasLLMInt32):TPasLLMFloatDynamicArray;
+       function TryDeviceExperts(const aLayer,aRows:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                                 out aOutput:TPasLLMFloatDynamicArray):boolean;
        function Attend(const aInput:TPasLLMFloatDynamicArray;const aRotary:TPasLLMFloatDynamicArrayDynamicArray;
                        const aLayer:TPasLLMInt32):TPasLLMFloatDynamicArray;
        function AttentionRow(const aLayer:PPasLLMQwenFlashLayer;const aPosition:TPasLLMInt32;
                              const aRotary,aIndexKey,aCombined,aValue:TPasLLMFloatDynamicArray;
-                             var aIndexQuery,aKey:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+                             var aIndexQuery,aKey:TPasLLMFloatDynamicArray;const aSingle:boolean;out aProjected:boolean):TPasLLMFloatDynamicArray;
+       function TryIndexedAttention(const aLayer:PPasLLMQwenFlashLayer;const aPosition,aCount:TPasLLMInt32;
+                                    const aTokens:TPasLLMInt32DynamicArray;const aQuery,aGate,aKey,aValue:TPasLLMFloatDynamicArray;
+                                    const aSingle:boolean;out aProjected:boolean;out aOutput:TPasLLMFloatDynamicArray):boolean;
        procedure InitPLE(const aLayer:PPasLLMQwenFlashLayer);
        procedure Lexical(var aHidden:TPasLLMFloatDynamicArray;const aToken,aPosition:TPasLLMInt32;const aLayer:PPasLLMQwenFlashLayer);
        procedure CaptureLayer(const aRow,aLayer:TPasLLMInt32);
@@ -187,7 +206,7 @@ type TPasLLMQwenFlashPLE=record
 
 implementation
 
-uses Math,PasLLM.Backend.GPU,PasLLM.Arch.QwenHybrid.Vision;
+uses Math,PasLLM.Arch.QwenHybrid.Vision;
 
 type { TPasLLMQwenFlashPredictionDecoder }
      TPasLLMQwenFlashPredictionDecoder=class(TPasLLMQwenFlashDecoder)
@@ -361,9 +380,18 @@ begin
 end;
 
 destructor TPasLLMQwenFlashDecoder.Destroy;
+var Index:TPasLLMInt32;
 begin
+
  Reset;
+ for Index:=0 to length(fLayers)-1 do begin
+  fWeights.ReleaseState(fLayers[Index].SharedGate);
+  fWeights.ReleaseState(fLayers[Index].AttentionScale);
+  fWeights.ReleaseState(fLayers[Index].FFNScale);
+ end;
+
  inherited Destroy;
+
 end;
 
 procedure TPasLLMQwenFlashDecoder.InitLayers;
@@ -683,11 +711,13 @@ end;
 
 // Keep both projections and their nonlinearities in one device submission.
 function TPasLLMQwenFlashDecoder.TryDeviceMix(const aNormal:TPasLLMFloatDynamicArray;const aGG:string;const aOutput:boolean;
-                                              out aMixed,aGates:TPasLLMFloatDynamicArray):boolean;
+                                              out aMixed,aGates:TPasLLMFloatDynamicArray;const aStreams:PPasLLMQwenFlashStreams):boolean;
 var GPU:TPasLLMBackendGPU;
     Context:TPasLLMGPUContext;
     Down,Up:TPasLLMPackedMatrix;
     Raw,Low,Projected,Normal:TPasLLMGPUBuffer;
+    Previous,Residual,Branch,Scale:TPasLLMGPUBuffer;
+    Update:TPasLLMFloatDynamicArray;
     Prepare,Combine:TPasLLMGPUKernel;
     GateCount,Count:TPasLLMInt32;
 begin
@@ -731,15 +761,48 @@ begin
      (not fWeights.TryPrepareReadback(Context,Count)) then begin
    exit;
   end;
-  Normal:=fWeights.UploadVector(Context,0,aNormal,true);
-  if not assigned(Normal) then begin
-   exit;
+  if assigned(aStreams) then begin
+
+   // The residual stays in a separate workspace across calls to attention and experts.
+   Residual:=fWeights.Scratch(Context,15,length(aNormal),true);
+   Normal:=fWeights.Scratch(Context,14,length(aNormal),true);
+   Scale:=fWeights.StateBuffer(Context,aStreams^.Scale,false);
+   if (not assigned(Residual)) or (not assigned(Normal)) or (not assigned(Scale)) then begin
+    exit;
+   end;
+   Previous:=aStreams^.Residual;
+   if not assigned(Previous) then begin
+    Previous:=fWeights.UploadVector(Context,1,aNormal,true);
+   end;
+   Branch:=Previous;
+   if assigned(aStreams^.Branch) then begin
+    RequireSize(aStreams^.Branch,fWidth,'residual branch');
+    RequireSize(aStreams^.Gates,fStreams,'residual gates');
+    SetLength(Update,fWidth+fStreams);
+    Move(aStreams^.Branch[0],Update[0],fWidth*sizeof(TPasLLMFloat));
+    Move(aStreams^.Gates[0],Update[fWidth],fStreams*sizeof(TPasLLMFloat));
+    Branch:=fWeights.UploadVector(Context,2,Update,true);
+   end;
+   if (not assigned(Previous)) or (not assigned(Branch)) then begin
+    exit;
+   end;
+
+  end else begin
+   Normal:=fWeights.UploadVector(Context,0,aNormal,true);
+   if not assigned(Normal) then begin
+    exit;
+   end;
   end;
 
   Prepare:=Context.GetKernel('qwenmix',['prepareRank'],[1]);
   Combine:=Context.GetKernel('qwenmix',[],[]);
   GPU.BeginKernelBatch;
   try
+   if assigned(aStreams) then begin
+    GPU.RecordKernel(Context.GetKernel('qwenstream',[],[]),[Previous,Branch,Scale,Residual,Normal],
+                     ['width','weightCount','hasBranch','epsilon'],
+                     [fWidth,length(aStreams^.Scale),ord(assigned(aStreams^.Branch)),PPasLLMUInt32(@fEpsilon)^],fStreams);
+   end;
    Down.RecordProjection(GPU,Down.ProjectionKernel(Context),Normal,Raw);
    GPU.RecordKernel(Prepare,[Normal,Raw,Raw,Low],['width','streams','rank','gates'],
                     [fWidth,fStreams,fRank,GateCount],1+((fRank-1) div 128));
@@ -751,6 +814,10 @@ begin
    raise;
   end;
   GPU.EndKernelBatch(true);
+  if assigned(aStreams) then begin
+   aStreams^.Residual:=Residual;
+   aStreams^.Device:=GPU;
+  end;
 
   // Return the mixed features and the branch gates together.
   SetLength(aMixed,Count);
@@ -834,12 +901,163 @@ begin
 
 end;
 
+// Route the entire block and combine its expert outputs before returning to the host.
+function TPasLLMQwenFlashDecoder.TryDeviceExperts(const aLayer,aRows:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
+                                                  out aOutput:TPasLLMFloatDynamicArray):boolean;
+var Layer:PPasLLMQwenFlashLayer;
+    Prefix:string;
+    GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Banks:TPasLLMPackedExpertBanks;
+    Router,SharedGate,SharedUp,SharedDown:TPasLLMPackedMatrix;
+    Input,Logits,Selected,Gate,Up,Down,CommonGate,CommonUp,CommonDown,Scale:TPasLLMGPUBuffer;
+    Activate:TPasLLMGPUKernel;
+    Routes,Inner,SharedInner:TPasLLMInt32;
+    Limit:TPasLLMUInt64;
+
+ procedure Project(const aMatrix:TPasLLMPackedMatrix;const aSource,aTarget:TPasLLMGPUBuffer;const aBarrier:boolean);
+ begin
+  if aRows=1 then begin
+   aMatrix.RecordProjection(GPU,aMatrix.ProjectionKernel(Context),aSource,aTarget,0,aBarrier);
+  end else begin
+   aMatrix.RecordRows(GPU,aSource,aTarget,aRows,0,aMatrix.Rows,aBarrier);
+  end;
+ end;
+
+ procedure ProjectBank(const aIndex,aWidth:TPasLLMInt32;const aSource,aTarget:TPasLLMGPUBuffer;const aBarrier:boolean);
+ var Bank:PPasLLMPackedExpertBank;
+     FixedBytes:TPasLLMUInt32;
+     Kernel:TPasLLMGPUKernel;
+ begin
+
+  Bank:=Banks.Matrix(aIndex);
+  FixedBytes:=0;
+  if Bank^.BlockBytes in [136,144,176,210] then begin
+   FixedBytes:=Bank^.BlockBytes;
+  end;
+
+  Kernel:=Context.GetKernel('qwenexpertbank',['fixedBlockBytes','perExpertInput'],[FixedBytes,ord(aIndex=1)]);
+  GPU.RecordKernel(Kernel,[aSource,Bank^.Buffer,Selected,aTarget],['blocks','blockBytes','rows','inputStride','countActive'],
+                   [Bank^.Blocks,Bank^.BlockBytes,Bank^.Rows,aWidth,fTop],Bank^.Rows,fTop,aRows,aBarrier);
+
+ end;
+
+ procedure SwiGLU(const aGate,aUp:TPasLLMGPUBuffer;const aCount:TPasLLMInt32);
+ begin
+  GPU.RecordKernel(Activate,[aGate,aUp,aGate],['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2'],
+                   [1,aCount,1,1,1,1,1,1],min(65535,1+((aCount-1) div 256)));
+ end;
+
+begin
+
+ result:=false;
+ Layer:=@fLayers[aLayer];
+ if (not fWeights.GGUF) or (not fNormTop) or (fExperts>256) or (fTop<1) or (fTop>fExperts) or
+    (Layer^.GG<>(('blk.'+IntToStr(aLayer))+'.')) then begin
+  exit;
+ end;
+ Prefix:=Layer^.GG+'ffn_';
+ GPU:=fWeights.DeviceForLayer(Prefix);
+ if not assigned(GPU) then begin
+  exit;
+ end;
+
+ // Admit complete banks before any scalar fallback uploads individual expert slices.
+ Context:=GPU.GPUContext;
+ Context.Lock.Acquire;
+ try
+  Banks:=fWeights.PrepareExpertBanks(Context,aLayer,fWidth,fExperts,Prefix+'gate_exps.weight',Prefix+'down_exps.weight',Prefix+'up_exps.weight');
+  if not assigned(Banks) then begin
+   exit;
+  end;
+  Router:=fWeights.CachedMatrix(Prefix+'gate_inp.weight');
+  SharedGate:=fWeights.CachedMatrix(Prefix+'gate_shexp.weight');
+  SharedUp:=fWeights.CachedMatrix(Prefix+'up_shexp.weight');
+  SharedDown:=fWeights.CachedMatrix(Prefix+'down_shexp.weight');
+  if (not assigned(Router)) or (not assigned(SharedGate)) or (not assigned(SharedUp)) or (not assigned(SharedDown)) then begin
+   exit;
+  end;
+  SharedInner:=SharedGate.Rows;
+  if (Router.Rows<>fExperts) or (Router.Width<>fWidth) or (SharedGate.Width<>fWidth) or (SharedUp.Width<>fWidth) or
+     (SharedUp.Rows<>SharedInner) or (SharedDown.Width<>SharedInner) or (SharedDown.Rows<>fWidth) then begin
+   exit;
+  end;
+
+  // Fit every temporary, including the independent gate of the shared expert, before recording.
+  Inner:=Banks.Matrix(0)^.Rows;
+  Routes:=aRows*fTop;
+  Limit:=min(TPasLLMUInt64(high(TPasLLMSizeInt)),Context.MaximumStorageBufferRange) div sizeof(TPasLLMFloat);
+  Limit:=min(Limit,TPasLLMUInt64(high(TPasLLMInt32)));
+  if ((TPasLLMUInt64(Routes)*max(Inner,fWidth))>Limit) or ((TPasLLMUInt64(aRows)*max(SharedInner,fExperts))>Limit) or
+     ((TPasLLMUInt64(Routes)*2)>Limit) then begin
+   exit;
+  end;
+
+  if not assigned(Layer^.SharedGate) then begin
+   Layer^.SharedGate:=fWeights.Read(Prefix+'gate_inp_shexp.weight');
+  end;
+  RequireSize(Layer^.SharedGate,fWidth,'shared expert gate');
+  Scale:=fWeights.StateBuffer(Context,Layer^.SharedGate,false);
+  Logits:=fWeights.Scratch(Context,0,aRows*fExperts,true);
+  Selected:=fWeights.Scratch(Context,1,Routes*2,true);
+  Gate:=fWeights.Scratch(Context,2,Routes*Inner,true);
+  Up:=fWeights.Scratch(Context,3,Routes*Inner,true);
+  Down:=fWeights.Scratch(Context,4,Routes*fWidth,true);
+  CommonGate:=fWeights.Scratch(Context,5,aRows*SharedInner,true);
+  CommonUp:=fWeights.Scratch(Context,6,aRows*SharedInner,true);
+  CommonDown:=fWeights.Scratch(Context,7,aRows*fWidth,true);
+  if (not assigned(Scale)) or (not assigned(Logits)) or (not assigned(Selected)) or (not assigned(Gate)) or
+     (not assigned(Up)) or (not assigned(Down)) or (not assigned(CommonGate)) or (not assigned(CommonUp)) or
+     (not assigned(CommonDown)) or (not fWeights.TryPrepareReadback(Context,aRows*fWidth)) then begin
+   exit;
+  end;
+  Input:=fWeights.UploadVector(Context,0,aInput,true);
+  if not assigned(Input) then begin
+   exit;
+  end;
+
+  // All positions share the bank descriptors. Only their selected expert indices differ.
+  Activate:=Context.GetKernel('gated',[],[]);
+  GPU.BeginKernelBatch;
+  try
+   Project(SharedGate,Input,CommonGate,false);
+   Project(SharedUp,Input,CommonUp,false);
+   Project(Router,Input,Logits,true);
+   GPU.RecordKernel(Context.GetKernel('expertgate',[],[]),[Logits,Selected],
+                    ['countExperts','countActive','columns','logitsStride','selectedStride1','selectedStride2'],
+                    [fExperts,fTop,aRows,fExperts,2,2*fTop],aRows);
+   ProjectBank(0,fWidth,Input,Gate,false);
+   ProjectBank(2,fWidth,Input,Up,true);
+   SwiGLU(Gate,Up,Routes*Inner);
+   SwiGLU(CommonGate,CommonUp,aRows*SharedInner);
+   Project(SharedDown,CommonGate,CommonDown,false);
+   ProjectBank(1,Inner,Gate,Down,true);
+   GPU.RecordKernel(Context.GetKernel('qwenexpertmix',[],[]),[Input,Scale,Down,Selected,CommonDown,fWeights.VectorOutput],
+                    ['width','countActive'],[fWidth,fTop],1+((fWidth-1) div 128),aRows);
+  except
+   GPU.EndKernelBatch(false);
+   raise;
+  end;
+  GPU.EndKernelBatch(true);
+
+  SetLength(aOutput,aRows*fWidth);
+  Context.ReadBuffer(fWeights.VectorOutput,0,pointer(aOutput),length(aOutput)*sizeof(TPasLLMFloat));
+  fWeights.CountResident(length(Router.Tiles)+length(SharedGate.Tiles)+length(SharedUp.Tiles)+length(SharedDown.Tiles)+3);
+  fWeights.CountExpertBankBatch;
+  result:=true;
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
 function TPasLLMQwenFlashDecoder.Attend(const aInput:TPasLLMFloatDynamicArray;const aRotary:TPasLLMFloatDynamicArrayDynamicArray;
                                        const aLayer:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var HF,GG:string;
     IndexQueries,IndexKeys,Joined,QG,K,V,Output,Core,IndexQuery,IndexKey,Key:TPasLLMFloatDynamicArray;
     Rows,Row,IndexWidth,QueryWidth,KVWidth:TPasLLMInt32;
     Layer:PPasLLMQwenFlashLayer;
+    Projected:boolean;
 begin
 
  Layer:=@fLayers[aLayer];
@@ -855,9 +1073,11 @@ begin
  IndexKeys:=nil;
  Joined:=nil;
  if fWeights.GGUF then begin
-  IndexQueries:=fWeights.LinearRows(GG+'indexer.q_proj.weight',aInput,fWidth);
+  if ((fPosition+Rows) div fRatio)>(fBudget div fRatio) then begin
+   IndexQueries:=fWeights.LinearRows(GG+'indexer.q_proj.weight',aInput,fWidth);
+   RequireSize(IndexQueries,TPasLLMInt64(Rows)*IndexWidth,'indexer.q_proj');
+  end;
   IndexKeys:=fWeights.LinearRows(GG+'indexer.k_proj.weight',aInput,fWidth);
-  RequireSize(IndexQueries,TPasLLMInt64(Rows)*IndexWidth,'indexer.q_proj');
   RequireSize(IndexKeys,TPasLLMInt64(Rows)*fIndexWidth,'indexer.k_proj');
  end else begin
   Joined:=fWeights.LinearRows(HF+'indexer.index_qk_proj.weight',aInput,fWidth);
@@ -883,18 +1103,138 @@ begin
   end;
   Key:=copy(K,TPasLLMSizeInt(Row)*KVWidth,KVWidth);
   Core:=AttentionRow(Layer,fPosition+Row,aRotary[Row],IndexKey,copy(QG,(TPasLLMSizeInt(Row)*QueryWidth)*2,QueryWidth*2),
-                     copy(V,TPasLLMSizeInt(Row)*KVWidth,KVWidth),IndexQuery,Key);
-  Move(Core[0],Output[TPasLLMSizeInt(Row)*QueryWidth],QueryWidth*SizeOf(TPasLLMFloat));
+                     copy(V,TPasLLMSizeInt(Row)*KVWidth,KVWidth),IndexQuery,Key,Rows=1,Projected);
   CaptureLayer(Row,aLayer);
+  if Projected then begin
+   result:=Core;
+   exit;
+  end;
+  Move(Core[0],Output[TPasLLMSizeInt(Row)*QueryWidth],QueryWidth*SizeOf(TPasLLMFloat));
 
  end;
  result:=fWeights.LinearRows(Name(HF+'o_proj.weight',GG+'attn_output.weight'),Output,QueryWidth);
 
 end;
 
+// Keep a read-only mirror of the host KV prefix and attend precisely the indices selected for this row.
+function TPasLLMQwenFlashDecoder.TryIndexedAttention(const aLayer:PPasLLMQwenFlashLayer;const aPosition,aCount:TPasLLMInt32;
+                                                    const aTokens:TPasLLMInt32DynamicArray;const aQuery,aGate,aKey,aValue:TPasLLMFloatDynamicArray;
+                                                    const aSingle:boolean;out aProjected:boolean;out aOutput:TPasLLMFloatDynamicArray):boolean;
+var GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Keys,Values,Input,Output:TPasLLMGPUBuffer;
+    Matrix:TPasLLMPackedMatrix;
+    Count,QueryWidth,KVWidth,KeyOffset,ValueOffset,IndexOffset,OutputWidth:TPasLLMInt32;
+    CacheOffset:TPasLLMSizeInt;
+    PackedInput:TPasLLMFloatDynamicArray;
+    Sparse:boolean;
+begin
+
+ result:=false;
+ aProjected:=false;
+ GPU:=fWeights.DeviceForLayer(aLayer^.GG);
+ if (not assigned(GPU)) or (fHeadWidth>512) or (not fWeights.GGUF) then begin
+  exit;
+ end;
+ QueryWidth:=length(aQuery);
+ KVWidth:=length(aKey);
+ Sparse:=aCount<>(aPosition+1);
+ if (TPasLLMUInt64(length(aLayer^.Keys))>high(TPasLLMUInt32)) or
+    ((((TPasLLMInt64(QueryWidth)+KVWidth)*2)+aCount)>min(TPasLLMInt64(high(TPasLLMInt32)),high(TPasLLMSizeInt) div sizeof(TPasLLMFloat))) then begin
+  exit;
+ end;
+ KeyOffset:=QueryWidth*2;
+ ValueOffset:=KeyOffset+KVWidth;
+ IndexOffset:=ValueOffset+KVWidth;
+ Count:=IndexOffset;
+ if Sparse then begin
+  inc(Count,aCount);
+ end;
+
+ Context:=GPU.GPUContext;
+ if (TPasLLMUInt64(length(aLayer^.Keys))*sizeof(TPasLLMFloat)>Context.MaximumStorageBufferRange) or
+    (TPasLLMUInt64(Count)*sizeof(TPasLLMFloat)>Context.MaximumStorageBufferRange) then begin
+  exit;
+ end;
+ Context.Lock.Acquire;
+ try
+
+  // The host cache remains authoritative across device switches, partial commits and scarce memory.
+  Keys:=fWeights.StateBuffer(Context,aLayer^.Keys,false);
+  Values:=fWeights.StateBuffer(Context,aLayer^.Values,false);
+  aLayer^.DeviceKV:=assigned(Keys) or assigned(Values);
+  if (not assigned(Keys)) or (not assigned(Values)) then begin
+   exit;
+  end;
+  Matrix:=nil;
+  OutputWidth:=QueryWidth;
+  if aSingle then begin
+   Matrix:=fWeights.CachedMatrix(aLayer^.GG+'attn_output.weight');
+   if assigned(Matrix) and ((Matrix.Width<>QueryWidth) or (Matrix.Rows<>fWidth) or Matrix.PermutedHeads) then begin
+    Matrix:=nil;
+   end;
+  end;
+  if assigned(Matrix) then begin
+   OutputWidth:=fWidth;
+  end;
+  if not fWeights.TryPrepareReadback(Context,OutputWidth) then begin
+   exit;
+  end;
+  Output:=fWeights.VectorOutput;
+  if assigned(Matrix) then begin
+   Output:=fWeights.Scratch(Context,8,QueryWidth,true);
+   if not assigned(Output) then begin
+    exit;
+   end;
+  end;
+
+  // Upload the new row alongside its query, gate and optional indices in a single transfer.
+  SetLength(PackedInput,Count);
+  Move(aQuery[0],PackedInput[0],QueryWidth*sizeof(TPasLLMFloat));
+  Move(aGate[0],PackedInput[QueryWidth],QueryWidth*sizeof(TPasLLMFloat));
+  Move(aKey[0],PackedInput[KeyOffset],KVWidth*sizeof(TPasLLMFloat));
+  Move(aValue[0],PackedInput[ValueOffset],KVWidth*sizeof(TPasLLMFloat));
+  if Sparse then begin
+   Move(aTokens[0],PackedInput[IndexOffset],aCount*sizeof(TPasLLMInt32));
+  end;
+  Input:=fWeights.UploadVector(Context,0,PackedInput,true);
+  if not assigned(Input) then begin
+   exit;
+  end;
+
+  CacheOffset:=(TPasLLMSizeInt(aPosition)*KVWidth)*sizeof(TPasLLMFloat);
+  GPU.BeginKernelBatch;
+  try
+   GPU.RecordCopy(Input,Keys,KeyOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat),false);
+   GPU.RecordCopy(Input,Values,ValueOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat));
+   GPU.RecordKernel(Context.GetKernel('attention',['indexedKeys','gatedOutput'],[ord(Sparse),1]),[Input,Keys,Values,Output],
+                    ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','columns','kStride','vStride','indicesOffset','gateOffset'],
+                    [fHeadWidth,fHeads,fKVHeads,aCount-1,aCount,1,KVWidth,KVWidth,IndexOffset,QueryWidth],fHeads,1,(fHeadWidth+255) div 256);
+   if assigned(Matrix) then begin
+    Matrix.RecordProjection(GPU,Matrix.ProjectionKernel(Context),Output,fWeights.VectorOutput);
+   end;
+  except
+   GPU.EndKernelBatch(false);
+   raise;
+  end;
+  GPU.EndKernelBatch(true);
+
+  SetLength(aOutput,OutputWidth);
+  Context.ReadBuffer(fWeights.VectorOutput,0,pointer(aOutput),OutputWidth*sizeof(TPasLLMFloat));
+  aProjected:=assigned(Matrix);
+  if aProjected then begin
+   fWeights.CountResident(length(Matrix.Tiles));
+  end;
+  result:=true;
+ finally
+  Context.Lock.Release;
+ end;
+
+end;
+
 function TPasLLMQwenFlashDecoder.AttentionRow(const aLayer:PPasLLMQwenFlashLayer;const aPosition:TPasLLMInt32;
                                               const aRotary,aIndexKey,aCombined,aValue:TPasLLMFloatDynamicArray;
-                                              var aIndexQuery,aKey:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+                                              var aIndexQuery,aKey:TPasLLMFloatDynamicArray;const aSingle:boolean;out aProjected:boolean):TPasLLMFloatDynamicArray;
 var HF,GG:string;
     Pooled,Query,Gate,Scores:TPasLLMFloatDynamicArray;
     Blocks,Tokens:TPasLLMInt32DynamicArray;
@@ -990,11 +1330,25 @@ begin
  Rotate(aKey,aRotary,fHeadWidth);
 
  // Keep each KV head only once. Grouped query heads share its stored keys and values.
+ if aLayer^.DeviceKV and (length(aLayer^.Keys)<(TPasLLMInt64(aPosition+1)*KVWidth)) then begin
+  fWeights.ReleaseState(aLayer^.Keys);
+  fWeights.ReleaseState(aLayer^.Values);
+  aLayer^.DeviceKV:=false;
+ end;
  Grow(aLayer^.Keys,TPasLLMInt64(aPosition+1)*KVWidth);
  Grow(aLayer^.Values,TPasLLMInt64(aPosition+1)*KVWidth);
  KeyOffset:=TPasLLMSizeInt(aPosition)*KVWidth;
  Move(aKey[0],aLayer^.Keys[KeyOffset],KVWidth*SizeOf(TPasLLMFloat));
  Move(aValue[0],aLayer^.Values[KeyOffset],KVWidth*SizeOf(TPasLLMFloat));
+
+ if TryIndexedAttention(aLayer,aPosition,Count,Tokens,Query,Gate,aKey,aValue,aSingle,aProjected,result) then begin
+  exit;
+ end;
+ if aLayer^.DeviceKV then begin
+  fWeights.ReleaseState(aLayer^.Keys);
+  fWeights.ReleaseState(aLayer^.Values);
+  aLayer^.DeviceKV:=false;
+ end;
 
  SetLength(Scores,Count);
  result:=nil;
@@ -1047,6 +1401,11 @@ begin
   Layer:=@fLayers[Index];
   PasLLMQwenResetDelta(fWeights,Layer^.Delta);
   Layer^.Delta:=Default(TPasLLMQwenDeltaState);
+  if Layer^.DeviceKV then begin
+   fWeights.ReleaseState(Layer^.Keys);
+   fWeights.ReleaseState(Layer^.Values);
+   Layer^.DeviceKV:=false;
+  end;
   Layer^.Keys:=nil;
   Layer^.Values:=nil;
   Layer^.BlockKeys:=nil;
@@ -1121,6 +1480,7 @@ procedure TPasLLMQwenFlashDecoder.RunRows(const aTokens:array of TPasLLMInt32;co
                                          out aRows:TPasLLMFloatDynamicArrayDynamicArray;const aHeadInput:TPasLLMFloatDynamicArray);
 var Residual,Input,Branch,Gates,Part:TPasLLMFloatDynamicArray;
     Rotary:TPasLLMFloatDynamicArrayDynamicArray;
+    Streams:TPasLLMQwenFlashStreams;
     Position:TPasLLMLanguagePosition;
     Index,Stream,Row,Axis,Rows,Width:TPasLLMInt32;
     Layer:PPasLLMQwenFlashLayer;
@@ -1143,8 +1503,59 @@ var Residual,Input,Branch,Gates,Part:TPasLLMFloatDynamicArray;
 
  end;
 
+ // Materialize the streams for a host layer, a lexical update or the public hidden state.
+ procedure FinishBranch;
+ var Context:TPasLLMGPUContext;
+ begin
+
+  if assigned(Streams.Residual) then begin
+   Context:=Streams.Device.GPUContext;
+   Context.Lock.Acquire;
+   try
+    Context.ReadBuffer(Streams.Residual,0,pointer(Residual),length(Residual)*sizeof(TPasLLMFloat));
+   finally
+    Context.Lock.Release;
+   end;
+   Streams.Residual:=nil;
+  end;
+
+  if assigned(Branch) then begin
+   Inject;
+   Branch:=nil;
+  end;
+
+ end;
+
+ procedure BeginBranch(const aHF,aGG:string;var aScale:TPasLLMFloatDynamicArray);
+ begin
+
+  if (Rows=1) and fWeights.GGUF and assigned(fWeights.DeviceForLayer(aGG)) then begin
+   if not assigned(aScale) then begin
+    aScale:=fWeights.Read(aGG+'norm.weight');
+    if (length(aScale)<>fWidth) and (length(aScale)<>Width) then begin
+     raise EArgumentException.Create('Incompatible Flash-Next norm '+aGG);
+    end;
+   end;
+   Streams.Scale:=aScale;
+   Streams.Branch:=Branch;
+   Streams.Gates:=Gates;
+   if TryDeviceMix(Residual,aGG,false,Input,Gates,@Streams) then begin
+    exit;
+   end;
+
+   // The attempted mixer has an out parameter; retain the preceding gates for host injection.
+   Gates:=Streams.Gates;
+  end;
+
+  FinishBranch;
+  Input:=Mix(Residual,aHF,aGG,false,Gates,Rows);
+
+ end;
+
 begin
 
+ Streams:=Default(TPasLLMQwenFlashStreams);
+ Branch:=nil;
  Rows:=length(aTokens);
  Width:=fStreams*fWidth;
  if (aPosition<>fPosition) or (Rows<1) or (Rows>PasLLMVerifyBlockLimit) or (aPosition>(high(TPasLLMInt32)-Rows)) or
@@ -1191,6 +1602,7 @@ begin
   for Index:=0 to length(fLayers)-1 do begin
    Layer:=@fLayers[Index];
    if Layer^.PLE.Prefix<>'' then begin
+    FinishBranch;
     for Row:=0 to Rows-1 do begin
      Part:=copy(Residual,Row*Width,Width);
      Lexical(Part,aTokens[Row],aPosition+Row,Layer);
@@ -1199,7 +1611,7 @@ begin
     end;
    end;
 
-   Input:=Mix(Residual,Layer^.HF+'attn_hyper_connection.',Layer^.GG+'hc_attn_',false,Gates,Rows);
+   BeginBranch(Layer^.HF+'attn_hyper_connection.',Layer^.GG+'hc_attn_',Layer^.AttentionScale);
    if Layer^.Indexed then begin
     Branch:=Attend(Input,Rotary,Index);
    end else if Rows=1 then begin
@@ -1209,23 +1621,23 @@ begin
     Branch:=PasLLMQwenDeltaRows(fWeights,Layer^.HF+'linear_attn.',Input,fWidth,fDeltaKeyHeads,fDeltaValueHeads,
                                fDeltaKeyWidth,fDeltaValueWidth,fDeltaKernel,fEpsilon,Layer^.Delta,fSigmoidGate,Index,CaptureLayer);
    end;
-   Inject;
-
-   Input:=Mix(Residual,Layer^.HF+'mlp_hyper_connection.',Layer^.GG+'hc_ffn_',false,Gates,Rows);
+   BeginBranch(Layer^.HF+'mlp_hyper_connection.',Layer^.GG+'hc_ffn_',Layer^.FFNScale);
    if fExperts>0 then begin
-    SetLength(Branch,length(Input));
-    for Row:=0 to Rows-1 do begin
-     Part:=PasLLMQwenExperts(fWeights,Layer^.HF+'mlp.',Layer^.GG+'ffn_',copy(Input,Row*fWidth,fWidth),fExperts,fTop,fNormTop);
-     RequireSize(Part,fWidth,'expert branch');
-     Move(Part[0],Branch[Row*fWidth],fWidth*SizeOf(TPasLLMFloat));
+    if not TryDeviceExperts(Index,Rows,Input,Branch) then begin
+     SetLength(Branch,length(Input));
+     for Row:=0 to Rows-1 do begin
+      Part:=PasLLMQwenExperts(fWeights,Layer^.HF+'mlp.',Layer^.GG+'ffn_',copy(Input,Row*fWidth,fWidth),fExperts,fTop,fNormTop,true);
+      RequireSize(Part,fWidth,'expert branch');
+      Move(Part[0],Branch[Row*fWidth],fWidth*SizeOf(TPasLLMFloat));
+     end;
     end;
    end else begin
     Branch:=PasLLMQwenDenseMLP(fWeights,Layer^.HF+'mlp.',Input,Rows);
    end;
-   Inject;
   end;
 
   // The target hidden state contains every stream before the final hyper-connection reduces them.
+  FinishBranch;
   if Verifying then begin
    for Row:=0 to Rows-1 do begin
     CaptureVerifyHidden(Row,copy(Residual,Row*Width,Width));

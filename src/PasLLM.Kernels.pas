@@ -71,7 +71,7 @@ uses PasLLM.Types;
 // The GUSL sources of the GPU kernels and of their library modules. This unit is generated from src/kernels by
 // tools/kernels/embed.sh; edit the .gusl files and run the script again.
 
-const PasLLMCountKernelSources=59;
+const PasLLMCountKernelSources=62;
 
 // The name of a source by its index: a kernel by its file name, a library module with the prefix lib/
 function PasLLMKernelSourceName(const aIndex:TPasLLMInt32):TPasLLMUTF8String;
@@ -151,7 +151,7 @@ const PasLLMKernelAddLines:array[0..63] of TPasLLMUTF8String=
        );
 
 // src/kernels/attention.gusl
-const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
+const PasLLMKernelAttentionLines:array[0..265] of TPasLLMUTF8String=
        (
         '// Attention of one query head of one column for each workgroup, over the keys and values that column sees. The scores',
         '// are dot products over the square root of the head size, capped softly when the cap is positive; the softmax runs',
@@ -185,12 +185,24 @@ const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
         'push uint yOffset;',
         'push uint yStride;',
         'push float softcap;',
+        'push uint indicesOffset;',
+        'push uint gateOffset;',
         'spec uint groupSize = 256;',
         'spec uint tiled = 0;',
         'spec uint unscaled = 0;',
+        'spec bool indexedKeys = false;',
+        'spec bool gatedOutput = false;',
         'shared float queries[512];',
         'shared float probabilities[groupSize];',
         'shared float reduction[groupSize];',
+        '',
+        '// A sparse query lists its visible cache rows after the query and gate vectors.',
+        'uint cacheRow(uint index) {',
+        '  if (indexedKeys) {',
+        '    return floatBitsToUint(q[indicesOffset + index]);',
+        '  }',
+        '  return index;',
+        '}',
         '',
         '// Reduce one position per invocation, leaving the scratch array free for the next chunk',
         'float reduceScores(float value, bool maximum) {',
@@ -253,7 +265,7 @@ const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
         '  for (uint key = firstKey; key < 32u; key += keyStep) {',
         '    float product = 0.0;',
         '    if (key < count) {',
-        '      uint keyRow = kBase + ((first + key) * kStride);',
+        '      uint keyRow = kBase + (cacheRow(first + key) * kStride);',
         '      for (uint i = firstChannel; i < headDim; i += channelStep) {',
         '        product += queries[i] * k[keyRow + i];',
         '      }',
@@ -297,7 +309,7 @@ const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
         '  for (uint channel = localIndex; channel < headDim; channel += groupSize) {',
         '    float sum = 0.0;',
         '    for (uint key = 0u; key < count; key++) {',
-        '      sum += probabilities[key] * v[vBase + ((first + key) * vStride) + channel];',
+        '      sum += probabilities[key] * v[vBase + (cacheRow(first + key) * vStride) + channel];',
         '    }',
         '    y[base + channel] = sum;',
         '  }',
@@ -368,7 +380,7 @@ const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
         '      uint t = chunk + localIndex;',
         '      float score = -3.0e38;',
         '      if (t < length_) {',
-        '        uint keyRow = kBase + (t * kStride);',
+        '        uint keyRow = kBase + (cacheRow(t) * kStride);',
         '        float dotProduct = 0.0;',
         '        for (uint i = 0u; i < headDim; i++) {',
         '          dotProduct += queries[i] * k[keyRow + i];',
@@ -390,7 +402,7 @@ const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
         '        float sum = accumulator * correction;',
         '        uint count = min(groupSize, length_ - chunk);',
         '        for (uint j = 0u; j < count; j++) {',
-        '          sum += probabilities[j] * v[vBase + ((chunk + j) * vStride) + channel];',
+        '          sum += probabilities[j] * v[vBase + (cacheRow(chunk + j) * vStride) + channel];',
         '        }',
         '        accumulator = sum;',
         '      }',
@@ -398,7 +410,11 @@ const PasLLMKernelAttentionLines:array[0..249] of TPasLLMUTF8String=
         '      barrier();',
         '    }',
         '    if (channel < headDim) {',
-        '      y[yOffset + (column * yStride) + (head * headDim) + channel] = accumulator / runningSum;',
+        '      float value = accumulator / runningSum;',
+        '      if (gatedOutput) {',
+        '        value /= 1.0 + exp(-q[gateOffset + (head * headDim) + channel]);',
+        '      }',
+        '      y[yOffset + (column * yStride) + (head * headDim) + channel] = value;',
         '    }',
         '    barrier();',
         '  }',
@@ -4293,6 +4309,91 @@ const PasLLMKernelQwendeltagateLines:array[0..48] of TPasLLMUTF8String=
         '}'
        );
 
+// src/kernels/qwenexpertbank.gusl
+const PasLLMKernelQwenexpertbankLines:array[0..35] of TPasLLMUTF8String=
+       (
+        '// Project every selected expert of every token in a block.',
+        'import ggufrows;',
+        'buffer readonly vec4 inputs[];',
+        'buffer readonly uint weights[];',
+        'buffer readonly float selected[];',
+        'buffer writeonly float target[];',
+        'push uint blocks;',
+        'push uint blockBytes;',
+        'push uint rows;',
+        'push uint inputStride;',
+        'push uint countActive;',
+        'spec uint fixedBlockBytes = 0;',
+        'spec bool perExpertInput = false;',
+        'shared float partials[128];',
+        '',
+        'uint inputBase() {',
+        '  uint slot = groupID.z;',
+        '  if (perExpertInput) {',
+        '    slot = (slot * countActive) + groupID.y;',
+        '  }',
+        '  return (slot * inputStride) / 4u;',
+        '}',
+        '',
+        'uint weightWord(uint index) {',
+        '  return weights[index];',
+        '}',
+        '',
+        'kernel(128) void main() {',
+        '  uint slot = (groupID.z * countActive) + groupID.y;',
+        '  uint expert = uint(selected[slot * 2u]);',
+        '  uint row = groupID.x;',
+        '  float sum = packedRowSum((expert * rows) + row);',
+        '  if (localIndex == 0u) {',
+        '    target[(slot * rows) + row] = sum;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/qwenexpertmix.gusl
+const PasLLMKernelQwenexpertmixLines:array[0..38] of TPasLLMUTF8String=
+       (
+        '// Combine routed and shared expert outputs in the target row.',
+        'buffer readonly float inputs[];',
+        'buffer readonly float gate[];',
+        'buffer readonly float routed[];',
+        'buffer readonly float selected[];',
+        'buffer readonly float common[];',
+        'buffer writeonly float outputValues[];',
+        'push uint width;',
+        'push uint countActive;',
+        'shared float partials[128];',
+        '',
+        'kernel(128) void main() {',
+        '  uint position = groupID.y;',
+        '  uint base = position * width;',
+        '  float sum = 0.0;',
+        '  for (uint index = localIndex; index < width; index += 128u) {',
+        '    sum += inputs[base + index] * gate[index];',
+        '  }',
+        '',
+        '  // The shared branch has an independent sigmoid gate for each token.',
+        '  partials[localIndex] = sum;',
+        '  barrier();',
+        '  for (uint stride = 64u; stride > 0u; stride >>= 1u) {',
+        '    if (localIndex < stride) {',
+        '      partials[localIndex] += partials[localIndex + stride];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '',
+        '  uint channel = globalID.x;',
+        '  if (channel < width) {',
+        '    sum = 0.0;',
+        '    for (uint rank = 0u; rank < countActive; rank++) {',
+        '      uint slot = (position * countActive) + rank;',
+        '      sum += selected[(slot * 2u) + 1u] * routed[(slot * width) + channel];',
+        '    }',
+        '    outputValues[base + channel] = sum + (common[base + channel] / (1.0 + exp(-partials[0])));',
+        '  }',
+        '}'
+       );
+
 // src/kernels/qwenmix.gusl
 const PasLLMKernelQwenmixLines:array[0..31] of TPasLLMUTF8String=
        (
@@ -4326,6 +4427,55 @@ const PasLLMKernelQwenmixLines:array[0..31] of TPasLLMUTF8String=
         '  } else if ((index - width) < gates) {',
         '    float value = down[rank + (index - width)] / float(streams);',
         '    target[index] = 2.0 / (1.0 + exp(-value));',
+        '  }',
+        '}'
+       );
+
+// src/kernels/qwenstream.gusl
+const PasLLMKernelQwenstreamLines:array[0..43] of TPasLLMUTF8String=
+       (
+        '// Carry each residual stream into the next branch and normalize it for its mixer.',
+        'buffer readonly float previous[];',
+        'buffer readonly float branch[];',
+        'buffer readonly float weights[];',
+        'buffer float residual[];',
+        'buffer writeonly float normal[];',
+        'push uint width;',
+        'push uint weightCount;',
+        'push uint hasBranch;',
+        'push float epsilon;',
+        'shared float partials[128];',
+        '',
+        'kernel(128) void main() {',
+        '  uint base = groupID.x * width;',
+        '  float gate = 0.0;',
+        '  if (hasBranch != 0u) {',
+        '    gate = branch[width + groupID.x];',
+        '  }',
+        '',
+        '  // Store the new residual and reduce its squared norm within this stream.',
+        '  float sum = 0.0;',
+        '  for (uint column = localIndex; column < width; column += 128u) {',
+        '    float value = previous[base + column];',
+        '    if (hasBranch != 0u) {',
+        '      value += gate * branch[column];',
+        '    }',
+        '    residual[base + column] = value;',
+        '    sum += value * value;',
+        '  }',
+        '  partials[localIndex] = sum;',
+        '  barrier();',
+        '  for (uint stride = 64u; stride > 0u; stride >>= 1u) {',
+        '    if (localIndex < stride) {',
+        '      partials[localIndex] += partials[localIndex + stride];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '',
+        '  // The checkpoint may provide one norm weight per channel or one per stream and channel.',
+        '  float scale = 1.0 / sqrt((partials[0] / float(width)) + epsilon);',
+        '  for (uint column = localIndex; column < width; column += 128u) {',
+        '    normal[base + column] = (residual[base + column] * scale) * weights[(base + column) % weightCount];',
         '  }',
         '}'
        );
@@ -4895,27 +5045,36 @@ begin
    result:='qwendeltagate';
   end;
   51:begin
-   result:='qwenmix';
+   result:='qwenexpertbank';
   end;
   52:begin
-   result:='rmsnorm';
+   result:='qwenexpertmix';
   end;
   53:begin
-   result:='rope';
+   result:='qwenmix';
   end;
   54:begin
-   result:='rotatesinks';
+   result:='qwenstream';
   end;
   55:begin
-   result:='unary';
+   result:='rmsnorm';
   end;
   56:begin
-   result:='vaeconv';
+   result:='rope';
   end;
   57:begin
-   result:='vaepack';
+   result:='rotatesinks';
   end;
   58:begin
+   result:='unary';
+  end;
+  59:begin
+   result:='vaeconv';
+  end;
+  60:begin
+   result:='vaepack';
+  end;
+  61:begin
    result:='vaepoint';
   end;
   else begin
@@ -5029,8 +5188,14 @@ begin
   aSource:=JoinLines(PasLLMKernelQwendeltaLines);
  end else if aName='qwendeltagate' then begin
   aSource:=JoinLines(PasLLMKernelQwendeltagateLines);
+ end else if aName='qwenexpertbank' then begin
+  aSource:=JoinLines(PasLLMKernelQwenexpertbankLines);
+ end else if aName='qwenexpertmix' then begin
+  aSource:=JoinLines(PasLLMKernelQwenexpertmixLines);
  end else if aName='qwenmix' then begin
   aSource:=JoinLines(PasLLMKernelQwenmixLines);
+ end else if aName='qwenstream' then begin
+  aSource:=JoinLines(PasLLMKernelQwenstreamLines);
  end else if aName='rmsnorm' then begin
   aSource:=JoinLines(PasLLMKernelRmsnormLines);
  end else if aName='rope' then begin
