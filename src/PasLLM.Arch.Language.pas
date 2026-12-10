@@ -1139,6 +1139,7 @@ end;
 function TPasLLMLanguageWeights.Scratch(const aContext:TPasLLMGPUContext;const aSlot,aFloats:TPasLLMInt32;
                                         const aOptional:boolean):TPasLLMGPUBuffer;
 var Bytes:TPasLLMSizeInt;
+    Replacement:TPasLLMGPUBuffer;
 begin
 
  if (aSlot<0) or (aSlot>high(fScratch)) then begin
@@ -1149,10 +1150,21 @@ begin
  // A growing attention workspace can fall back to the host when device memory is exhausted.
  if aOptional then begin
   if (not assigned(fScratch[aSlot])) or (fScratch[aSlot].Size<TPasLLMSizeUInt(Bytes)) then begin
-   FreeAndNil(fScratch[aSlot]);
-   if aContext.CanCacheDeviceBuffer(Bytes) then begin
-    fScratch[aSlot]:=aContext.TryAllocateDeviceBuffer(Bytes);
+
+   // Keep the smaller workspace available for subsequent single-token projections.
+   if not aContext.CanCacheDeviceBuffer(Bytes) then begin
+    result:=nil;
+    exit;
    end;
+   Replacement:=aContext.TryAllocateDeviceBuffer(Bytes);
+   if not assigned(Replacement) then begin
+    result:=nil;
+    exit;
+   end;
+
+   FreeAndNil(fScratch[aSlot]);
+   fScratch[aSlot]:=Replacement;
+
   end;
  end else begin
   EnsureBuffer(aContext,fScratch[aSlot],Bytes,TPasLLMGPUBufferUsage.DeviceLocal);
