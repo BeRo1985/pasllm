@@ -129,6 +129,8 @@ begin
  writeln('                      YuE2 maximum, 1..360 seconds (default: generate until music end, up to 360 s)');
  writeln('                      HeartMuLa and MuLaCover stop at song end, up to 120 and 300 s by default');
  writeln('                      HeartCodec uses 10 diffusion steps by default; override with --steps=N');
+ writeln('  --minimum-duration=N  YuE2 music does not end before N seconds, 1..360 and at most --duration');
+ writeln('                      (default: the model''s own 8 s); equal to --duration, the song lasts exactly that long');
  writeln('  --seed=N            Repeatable noise seed (default generated at startup)');
  writeln('  --backend=cpu|vulkan  Inference backend (PASLLM_BACKEND or cpu)');
  writeln('  --lyrics=TEXT       Lyrics, including optional section tags (default instrumental)');
@@ -300,6 +302,13 @@ begin
 
    if ((not TryStrToInt(Value,result.Request.Seconds)) or (result.Request.Seconds<1)) or (result.Request.Seconds>600) then begin
     raise EArgumentException.Create('Expected --duration=1..600 seconds');
+   end;
+  end else if Name='minimum-duration' then begin
+   HasTiming:=true;
+
+   if ((not TryStrToInt(Value,result.Request.MinimumSeconds)) or (result.Request.MinimumSeconds<1)) or
+      (result.Request.MinimumSeconds>360) then begin
+    raise EArgumentException.Create('Expected --minimum-duration=1..360 seconds');
    end;
   end else if Name='seed' then begin
    if (Value[1]='-') or (not TryStrToUInt64(Value,result.Request.Seed)) then begin

@@ -110,9 +110,11 @@ type TPasLLMYuE2KV=record
        destructor Destroy; override;
        function Autoregressive(const aIDs:TPasLLMInt32DynamicArray;var aCache:TPasLLMYuE2Cache;
                                const aNeedLogits:boolean=true):TPasLLMFloatDynamicArray;
+       // A minimum keeps the music end out of the draw until that many music tokens are drawn; the score stage takes
+       // none.
        function GenerateTokens(const aPrefix,aNegative:TPasLLMInt32DynamicArray;const aABC:boolean;
                                const aLimit:TPasLLMInt32;const aSeed:TPasLLMUInt64;
-                               const aProgress:TPasLLMYuE2Progress=nil):TPasLLMInt32DynamicArray;
+                               const aProgress:TPasLLMYuE2Progress=nil;const aMinimum:TPasLLMInt32=0):TPasLLMInt32DynamicArray;
        function Synthesize(const aPrefix,aCodes:TPasLLMInt32DynamicArray;const aNoise:TPasLLMFloatDynamicArray;
                            const aSteps:TPasLLMInt32;const aProgress:TPasLLMYuE2Progress=nil):TPasLLMFloatDynamicArray;
      end;
@@ -1016,10 +1018,11 @@ begin
 
 end;
 
-// Generate score and music tokens until an end token or the configured limit.
+// Generate score and music tokens until an end token or the configured limit; the music stage draws its end token
+// neither before its own minimum nor before the requested one.
 function TPasLLMYuE2.GenerateTokens(const aPrefix,aNegative:TPasLLMInt32DynamicArray;const aABC:boolean;
                                     const aLimit:TPasLLMInt32;const aSeed:TPasLLMUInt64;
-                                    const aProgress:TPasLLMYuE2Progress):TPasLLMInt32DynamicArray;
+                                    const aProgress:TPasLLMYuE2Progress;const aMinimum:TPasLLMInt32):TPasLLMInt32DynamicArray;
 var PositiveCache,NegativeCache:TPasLLMYuE2Cache;
     Positive,Negative:TPasLLMFloatDynamicArray;
     Generator:TPasLLMYuE2Random;
@@ -1032,6 +1035,11 @@ begin
  if ((((aLimit<1) or (aLimit>=YuE2Context)) or (length(aPrefix)=0)) or
     (max(length(aPrefix),length(aNegative))>(YuE2Context-aLimit))) or (aABC and (length(aNegative)>0)) then begin
   raise EArgumentException.Create('Invalid YuE2 token budget or prompt length');
+ end;
+
+ // Only the music stage holds back its end token for a requested length.
+ if (aMinimum<0) or (aABC and (aMinimum>0)) then begin
+  raise EArgumentException.Create('Expected a nonnegative minimum of YuE2 music tokens');
  end;
 
  Options.Keep:=1;
@@ -1056,6 +1064,13 @@ begin
   Options.Penalty:=1.2;
   Options.TopP:=0.95;
   Options.Temperature:=1.0;
+ end;
+
+ // A longer requested minimum keeps the end token out of the candidates for as many draws. The sampler masks it after
+ // guidance on the host for every backend and still draws its random words for every vocabulary slot, so a minimum
+ // the stage already has changes no draw.
+ if Options.Minimum<aMinimum then begin
+  Options.Minimum:=aMinimum;
  end;
 
  // Each stage starts an independent random stream. Only direct generation uses guidance.

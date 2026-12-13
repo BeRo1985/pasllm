@@ -234,6 +234,8 @@ The XL models use APG guidance with scale 7. Empty lyrics produce an instrumenta
 
 - `--duration=N` limits the length to N seconds (25 tokens per second). At the end the CLI reports whether the model
   ended the song itself or the limit was reached.
+- `--minimum-duration=N` holds back the music end token until N seconds (1–360, at most `--duration`). With the same
+  value as `--duration` the song lasts exactly that long. Without it the model may end the song after 8 s.
 - `--steps` sets the midpoint steps of the acoustic synthesis (default 32, 1–200).
 - To decode saved YuE2 latents (NumPy `float32`, shape `[frames,64]`), only `YuE2-Vae` is needed:
   `./bin/pasllmmusic --model=yue2 --backend=vulkan --latents=latent.npy --output=render.wav`
@@ -302,13 +304,17 @@ end;
   order. Rests, ties across barlines and exact fractional note lengths are serialized automatically. Set `PickupTicks`
   for a short first bar and `LengthTicks` for trailing rests. A zero length ends the score at the last note.
   The structured adapter accepts an optional major/minor key and a single integer quarter-note tempo at tick zero.
+  It writes the layout of the release's own scores: both voices, named, in blocks of up to four bars with the vocal
+  block first, harmony in the vocal voice and whole bars of rest as `Z`.
   Score time describes the composition. The recorded performance can deviate from those positions.
 - **Score selection.** With the default plan, a structured score selects melody or full according to the presence
   of chords. Alternatively assign UTF-8 ABC directly to `Request.ABC`. Supplied ABC defaults to full.
   For model-generated ABC set `Plan` to `Melody` or `Full` and leave both score inputs empty.
 - **Capabilities.** Use `PasLLMMusicFeatures(Model)` before enabling controls. ACE-Step supports lyrics and
   a target duration. YuE2 also advertises natural song end, melody, chords and ABC. Its explicit duration
-  sets an upper bound. The current rendering API rejects structured tempo changes and scores for ACE-Step.
+  sets an upper bound. YuE2 also advertises `MinimumDuration`: `MinimumSeconds` keeps the music end token out of
+  the draw until that many seconds, at most `Seconds`, so that `MinimumSeconds:=Seconds` gives a song of exactly
+  `Seconds`. The current rendering API rejects structured tempo changes and scores for ACE-Step.
 - **Progress and cancellation.** `OnProgress(Stage,Completed,Total,Message)` and `IsCancelled()` run synchronously
   on the calling thread. A zero total denotes a stage notification. A worker can read a host-owned atomic stop flag
   in `IsCancelled`. Cancellation raises `EPasLLMMusicCancelled` at a checkpoint between stages, tokens, solver
@@ -325,6 +331,7 @@ end;
 | `--checkpoints=DIR` | ACE-Step `checkpoints`, or the parent directory of `YuE2-3B/` and `YuE2-Vae/` |
 | `--backend=cpu\|vulkan` | Compute backend; default from `PASLLM_BACKEND`, otherwise `cpu` |
 | `--duration=N` | ACE-Step takes a length of 1–600 s. YuE2 takes a maximum length of 1–360 s. Stable Audio 3 Small Music Base takes an exact length of 1–120 s. |
+| `--minimum-duration=N` | YuE2 only: no music end before N seconds, 1–360 and at most `--duration` |
 | `--cfg-scale=N` | Guidance scale for HeartMuLa, MuLaCover and Stable Audio 3 Small Music Base |
 | `--steps=N` | Diffusion or midpoint steps, see above |
 | `--seed=N` | Repeatable randomness; if omitted, generated at startup and printed on stderr |

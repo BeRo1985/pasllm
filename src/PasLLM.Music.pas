@@ -84,9 +84,10 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
      TPasLLMMusicSeam=(Balanced,Conservative,Aggressive);
      // Names of instrument tracks, those of PasLLMMusicTrackNames.
      TPasLLMMusicTracks=array of TPasLLMUTF8String;
-     // The tasks on a source song come behind the older features so that their values stay as they were.
+     // The tasks on a source song come behind the older features so that their values stay as they were, and the
+     // minimum length of a song with an automatic end behind them.
      TPasLLMMusicFeature=(Lyrics,Duration,AutomaticEnd,Melody,Chords,ABC,TempoChanges,AudioInpainting,Drums,GuidanceScale,
-                          Repaint,Cover,Lego,Extract,Complete);
+                          Repaint,Cover,Lego,Extract,Complete,MinimumDuration);
      TPasLLMMusicFeatures=set of TPasLLMMusicFeature;
      TPasLLMMusicStage=(Preparation,Duration,Conditioning,Score,Tokens,Diffusion,Decoding,AudioFrames,LoadingWeights,Prompt);
 
@@ -152,6 +153,10 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
       // The instrument of Lego and Extract, the instruments of Complete, from PasLLMMusicTrackNames; none for the
       // instructions of the model without a track.
       Tracks:TPasLLMMusicTracks;
+      // The shortest YuE2 song in whole seconds, at most Seconds where that is given: the model does not end its music
+      // before it. Zero keeps the model's own minimum of eight seconds; equal to Seconds, the song lasts exactly
+      // Seconds.
+      MinimumSeconds:TPasLLMInt32;
      end;
 
      // A token or a line of the lyrics with the times in seconds where it begins and ends in the song.
@@ -305,7 +310,8 @@ begin
  end;
 
  if aModel=TPasLLMMusicModel.YuE2 then begin
-  result:=result+[TPasLLMMusicFeature.AutomaticEnd,TPasLLMMusicFeature.Melody,TPasLLMMusicFeature.Chords,TPasLLMMusicFeature.ABC];
+  result:=result+[TPasLLMMusicFeature.AutomaticEnd,TPasLLMMusicFeature.Melody,TPasLLMMusicFeature.Chords,TPasLLMMusicFeature.ABC,
+                  TPasLLMMusicFeature.MinimumDuration];
  end else if aModel=TPasLLMMusicModel.MuLaCover then begin
   result:=result+[TPasLLMMusicFeature.AutomaticEnd,TPasLLMMusicFeature.Melody,TPasLLMMusicFeature.Chords,
                   TPasLLMMusicFeature.Drums,TPasLLMMusicFeature.GuidanceScale];
@@ -694,6 +700,10 @@ begin
   raise EArgumentException.Create('This music model does not accept a guidance scale');
  end;
 
+ if (aRequest.MinimumSeconds<>0) and (not (TPasLLMMusicFeature.MinimumDuration in PasLLMMusicFeatures(aRequest.Model))) then begin
+  raise EArgumentException.Create('This music model does not accept a minimum duration');
+ end;
+
  // Key, meter, timbre reference, style adapter and the planning language model belong to ACE-Step alone.
  if aRequest.Model in ACEStepModels then begin
 
@@ -852,6 +862,12 @@ begin
   raise EArgumentException.Create('Invalid YuE2 duration or seed');
  end;
 
+ // The minimum lies within the longest song and within a requested duration.
+ if ((aRequest.MinimumSeconds<0) or (aRequest.MinimumSeconds>360)) or
+    ((aRequest.Seconds>0) and (aRequest.MinimumSeconds>aRequest.Seconds)) then begin
+  raise EArgumentException.Create('Expected a YuE2 minimum duration of 0..360 seconds and at most the duration');
+ end;
+
  if HasScore then begin
   if aRequest.ABC<>'' then begin
    raise EArgumentException.Create('Choose either a structured score or ABC text');
@@ -958,7 +974,8 @@ begin
    Budget:=aOptions.Seconds*25;
   end;
 
-  Codes:=Model.GenerateTokens(Prefix,Negative,false,Budget,aOptions.Seed,aProgress.Completed);
+  // A requested minimum length holds back the music end; the score above was generated without it.
+  Codes:=Model.GenerateTokens(Prefix,Negative,false,Budget,aOptions.Seed,aProgress.Completed,aOptions.MinimumSeconds*25);
 
   if length(Codes)<Budget then begin
    aProgress.Notify(TPasLLMMusicStage.Tokens,Format('YuE2 music end after %d tokens',[length(Codes)]));
