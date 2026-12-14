@@ -110,7 +110,6 @@ const PackedVectorTypes=[TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q5_K,TPasLLMGGMLTy
 type TFileWeights=class(TPasLLMLanguageWeights)
       private
        fFile:TPasLLMLanguageFile;
-       function Layout(const aName:string):TPasLLMGGUFLayout;
        function FindHF(const aName:string):TPasLLMSafeTensorsTensor;
        function HF(const aName:string):TPasLLMSafeTensorsTensor;
        function SplitExperts(const aName:string;out aPrefix:string;out aGate:boolean;out aShape:TPasLLMSafeTensorsShape):boolean;
@@ -118,6 +117,7 @@ type TFileWeights=class(TPasLLMLanguageWeights)
        function ReadExperts(const aPrefix:string;const aGate:boolean;const aShape:TPasLLMSafeTensorsShape;
                             const aFirst,aCount:Int64):TPasLLMFloatDynamicArray;
       protected
+       function Layout(const aName:string):TPasLLMGGUFLayout; override;
        function PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor; override;
        function MappedBF16(const aName:string):pointer; override;
       public
@@ -671,7 +671,8 @@ begin
  Width:=length(aInput);
  if (not assigned(Matrix.Tensor)) or (length(Matrix.Dims)<>(2+ord(aExpert>=0))) or
     (Matrix.Transform<>TPasLLMGGUFTransform.Identity) or
-    (not (Matrix.Tensor.GGMLType in PackedVectorTypes)) then begin
+    ((not (Matrix.Tensor.GGMLType in PackedVectorTypes)) and
+     ((Matrix.Tensor.GGMLType<>TPasLLMGGMLType.MXFP4) or assigned(DeviceForLayer(aName)))) then begin
   exit;
  end;
 

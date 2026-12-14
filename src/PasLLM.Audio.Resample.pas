@@ -151,7 +151,7 @@ end;
 // source sample at the floor position plus k-(aTaps/2-1), at the distance k-(aTaps/2-1)-p/aDivisor from the output
 // position.
 function BuildKernels(const aPhases,aDivisor:TPasLLMInt64;const aTaps:TPasLLMInt32;const aCutOff:TPasLLMDouble):TPasLLMAudioResampleKernels;
-var Phase:TPasLLMInt64;
+var Phase:TPasLLMSizeInt;
     Tap,HalfTaps:TPasLLMInt32;
     Beta,BesselBeta,Distance,Window,Sinc,Argument:TPasLLMDouble;
 begin
@@ -182,7 +182,8 @@ end;
 // The sum of the aTaps taps of a kernel over the samples of a channel around aPosition, zero outside the channel.
 function Convolve(const aChannel:PPasLLMFloatArray;const aFrames,aPosition:TPasLLMInt64;const aKernel:PPasLLMAudioResampleKernel;
                   const aTaps:TPasLLMInt32):TPasLLMDouble;
-var First,Tap,FromTap,ToTap:TPasLLMInt64;
+var First,FromTap,ToTap:TPasLLMInt64;
+    Tap:TPasLLMSizeInt;
 begin
  result:=0.0;
  First:=aPosition-((aTaps div 2)-1);
@@ -195,7 +196,8 @@ end;
 
 function PasLLMAudioResample(const aAudio:TPasLLMAudioSamples;const aSampleRate:TPasLLMInt32):TPasLLMAudioSamples;
 var Kernels:TPasLLMAudioResampleKernels;
-    Divisor,SourceStep,TargetStep,Phases,Frame,Product,Position,Remainder,Row:TPasLLMInt64;
+    Divisor,SourceStep,TargetStep,Phases,Product,Position,Remainder,Row:TPasLLMInt64;
+    Frame:TPasLLMSizeInt;
     Channel,Taps:TPasLLMInt32;
     CutOff,Fraction,Weight:TPasLLMDouble;
     Exact:boolean;
@@ -219,7 +221,11 @@ begin
  Divisor:=GreatestCommonDivisor(aAudio.SampleRate,aSampleRate);
  SourceStep:=aAudio.SampleRate div Divisor;
  TargetStep:=aSampleRate div Divisor;
- result.Frames:=((TPasLLMInt64(aAudio.Frames)*aSampleRate)+(aAudio.SampleRate div 2)) div aAudio.SampleRate;
+ Product:=((TPasLLMInt64(aAudio.Frames)*aSampleRate)+(aAudio.SampleRate div 2)) div aAudio.SampleRate;
+ if Product>(high(TPasLLMSizeInt) div (result.Channels*SizeOf(TPasLLMFloat))) then begin
+  raise EPasLLMAudio.Create('Resampled audio exceeds the addressable size');
+ end;
+ result.Frames:=Product;
  result.Samples:=nil;
  SetLength(result.Samples,result.Frames*result.Channels);
  if (result.Frames=0) or (aAudio.Frames=0) then begin
@@ -285,7 +291,7 @@ const RemixSide=0.70710678118654752;
 
 function PasLLMAudioRemix(const aAudio:TPasLLMAudioSamples;const aChannels:TPasLLMInt32):TPasLLMAudioSamples;
 var Channel,Target,Count,Side:TPasLLMInt32;
-    Frame:TPasLLMInt64;
+    Frame:TPasLLMSizeInt;
     Counts:TPasLLMInt32DynamicArray;
     Sum,Total:TPasLLMDouble;
 begin

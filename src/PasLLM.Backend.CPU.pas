@@ -74,6 +74,12 @@ uses SysUtils,
      PasLLM.Graph,
      PasLLM.Backend;
 
+type TPasLLMTransform=(ShiftedExp,Sigmoid,SoftCap);
+
+// ShiftedExp expects the maximum of the input range. SoftCap expects a positive limit.
+procedure PasLLMTransform(const aValues:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;
+                          const aMode:TPasLLMTransform;const aParameter:TPasLLMFloat);
+
 type // State shared by the parallel loops of one node
      TPasLLMBackendCPUJob=record
       Tensor:TPasLLMGraphTensor; // Node being computed
@@ -808,6 +814,148 @@ begin
 {$ifend}
 end;
 
+{$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+// Eight nonpositive exponential arguments reduced by a split ln(2). The reduced interval is [-ln(2)/2,ln(2)/2].
+procedure TransformAVX2(const aValues:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;
+                        const aMode:TPasLLMInt32;const aParameter:TPasLLMFloat);
+                        assembler; {$ifdef fpc}nostackframe; ms_abi_default;{$endif}
+const Sign:TPasLLMUInt32=$80000000;
+      Bias:TPasLLMUInt32=127;
+      Minimum:TPasLLMFloat=-87.33654475;
+      Log2E:TPasLLMFloat=1.4426950408889634;
+      HighLog:TPasLLMFloat=0.693359375;
+      LowLog:TPasLLMFloat=-0.00021219444005469058;
+      C7:TPasLLMFloat=0.0001984126984126984;
+      C6:TPasLLMFloat=0.001388888888888889;
+      C5:TPasLLMFloat=0.008333333333333333;
+      C4:TPasLLMFloat=0.04166666666666667;
+      C3:TPasLLMFloat=0.16666666666666667;
+      Half:TPasLLMFloat=0.5;
+      One:TPasLLMFloat=1.0;
+asm
+ {$ifndef fpc}
+ .noframe
+ {$endif}
+ vbroadcastss ymm3,xmm3
+@Next:
+ vmovups ymm0,[rcx]
+ test r8d,r8d
+ jnz @Magnitude
+ vsubps ymm0,ymm0,ymm3
+ jmp @Reduce
+@Magnitude:
+ cmp r8d,2
+ jne @Negative
+ vdivps ymm0,ymm0,ymm3
+ vaddps ymm0,ymm0,ymm0
+@Negative:
+ vpbroadcastd ymm1,dword ptr [rip+Sign]
+ vorps ymm0,ymm0,ymm1
+
+@Reduce:
+ vbroadcastss ymm1,dword ptr [rip+Minimum]
+ vcmpps ymm5,ymm0,ymm1,1
+ vmaxps ymm0,ymm1,ymm0
+ vbroadcastss ymm1,dword ptr [rip+Log2E]
+ vmulps ymm1,ymm1,ymm0
+ vroundps ymm1,ymm1,0
+ vbroadcastss ymm2,dword ptr [rip+HighLog]
+ vfnmadd231ps ymm0,ymm1,ymm2
+ vbroadcastss ymm2,dword ptr [rip+LowLog]
+ vfnmadd231ps ymm0,ymm1,ymm2
+ vcvtps2dq ymm1,ymm1
+ vpbroadcastd ymm2,dword ptr [rip+Bias]
+ vpaddd ymm1,ymm1,ymm2
+ vpslld ymm1,ymm1,23
+
+ // The degree-seven polynomial approximates exp(r) before restoring the binary exponent.
+ vbroadcastss ymm2,dword ptr [rip+C7]
+ vbroadcastss ymm4,dword ptr [rip+C6]
+ vfmadd213ps ymm2,ymm0,ymm4
+ vbroadcastss ymm4,dword ptr [rip+C5]
+ vfmadd213ps ymm2,ymm0,ymm4
+ vbroadcastss ymm4,dword ptr [rip+C4]
+ vfmadd213ps ymm2,ymm0,ymm4
+ vbroadcastss ymm4,dword ptr [rip+C3]
+ vfmadd213ps ymm2,ymm0,ymm4
+ vbroadcastss ymm4,dword ptr [rip+Half]
+ vfmadd213ps ymm2,ymm0,ymm4
+ vbroadcastss ymm4,dword ptr [rip+One]
+ vfmadd213ps ymm2,ymm0,ymm4
+ vfmadd213ps ymm2,ymm0,ymm4
+ vmulps ymm2,ymm2,ymm1
+ vandnps ymm2,ymm5,ymm2
+ test r8d,r8d
+ jz @Store
+
+ // Sigmoid and tanh use the sign of the original input, so no positive exponential can overflow.
+ vaddps ymm0,ymm4,ymm2
+ vmovups ymm5,[rcx]
+ cmp r8d,2
+ je @Tanh
+ vblendvps ymm2,ymm4,ymm2,ymm5
+ vdivps ymm2,ymm2,ymm0
+ jmp @Store
+@Tanh:
+ vsubps ymm2,ymm4,ymm2
+ vdivps ymm2,ymm2,ymm0
+ vpbroadcastd ymm1,dword ptr [rip+Sign]
+ vandps ymm1,ymm1,ymm5
+ vxorps ymm2,ymm2,ymm1
+ vmulps ymm2,ymm2,ymm3
+@Store:
+ vmovups [rcx],ymm2
+ add rcx,32
+ sub rdx,8
+ jnz @Next
+ vzeroupper
+end;
+{$ifend}
+
+// The scalar tail also serves targets without a vector implementation.
+procedure PasLLMTransform(const aValues:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;
+                          const aMode:TPasLLMTransform;const aParameter:TPasLLMFloat);
+{$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+const Features=PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask;
+{$ifend}
+var Index,First:TPasLLMSizeInt;
+    Value:PPasLLMFloat;
+    Factor:TPasLLMFloat;
+begin
+
+ // Complete vectors only. An unaligned tail never reads past the input.
+ First:=0;
+ {$if defined(cpuamd64) and (defined(fpc) or defined(Windows))}
+ if (aCount>=8) and ((PasLLMCPUFeatures and Features)=Features) then begin
+  First:=aCount and (not 7);
+  TransformAVX2(aValues,First,ord(aMode),aParameter);
+ end;
+ {$ifend}
+
+ for Index:=First to aCount-1 do begin
+  Value:=@aValues^[Index];
+  case aMode of
+   TPasLLMTransform.ShiftedExp:begin
+    Value^:=exp(Value^-aParameter);
+   end;
+   TPasLLMTransform.Sigmoid:begin
+    Factor:=exp(-abs(Value^));
+    if Value^<0.0 then begin
+     Value^:=Factor/(1.0+Factor);
+    end else begin
+     Value^:=1.0/(1.0+Factor);
+    end;
+   end;
+   TPasLLMTransform.SoftCap:begin
+    Value^:=aParameter*tanh(Value^/aParameter);
+   end;
+   else begin
+   end;
+  end;
+ end;
+
+end;
+
 {$if defined(cpuamd64)}
 type TPasLLMVocabularyExponentials=record
       Values:PPasLLMFloatArray;
@@ -815,85 +963,46 @@ type TPasLLMVocabularyExponentials=record
      end;
      PPasLLMVocabularyExponentials=^TPasLLMVocabularyExponentials;
 
+// Workers start and end on whole vectors, so changing the pool does not change the scalar tail.
 procedure ExponentiateVocabularyRange(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
                                       const aFromIndex,aToIndex:TPasMPNativeInt);
-var Values:PPasLLMFloat;
-    Maximum:TPasLLMFloat;
-    Index:TPasMPNativeInt;
+var Job:PPasLLMVocabularyExponentials;
 begin
-
- Values:=@PPasLLMVocabularyExponentials(aData)^.Values^[aFromIndex];
- Maximum:=PPasLLMVocabularyExponentials(aData)^.Maximum;
- for Index:=aFromIndex to aToIndex do begin
-  Values^:=AMD64Exp(Values^-Maximum);
-  inc(Values);
- end;
-
+ Job:=aData;
+ PasLLMTransform(@Job^.Values^[aFromIndex*8],(aToIndex-aFromIndex+1)*8,TPasLLMTransform.ShiftedExp,Job^.Maximum);
 end;
 {$ifend}
 
-// Evaluate the independent exponentials of a large vocabulary in parallel and keep the sampler's FP32 sum in token order.
 procedure VocabularySoftMax(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aPool:TPasMP);
-{$if defined(cpuamd64)}
-var Job:TPasLLMVocabularyExponentials;
-    Index,Granularity:TPasLLMSizeInt;
-    Sum,Reciprocal:TPasLLMFloat;
-{$ifend}
 begin
-
-{$if defined(cpuamd64)}
- if (aSize>=65536) and assigned(aPool) and (aPool.CountJobWorkerThreads>1) and
-    ((PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0) then begin
-
-  Job.Values:=aX;
-  Job.Maximum:=aX^[0];
-  for Index:=1 to aSize-1 do begin
-   if Job.Maximum<aX^[Index] then begin
-    Job.Maximum:=aX^[Index];
-   end;
-  end;
-  Granularity:=max(8192,1+((aSize-1) div min(16,aPool.CountJobWorkerThreads)));
-  aPool.Invoke(aPool.ParallelFor(@Job,0,aSize-1,ExponentiateVocabularyRange,Granularity,PasMPDefaultDepth,nil,0,0,0,false));
-
-  // Match the AVX2 kernel's scalar accumulation and its multiply by the rounded reciprocal.
-  Sum:=0.0;
-  for Index:=0 to aSize-1 do begin
-   Sum:=Sum+aX^[Index];
-  end;
-  Reciprocal:=1.0/Sum;
-  for Index:=0 to aSize-1 do begin
-   aX^[Index]:=aX^[Index]*Reciprocal;
-  end;
-  exit;
-
- end;
-{$ifend}
-
- SoftMax(aX,aSize);
-
+ VocabularySoftMaxWithTemperature(aX,aSize,1.0,aPool);
 end;
 
-// On the parallel path of VocabularySoftMax the division by the temperature, the maximum and the scaling run in vector
-// instructions and the sum in scalar ones: each quotient and product is rounded as on its own, the maximum does not
-// depend on the order and the sum keeps the token order, so every value is the same. Elsewhere the plain division
-// comes before VocabularySoftMax.
+// The sum stays in token order, including for large vocabularies split between workers.
 procedure VocabularySoftMaxWithTemperature(const aX:PPasLLMFloatArray;const aSize:TPasLLMSizeInt;const aTemperature:TPasLLMFloat;const aPool:TPasMP);
 var Index:TPasLLMSizeInt;
 {$if defined(cpuamd64)}
     Job:TPasLLMVocabularyExponentials;
-    Granularity:TPasLLMSizeInt;
+    Blocks,Granularity:TPasLLMSizeInt;
     Sum,Reciprocal:TPasLLMFloat;
 {$ifend}
 begin
 
 {$if defined(cpuamd64)}
- if (aSize>=65536) and assigned(aPool) and (aPool.CountJobWorkerThreads>1) and
-    ((PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0) then begin
+ if (aSize>=8) and ((PasLLMCPUFeatures and PasLLMCPUFeatures_X86_AVX2_Mask)<>0) then begin
 
   Job.Values:=aX;
   Job.Maximum:=AMD64DivideMaximum(aX,aSize,aTemperature);
-  Granularity:=max(8192,1+((aSize-1) div min(16,aPool.CountJobWorkerThreads)));
-  aPool.Invoke(aPool.ParallelFor(@Job,0,aSize-1,ExponentiateVocabularyRange,Granularity,PasMPDefaultDepth,nil,0,0,0,false));
+  if (aSize>=65536) and assigned(aPool) and (aPool.CountJobWorkerThreads>1) then begin
+   Blocks:=aSize div 8;
+   Granularity:=max(1024,1+((Blocks-1) div min(16,aPool.CountJobWorkerThreads)));
+   aPool.Invoke(aPool.ParallelFor(@Job,0,Blocks-1,ExponentiateVocabularyRange,Granularity,PasMPDefaultDepth,nil,0,0,0,false));
+   if (aSize and 7)<>0 then begin
+    PasLLMTransform(@aX^[Blocks*8],aSize and 7,TPasLLMTransform.ShiftedExp,Job.Maximum);
+   end;
+  end else begin
+   PasLLMTransform(aX,aSize,TPasLLMTransform.ShiftedExp,Job.Maximum);
+  end;
   Sum:=AMD64SequentialSum(aX,aSize);
   Reciprocal:=1.0/Sum;
   AMD64ScaleFloats(aX,aSize,Reciprocal);
@@ -902,10 +1011,12 @@ begin
  end;
 {$ifend}
 
- for Index:=0 to aSize-1 do begin
-  aX^[Index]:=aX^[Index]/aTemperature;
+ if aTemperature<>1.0 then begin
+  for Index:=0 to aSize-1 do begin
+   aX^[Index]:=aX^[Index]/aTemperature;
+  end;
  end;
- VocabularySoftMax(aX,aSize,aPool);
+ SoftMax(aX,aSize);
 
 end;
 

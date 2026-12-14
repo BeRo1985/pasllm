@@ -342,9 +342,14 @@ type EPasLLMGGUF=class(Exception);
        property Tensors[const aIndex:TPasLLMInt32]:TPasLLMGGUFTensor read GetTensor; default;
      end;
 
+// Scales indexed by the complete byte stored in each FP4 group.
+function PasLLMScaleE4M3(const aCode:TPasLLMUInt8):TPasLLMFloat; {$ifdef fpc}inline;{$endif}
+function PasLLMScaleE8M0(const aCode:TPasLLMUInt8):TPasLLMFloat; {$ifdef fpc}inline;{$endif}
+
 implementation
 
-uses {$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}BaseUnix,{$ifend}
+uses {$if defined(fpc) and defined(unix)}BaseUnix,{$ifend}
+     {$ifdef Windows}Windows,{$endif}
      {$ifdef cpuamd64}PasLLM.Tensor,{$endif}Math,PasLLM.Loader.GGUF.IQ;
 
 type TPasLLMGGUFSubBlockScales=array[0..15] of TPasLLMFloat;
@@ -1656,7 +1661,47 @@ begin
  end;
 end;
 
+// Both tables are immutable after unit initialization.
+type TPasLLMFP4Scales=array[0..255] of TPasLLMFloat;
+
+var ScalesE4M3,ScalesE8M0:TPasLLMFP4Scales;
+
+// The unsigned E4M3 scale reserves $7f. Subnormal codes have no implicit leading bit.
+procedure InitializeFP4Scales;
+var Code:TPasLLMInt32;
+    Bits:TPasLLMUInt32;
+begin
+ for Code:=0 to 255 do begin
+  if Code=$7f then begin
+   ScalesE4M3[Code]:=0.0;
+  end else if (Code and $78)=0 then begin
+   ScalesE4M3[Code]:=(Code and 7)/512.0;
+  end else begin
+   ScalesE4M3[Code]:=Ldexp(TPasLLMDouble(8+(Code and 7)),((Code shr 3) and 15)-10);
+  end;
+  if Code=0 then begin
+   Bits:=$00400000;
+  end else begin
+   Bits:=TPasLLMUInt32(Code) shl 23;
+  end;
+  Move(Bits,ScalesE8M0[Code],SizeOf(Bits));
+ end;
+end;
+
+// Unsigned group scale of an NVFP4 block.
+function PasLLMScaleE4M3(const aCode:TPasLLMUInt8):TPasLLMFloat;
+begin
+ result:=ScalesE4M3[aCode];
+end;
+
+// Power of two of an MXFP4 block, including the subnormal value at code zero.
+function PasLLMScaleE8M0(const aCode:TPasLLMUInt8):TPasLLMFloat;
+begin
+ result:=ScalesE8M0[aCode];
+end;
+
 // Dequantizes aCount values, a multiple of the block size of the type, from aSource into aDestination
+// The two FP4 encodings differ in the group size and scale representation.
 procedure DequantizeFP4(const aSource:pointer;const aDestination:PPasLLMFloatArray;const aBlocks:TPasLLMSizeInt;const aNV:boolean);
 const Levels:array[0..15] of TPasLLMFloat=(0.0,0.5,1.0,1.5,2.0,3.0,4.0,6.0,0.0,-0.5,-1.0,-1.5,-2.0,-3.0,-4.0,-6.0);
 var Block:PPasLLMUInt8;
@@ -1679,14 +1724,10 @@ begin
   for Group:=0 to Groups-1 do begin
 
    ScaleCode:=PPasLLMUInt8Array(Block)^[Group];
-   if not aNV then begin
-    Scale:=Ldexp(1.0,ScaleCode-127);
-   end else if ScaleCode=$7f then begin
-    Scale:=0.0;
-   end else if (ScaleCode and $78)=0 then begin
-    Scale:=(ScaleCode and 7)/512.0;
+   if aNV then begin
+    Scale:=PasLLMScaleE4M3(ScaleCode);
    end else begin
-    Scale:=Ldexp(TPasLLMDouble(8+(ScaleCode and 7)),((ScaleCode shr 3) and 15)-10);
+    Scale:=PasLLMScaleE8M0(ScaleCode);
    end;
 
    for Lane:=0 to HalfWidth-1 do begin
@@ -2165,9 +2206,14 @@ begin
  end;
  fValues:=nil;
  fKeys.Clear;
- {$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}
+ {$if defined(fpc) and defined(unix)}
  if assigned(fMappedFile) then begin
-  fpmunmap(fMappedFile,fStreamSize);
+  fpmunmap(fMappedFile,TPasLLMSizeInt(fStreamSize));
+  fMappedFile:=nil;
+ end;
+ {$elseif defined(Windows)}
+ if assigned(fMappedFile) then begin
+  Windows.UnmapViewOfFile(fMappedFile);
   fMappedFile:=nil;
  end;
  {$ifend}
@@ -2305,15 +2351,31 @@ begin
 end;
 
 procedure TPasLLMGGUF.LoadFromFile(const aFileName:TPasLLMUTF8String);
+{$ifdef Windows}
+var Mapping:Windows.THandle;
+{$endif}
 begin
  LoadFromStream(TFileStream.Create(String(aFileName),fmOpenRead or fmShareDenyWrite),true);
  fFileName:=aFileName;
 
  // The OS pages packed rows on demand. A stream remains available when mapping is unavailable.
- {$if defined(fpc) and defined(unix) and (sizeof(pointer)=8)}
- fMappedFile:=fpmmap(nil,fStreamSize,PROT_READ,MAP_PRIVATE,TFileStream(fStream).Handle,0);
- if fMappedFile=MAP_FAILED then begin
-  fMappedFile:=nil;
+ {$if defined(fpc) and defined(unix)}
+ if {$if sizeof(pointer)<8}(fStreamSize<=high(TPasLLMSizeInt)) and {$ifend}(fStreamSize>0) then begin
+  fMappedFile:=fpmmap(nil,TPasLLMSizeInt(fStreamSize),PROT_READ,MAP_PRIVATE,TFileStream(fStream).Handle,0);
+  if fMappedFile=MAP_FAILED then begin
+   fMappedFile:=nil;
+  end;
+ end;
+ {$elseif defined(Windows)}
+ if {$if sizeof(pointer)<8}(fStreamSize<=high(TPasLLMSizeInt)) and {$ifend}(fStreamSize>0) then begin
+  Mapping:=Windows.CreateFileMapping(TFileStream(fStream).Handle,nil,PAGE_READONLY,0,0,nil);
+  if Mapping<>0 then begin
+   try
+    fMappedFile:=Windows.MapViewOfFile(Mapping,FILE_MAP_READ,0,0,0);
+   finally
+    Windows.CloseHandle(Mapping);
+   end;
+  end;
  end;
  {$ifend}
 end;
@@ -2442,4 +2504,6 @@ begin
  result:=GetCheckedTensor(aIndex).ReadAsFloats;
 end;
 
+initialization
+ InitializeFP4Scales;
 end.

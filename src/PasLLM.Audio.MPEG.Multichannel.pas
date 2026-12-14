@@ -548,9 +548,9 @@ function TPasLLMAudioMPEGMultichannelLayer12.Decode(const aBase:TPasLLMAudioMPEG
                                                     const aLo,aRo,aNormalizedLo,aNormalizedRo:PPasLLMAudioMPEGSubbandSlots;
                                                     const aAllocation:PPasLLMAudioMPEGLayer12Allocation):boolean;
 var Table,MultilingualTable:TPasLLMAudioMPEGLayer12Table;
-    Start,CRCEnd:TPasLLMSizeInt;
+    Start,CRCEnd,Granule:TPasLLMSizeInt;
     CRC,TransmittedCRC:TPasLLMUInt32;
-    Channels,Channel,Subband,Group,Slot,Granule,Part,Index,Source,Predictor,Coefficient,Delay,Levels,Bits,Granules,
+    Channels,Channel,Subband,Group,Slot,Part,Index,Source,Predictor,Coefficient,Delay,Levels,Bits,Granules,
     Unknowns,Known:TPasLLMInt32;
     TCAllocation,CrosstalkMode:array[0..11] of TPasLLMInt32;
     SecondStereoCrosstalk:array[0..11] of boolean;

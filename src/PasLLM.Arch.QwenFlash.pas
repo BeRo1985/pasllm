@@ -170,7 +170,7 @@ type TPasLLMQwenFlashPLE=record
        procedure CaptureLayer(const aRow,aLayer:TPasLLMInt32);
        procedure RunRows(const aTokens:array of TPasLLMInt32;const aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                          const aEmbedding:TPasLLMFloatDynamicArray;out aRows:TPasLLMFloatDynamicArrayDynamicArray;
-                         const aHeadInput:TPasLLMFloatDynamicArray=nil);
+                         const aHeadInput:TPasLLMFloatDynamicArray=nil;const aPromptResiduals:PPasLLMFloatDynamicArray=nil);
       protected
        procedure InitLayers; virtual;
        function LayerStates(const aLayer:TPasLLMInt32):TPasLLMLanguageStates; override;
@@ -185,6 +185,8 @@ type TPasLLMQwenFlashPLE=record
        procedure Truncate(const aPosition:TPasLLMInt32); override;
        procedure Step(const aToken,aPosition:TPasLLMInt32;const aRoPE:TPasLLMLanguagePosition;
                       const aEmbedding:TPasLLMFloatDynamicArray;out aHidden:TPasLLMFloatDynamicArray); override;
+       procedure StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                           out aRows:TPasLLMFloatDynamicArrayDynamicArray;out aResiduals:TPasLLMFloatDynamicArray);
        function EncodeImage(const aImage:TPasLLMLanguageImage):TPasLLMLanguageImageTokens; override;
        // Every residual stream of the last row of the latest step or block, before the final hyper-connection
        property Residual:TPasLLMFloatDynamicArray read fResidual;
@@ -273,6 +275,7 @@ var Index,KV:TPasLLMInt32;
     Rope:TPasJSONItemObject;
     Base:TPasLLMDouble;
     GateType:string;
+    Layer:PPasLLMQwenFlashLayer;
 begin
 
  inherited Create(aWeights,aConfig);
@@ -378,6 +381,25 @@ begin
  end;
  InitLayers;
 
+ // The hyper-connections and the indexer reuse their scales at every position.
+ for Index:=0 to length(fLayers)-1 do begin
+  Layer:=@fLayers[Index];
+  CacheNorm(Name(Layer^.HF+'attn_hyper_connection.hc_norm.weight',Layer^.GG+'hc_attn_norm.weight'));
+  CacheNorm(Name(Layer^.HF+'mlp_hyper_connection.hc_norm.weight',Layer^.GG+'hc_ffn_norm.weight'));
+  if Layer^.Indexed then begin
+   CacheNorm(Name(Layer^.HF+'self_attn.q_norm.weight',Layer^.GG+'attn_q_norm.weight'));
+   CacheNorm(Name(Layer^.HF+'self_attn.k_norm.weight',Layer^.GG+'attn_k_norm.weight'));
+   CacheNorm(Name(Layer^.HF+'self_attn.indexer.q_layernorm.weight',Layer^.GG+'indexer.q_norm.weight'));
+   CacheNorm(Name(Layer^.HF+'self_attn.indexer.k_layernorm.weight',Layer^.GG+'indexer.k_norm.weight'));
+  end;
+  if Layer^.PLE.Prefix<>'' then begin
+   CacheNorm(Name(Layer^.PLE.Prefix+'norm_key.weight',Layer^.GG+'ple_norm_key.weight'));
+   CacheNorm(Name(Layer^.PLE.Prefix+'norm_query.weight',Layer^.GG+'ple_norm_query.weight'));
+   CacheNorm(Name(Layer^.PLE.Prefix+'norm_conv.weight',Layer^.GG+'ple_norm_conv.weight'));
+  end;
+ end;
+ CacheNorm(Name(fPrefix+'hyper_connection_mixer.hc_norm.weight','output_hc_norm.weight'));
+
 end;
 
 destructor TPasLLMQwenFlashDecoder.Destroy;
@@ -467,7 +489,7 @@ var Weight:TPasLLMFloatDynamicArray;
     Target:PPasLLMFloat;
 begin
 
- Weight:=fWeights.Read(aName);
+ Weight:=ReadNorm(aName);
  if ((length(aData) mod aGroup)<>0) or ((length(Weight)<>aGroup) and (length(Weight)<>(length(aData) div aRows))) then begin
   raise EArgumentException.Create('Incompatible Flash-Next norm '+aName);
  end;
@@ -877,6 +899,7 @@ begin
  end;
  Up:=fWeights.LinearRows(Name(aHF+'input_mix_weight_up.weight',aGG+'up.weight'),Low,fRank);
  RequireSize(Up,length(aInput),'hc.up');
+ fWeights.Activate(pointer(Up),length(Up),TPasLLMActivation.Sigmoid);
 
  // Network branches read a feature-wise weighted mean, and inject their output into each stream separately.
  result:=nil;
@@ -887,7 +910,7 @@ begin
    Target^:=0.0;
    for Stream:=0 to fStreams-1 do begin
     Index:=(((Row*fStreams)+Stream)*fWidth)+Column;
-    Target^:=Target^+(Logistic(Up[Index])*Normal[Index]);
+    Target^:=Target^+(Up[Index]*Normal[Index]);
    end;
    Target^:=Target^/fStreams;
   end;
@@ -1086,9 +1109,8 @@ begin
  end;
 
  // Project the whole block, then append KV and accumulate pooled keys in causal order.
- QG:=fWeights.LinearRows(Name(HF+'q_proj.weight',GG+'attn_q.weight'),aInput,fWidth);
- K:=fWeights.LinearRows(Name(HF+'k_proj.weight',GG+'attn_k.weight'),aInput,fWidth);
- V:=fWeights.LinearRows(Name(HF+'v_proj.weight',GG+'attn_v.weight'),aInput,fWidth);
+ fWeights.LinearQKV(Name(HF+'q_proj.weight',GG+'attn_q.weight'),Name(HF+'k_proj.weight',GG+'attn_k.weight'),
+                    Name(HF+'v_proj.weight',GG+'attn_v.weight'),aInput,fWidth,QG,K,V);
  RequireSize(QG,(TPasLLMInt64(Rows)*QueryWidth)*2,'attention.q_proj');
  RequireSize(K,TPasLLMInt64(Rows)*KVWidth,'attention.k_proj');
  RequireSize(V,length(K),'attention.v_proj');
@@ -1123,7 +1145,7 @@ function TPasLLMQwenFlashDecoder.TryIndexedAttention(const aLayer:PPasLLMQwenFla
                                                     const aSingle:boolean;out aProjected:boolean;out aOutput:TPasLLMFloatDynamicArray):boolean;
 var GPU:TPasLLMBackendGPU;
     Context:TPasLLMGPUContext;
-    Keys,Values,Input,Output:TPasLLMGPUBuffer;
+    Keys,Values,Input,Output,Partials:TPasLLMGPUBuffer;
     Matrix:TPasLLMPackedMatrix;
     Count,QueryWidth,KVWidth,KeyOffset,ValueOffset,IndexOffset,OutputWidth:TPasLLMInt32;
     CacheOffset:TPasLLMSizeInt;
@@ -1269,15 +1291,30 @@ begin
   end;
 
   CacheOffset:=(TPasLLMSizeInt(aPosition)*KVWidth)*sizeof(TPasLLMFloat);
+  Partials:=nil;
+  if aSingle then begin
+   Partials:=fWeights.AttentionTiles(Context,aCount,fHeadWidth,fHeads);
+  end;
   GPU.BeginKernelBatch;
   try
    if aLayer^.DeviceKV then begin
     GPU.RecordCopy(Input,Keys,KeyOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat),false);
     GPU.RecordCopy(Input,Values,ValueOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat));
    end;
-   GPU.RecordKernel(Context.GetKernel('attention',['indexedKeys','gatedOutput'],[ord(Sparse),1]),[Input,Keys,Values,Output],
-                    ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','columns','kStride','vStride','indicesOffset','gateOffset'],
-                    [fHeadWidth,fHeads,fKVHeads,aCount-1,aCount,1,KVWidth,KVWidth,IndexOffset,QueryWidth],fHeads,1,(fHeadWidth+255) div 256);
+   if assigned(Partials) then begin
+    // The sigmoid gate belongs to the normalized output, after all partial softmax sums have been merged.
+    if not Sparse then begin
+     IndexOffset:=0;
+    end;
+    PasLLMRecordAttentionTiles(GPU,Input,Keys,Values,Output,Partials,aCount,fHeadWidth,fHeads,fKVHeads,IndexOffset);
+    GPU.RecordKernel(Context.GetKernel('gated',['activation'],[8]),[Output,Input,Output],
+                     ['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2','bOffset'],
+                     [1,QueryWidth,1,1,1,1,1,1,QueryWidth],(QueryWidth+255) div 256);
+   end else begin
+    GPU.RecordKernel(Context.GetKernel('attention',['indexedKeys','gatedOutput'],[ord(Sparse),1]),[Input,Keys,Values,Output],
+                     ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','columns','kStride','vStride','indicesOffset','gateOffset'],
+                     [fHeadWidth,fHeads,fKVHeads,aCount-1,aCount,1,KVWidth,KVWidth,IndexOffset,QueryWidth],fHeads,1,(fHeadWidth+255) div 256);
+   end;
    if assigned(Matrix) then begin
     Matrix.RecordProjection(GPU,Matrix.ProjectionKernel(Context),Output,fWeights.VectorOutput);
    end;
@@ -1307,9 +1344,9 @@ var HF,GG:string;
     Pooled,Query,Gate,Scores:TPasLLMFloatDynamicArray;
     Blocks,Tokens:TPasLLMInt32DynamicArray;
     Selected:TPasLLMUInt8DynamicArray;
-    BlockIndex,BlockCount,Head,KVHead,KVWidth,Column,Index,Token,Count:TPasLLMInt32;
+    BlockIndex,BlockCount,Head,KVWidth,Column,Index,Token,Count:TPasLLMInt32;
     KeyOffset:TPasLLMSizeInt;
-    Scale,Score,Maximum,Sum,Probability:TPasLLMFloat;
+    Scale,Score,Sum:TPasLLMFloat;
     Target:PPasLLMFloat;
 begin
 
@@ -1418,44 +1455,15 @@ begin
   aLayer^.DeviceKV:=false;
  end;
 
- SetLength(Scores,Count);
- result:=nil;
- SetLength(result,length(Query));
- Scale:=1.0/sqrt(fHeadWidth);
- for Head:=0 to fHeads-1 do begin
-
-  // Read only the selected blocks and the undecided tail of the current block.
-  KVHead:=Head div (fHeads div fKVHeads);
-  Maximum:=-Infinity;
-  for Index:=0 to Count-1 do begin
-   KeyOffset:=(TPasLLMSizeInt(Tokens[Index])*KVWidth)+(KVHead*fHeadWidth);
-   Score:=Dot(Query,aLayer^.Keys,Head*fHeadWidth,KeyOffset,fHeadWidth)*Scale;
-   Scores[Index]:=Score;
-   Maximum:=max(Maximum,Score);
-  end;
-
-  // Subtract the maximum before accumulating normalized weights into the head output.
-  Sum:=0.0;
-  for Index:=0 to Count-1 do begin
-   Target:=@Scores[Index];
-   Target^:=exp(Target^-Maximum);
-   Sum:=Sum+Target^;
-  end;
-  for Index:=0 to Count-1 do begin
-   KeyOffset:=(TPasLLMSizeInt(Tokens[Index])*KVWidth)+(KVHead*fHeadWidth);
-   Probability:=Scores[Index]/Sum;
-   for Column:=0 to fHeadWidth-1 do begin
-    Target:=@result[(Head*fHeadWidth)+Column];
-    Target^:=Target^+(Probability*aLayer^.Values[KeyOffset+Column]);
-   end;
-  end;
-
- end;
+ // Only selected blocks and the undecided tail are visible to the parallel heads.
+ SetLength(Tokens,Count);
+ result:=fWeights.HostAttention(Query,aLayer^.Keys,aLayer^.Values,length(Query),KVWidth,fHeadWidth,Count-1,-1,nil,nil,Tokens);
 
  // Apply the head-specific output gate before projecting back to the model width.
+ fWeights.Activate(pointer(Gate),length(Gate),TPasLLMActivation.Sigmoid);
  for Index:=0 to length(result)-1 do begin
   Target:=@result[Index];
-  Target^:=Target^*Logistic(Gate[Index]);
+  Target^:=Target^*Gate[Index];
  end;
 
 end;
@@ -1546,7 +1554,8 @@ end;
 
 procedure TPasLLMQwenFlashDecoder.RunRows(const aTokens:array of TPasLLMInt32;const aPosition:TPasLLMInt32;
                                          const aRoPE:TPasLLMLanguagePosition;const aEmbedding:TPasLLMFloatDynamicArray;
-                                         out aRows:TPasLLMFloatDynamicArrayDynamicArray;const aHeadInput:TPasLLMFloatDynamicArray);
+                                         out aRows:TPasLLMFloatDynamicArrayDynamicArray;const aHeadInput:TPasLLMFloatDynamicArray;
+                                         const aPromptResiduals:PPasLLMFloatDynamicArray);
 var Residual,Input,Branch,Gates,Part:TPasLLMFloatDynamicArray;
     Rotary:TPasLLMFloatDynamicArrayDynamicArray;
     Streams:TPasLLMQwenFlashStreams;
@@ -1600,7 +1609,7 @@ var Residual,Input,Branch,Gates,Part:TPasLLMFloatDynamicArray;
 
   if (Rows=1) and fWeights.GGUF and assigned(fWeights.DeviceForLayer(aGG)) then begin
    if not assigned(aScale) then begin
-    aScale:=fWeights.Read(aGG+'norm.weight');
+    aScale:=ReadNorm(aGG+'norm.weight');
     if (length(aScale)<>fWidth) and (length(aScale)<>Width) then begin
      raise EArgumentException.Create('Incompatible Flash-Next norm '+aGG);
     end;
@@ -1714,6 +1723,9 @@ begin
   end;
   if not assigned(aHeadInput) then begin
    fResidual:=copy(Residual,(Rows-1)*Width,Width);
+   if assigned(aPromptResiduals) then begin
+    aPromptResiduals^:=Residual;
+   end;
   end;
   SetLength(aRows,Rows);
   if assigned(aHeadInput) then begin
@@ -1739,6 +1751,18 @@ var Rows:TPasLLMFloatDynamicArrayDynamicArray;
 begin
  RunRows([aToken],aPosition,aRoPE,aEmbedding,Rows);
  aHidden:=Rows[0];
+end;
+
+// Text prompts commit all rows immediately. The prediction head consumes the streams before the last mixer.
+procedure TPasLLMQwenFlashDecoder.StepBlock(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;
+                                           out aRows:TPasLLMFloatDynamicArrayDynamicArray;out aResiduals:TPasLLMFloatDynamicArray);
+var Position:TPasLLMLanguagePosition;
+    Axis:TPasLLMInt32;
+begin
+ for Axis:=0 to length(Position)-1 do begin
+  Position[Axis]:=aRoPE;
+ end;
+ RunRows(aTokens,aPosition,Position,nil,aRows,nil,@aResiduals);
 end;
 
 procedure TPasLLMQwenFlashDecoder.VerifyRows(const aTokens:array of TPasLLMInt32;const aPosition,aRoPE:TPasLLMInt32;

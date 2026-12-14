@@ -346,14 +346,15 @@ type TMarker=record
 var Markers:TMarkers;
     Chunk:PPasLLMUInt8Array;
     ChunkSize:TPasLLMUInt32;
-    Position,At,Count,Index,NameLength,MarkerCount,BeginPosition,EndPosition,ChunkLength:TPasLLMInt64;
+    Position,At,NameLength,BeginPosition,EndPosition,ChunkLength:TPasLLMInt64;
+    Count,Index,MarkerCount:TPasLLMSizeInt;
     HasInstrument:boolean;
     BaseNote,Detune,PlayMode,BeginID,EndID:TPasLLMInt32;
     Root:TPasLLMDouble;
 
  // The frame of the marker with aID, -1 for none
  function PositionOf(const aID:TPasLLMInt32):TPasLLMInt64;
- var MarkerIndex:TPasLLMInt64;
+ var MarkerIndex:TPasLLMSizeInt;
  begin
   result:=-1;
   for MarkerIndex:=0 to MarkerCount-1 do begin

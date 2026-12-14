@@ -173,7 +173,8 @@ var Data,Sound,Sample:PPasLLMUInt8Array;
     Compression:TPasLLMAudioAIFFFourCC;
     States:TIMAStates;
     ChunkSize,FrameCount,SoundOffset:TPasLLMUInt32;
-    Position,SoundStart,SoundBytes,Frames,FrameIndex,Packets,PacketIndex,At:TPasLLMInt64;
+    Position,SoundStart,SoundBytes,Frames,Packets,At:TPasLLMInt64;
+    FrameIndex,PacketIndex:TPasLLMSizeInt;
     Channels,Bits,BytesPerSample,ChannelIndex,ByteIndex,Nibble,Code,Predictor,StepIndex:TPasLLMInt32;
     Rate:TPasLLMDouble;
     Raw32:TPasLLMUInt32;
@@ -191,6 +192,9 @@ var Data,Sound,Sample:PPasLLMUInt8Array;
 
  procedure Allocate(const aFrames:TPasLLMInt64);
  begin
+  if aFrames>(high(TPasLLMSizeInt) div (Channels*SizeOf(TPasLLMFloat))) then begin
+   raise EPasLLMAudio.Create('AIFF samples exceed the addressable size');
+  end;
   Frames:=aFrames;
   aAudio.Frames:=Frames;
   SetLength(aAudio.Samples,Frames*Channels);
@@ -405,7 +409,8 @@ var Chunks:TPasLLMUInt8DynamicArray;
     Metadata:TPasLLMAudioMetadata;
     Bits,BytesPerSample,Channels,ChannelIndex,CommonSize,At:TPasLLMInt32;
     Float:boolean;
-    SoundBytes,FileBytes,FrameIndex,Offset:TPasLLMInt64;
+    SoundBytes,FileBytes,Offset:TPasLLMInt64;
+    FrameIndex:TPasLLMSizeInt;
     Rate:TPasLLMAudioAIFFExtended;
     Value:TPasLLMInt32;
     Sample:TPasLLMFloat;
@@ -471,9 +476,15 @@ begin
  if Float then begin
   inc(FileBytes,12);
  end;
+ {$if sizeof(pointer)<8}
+ if FileBytes>high(TPasLLMSizeInt) then begin
+  exit;
+ end;
+ {$else}
  if ((FileBytes-8)>TPasLLMInt64($ffffffff)) or (aAudio.Frames>TPasLLMInt64($ffffffff)) then begin
   exit;
  end;
+ {$ifend}
  SetLength(aData,FileBytes);
  At:=0;
  PutID('FORM');

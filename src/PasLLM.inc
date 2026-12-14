@@ -236,6 +236,9 @@
  {$error No double floating point precision}
 {$endif}
 {$scopedenums on}
+{$if defined(fpc) or defined(Win64)}
+ {$excessprecision off}
+{$ifend}
 {$ifndef fpc}
  {$ifdef conditionalexpressions}
   {$if CompilerVersion>=24.0}

@@ -67,16 +67,19 @@ unit PasLLM.Arch.Language;
 interface
 
 uses Classes,SysUtils,SyncObjs,PasJSON,PasMP,PasLLM.Types,PasLLM.Collections,PasLLM.SafeTensors,PasLLM.Loader.GGUF,
-     PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Arch.ACEStep.Condition.Layers;
+     PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Arch.ACEStep.Condition.Layers,PasLLM.Loader.LanguageTypes;
 
 const PasLLMVerifyBlockLimit=32;
+      PasLLMLanguageScratchCount=18;
 
 type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
+     TPasLLMLanguageScratch=array[0..PasLLMLanguageScratchCount-1] of TPasLLMGPUBuffer;
 
      TPasLLMLanguagePlacement=(Layers,Tiered);
      TPasLLMLanguageTileReader=function(const aName:string;const aFirst,aCount:Int64):TPasLLMFloatDynamicArray of object;
      TPasLLMLanguagePlacementStats=record
       CPUProjections,GPUProjections,ExpertHits,ExpertMisses,ExpertBytes:Int64;
+      CPUBatches:TPasLLMInt64;
       DenseHits,DenseBytes:Int64;
       ExpertBankBytes:Int64;
       ExpertBankBatches:Int64;
@@ -177,6 +180,8 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
 
      TPasLLMLanguageSnapshot=class;
 
+     TPasLLMActivation=(GEGLU,SwiGLU,Sigmoid,SoftCap,ShiftedExp);
+
      { TPasLLMLanguageWeights }
      TPasLLMLanguageWeights=class
       private
@@ -194,7 +199,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fBankLayers:TPasLLMExpertBankLayers;
        fVectorInputs:array[0..3] of TPasLLMGPUBuffer;
        fVectorOutput:TPasLLMGPUBuffer;
-       fScratch:array[0..16] of TPasLLMGPUBuffer;
+       fScratch:TPasLLMLanguageScratch;
        fDenseBudget:Int64;
        fAutoDenseCache:boolean;
        fUseMappedBF16:boolean;
@@ -217,7 +222,8 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                               out aOutput:TPasLLMFloatDynamicArray;const aPermutedHeads:boolean=false):boolean;
        function TryHostRows(const aTensor:TPasLLMGGUFTensor;const aLock:TCriticalSection;const aInput:TPasLLMFloatDynamicArray;
                             const aWidth,aOutputs:TPasLLMInt32;const aBase:TPasLLMInt64;const aSoftCap:TPasLLMFloat;
-                            out aOutput:TPasLLMFloatDynamicArray):boolean;
+                            out aOutput:TPasLLMFloatDynamicArray;const aPrepared:pointer=nil;const aShared:pointer=nil):boolean;
+       function Layout(const aName:string):TPasLLMGGUFLayout; virtual;
        function PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor; virtual;
        function MappedBF16(const aName:string):pointer; virtual;
        function TryPackedVector(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aRows,aExpert:TPasLLMInt32;
@@ -247,6 +253,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                             const aMutable:boolean=true;const aUpload:boolean=true;const aReserveLimit:TPasLLMUInt64=PasLLMGPUWeightCacheReserve):TPasLLMGPUBuffer;
        function TryGrowKV(const aGPU:TPasLLMBackendGPU;var aKeys,aValues:TPasLLMFloatDynamicArray;
                           const aCount,aUsed:TPasLLMSizeInt):boolean;
+       function AttentionTiles(const aContext:TPasLLMGPUContext;const aRows,aWidth,aHeads:TPasLLMInt32):TPasLLMGPUBuffer;
        function Scratch(const aContext:TPasLLMGPUContext;const aSlot,aFloats:TPasLLMInt32;
                         const aOptional:boolean=false):TPasLLMGPUBuffer;
        function PrepareUpload(const aContext:TPasLLMGPUContext;const aSlot:TPasLLMInt32;const aBytes:TPasLLMSizeInt;const aOptional:boolean):TPasLLMGPUBuffer;
@@ -274,6 +281,14 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                              const aValues:array of TPasLLMUInt32;const aGroupsX,aGroupsY:TPasLLMUInt32):boolean;
        // The worker pool of the host projections, nil without one.
        function HostPool:TPasMP;
+       procedure Activate(const aOutput:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;
+                          const aMode:TPasLLMActivation;const aParameter:TPasLLMFloat=0.0;
+                          const aInput:PPasLLMFloatArray=nil;const aMultiplier:PPasLLMFloatArray=nil);
+       function HostAttention(const aQuery,aKeys,aValues:TPasLLMFloatDynamicArray;
+                              const aWidth,aKVWidth,aHeadWidth,aStart:TPasLLMInt32;const aWindow:TPasLLMInt32=-1;
+                              const aPendingKeys:TPasLLMFloatDynamicArray=nil;
+                              const aPendingValues:TPasLLMFloatDynamicArray=nil;
+                              const aIndices:TPasLLMInt32DynamicArray=nil):TPasLLMFloatDynamicArray;
        property Stats:TPasLLMLanguagePlacementStats read fStats;
        property CPUQ8KActivations:boolean read fCPUQ8KActivations write fCPUQ8KActivations;
        function Has(const aName:string):boolean; virtual; abstract;
@@ -282,6 +297,13 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function ReadInt64(const aName:string):TPasLLMSafeTensorsShape; virtual; abstract;
        function Slice(const aName:string;const aFirst,aCount:TPasLLMInt64):TPasLLMFloatDynamicArray; virtual; abstract;
        function Read(const aName:string):TPasLLMFloatDynamicArray;
+       function TryHostBatch(const aNames:array of string;const aInputs:array of TPasLLMFloatDynamicArray;
+                             const aWidth:TPasLLMInt32;const aExperts:TPasLLMInt32DynamicArray;
+                             out aOutputs:TPasLLMFloatDynamicArrayDynamicArray):boolean;
+       procedure LinearPair(const aFirst,aSecond:string;const aInput:TPasLLMFloatDynamicArray;
+                            const aWidth:TPasLLMInt32;out aLeft,aRight:TPasLLMFloatDynamicArray);
+       procedure LinearQKV(const aQueryName,aKeyName,aValueName:string;const aInput:TPasLLMFloatDynamicArray;
+                           const aWidth:TPasLLMInt32;out aQuery,aKey,aValue:TPasLLMFloatDynamicArray);
        function Linear(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aExpert:TPasLLMInt32=-1;
                        const aSoftCap:TPasLLMFloat=0.0):TPasLLMFloatDynamicArray;
        function LinearDecodedExpert(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aExpert,aRows:integer;
@@ -325,6 +347,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
      { TPasLLMLanguageDecoder }
      TPasLLMLanguageDecoder=class
       private
+       fNorms:TPasLLMStringHashMap<TPasLLMFloatDynamicArray>;
        fVerifyPosition:TPasLLMInt32;
        fVerifyBase:TPasLLMLanguageSnapshot;
        fVerifyRows:array of TPasLLMLanguageVerifyRow;
@@ -332,6 +355,8 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fWeights:TPasLLMLanguageWeights;
        fConfig:TPasJSONItemObject;
        fRootConfig:TPasJSONItemObject;
+       function ReadNorm(const aName:string):TPasLLMFloatDynamicArray;
+       procedure CacheNorm(const aName:string);
        function OutputWeight:string; virtual;
        function OutputSoftCap:TPasLLMFloat; virtual;
        function OutputVocabulary(const aProjected:TPasLLMInt32):TPasLLMInt32; virtual;
@@ -374,9 +399,13 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
 
      TPasLLMLanguageDecoderClass=class of TPasLLMLanguageDecoder;
 
+procedure PasLLMRecordAttentionTiles(const aGPU:TPasLLMBackendGPU;const aQuery,aKeys,aValues,aOutput,aTiles:TPasLLMGPUBuffer;
+                                    const aRows,aWidth,aHeads,aKVHeads,aIndicesOffset:TPasLLMInt32);
+
 implementation
 
-uses Math,PasLLM.Arch.ACEStep.Condition.GPU,PasLLM.Tensor,PasLLM.Backend.CPU.GGUF,PasLLM.Loader.GGUF.IQ;
+uses Math,GUSL.ShaderLanguage.Types,PasLLM.Arch.ACEStep.Condition.GPU,PasLLM.Tensor,PasLLM.Backend.CPU,PasLLM.Backend.CPU.GGUF,
+     PasLLM.Loader.GGUF.IQ;
 
 type TPasLLMQ8KRowDot=function(const aWeights:pointer;const aBlocks:TPasLLMQ8KBlocks):TPasLLMFloat;
      TPasLLMHostRows=record
@@ -384,7 +413,8 @@ type TPasLLMQ8KRowDot=function(const aWeights:pointer;const aBlocks:TPasLLMQ8KBl
       PackedData:PPasLLMUInt8Array;
       Input:PPasLLMFloatArray;
       Q8K:TPasLLMQ8KBlocks;
-      Q8KRows:array of TPasLLMQ8KBlocks;
+      Q8KRows:TPasLLMQ8KRows;
+      Q8KGrouped:boolean;
       Q8KMixed:boolean;
       Q8KInterleaved:TPasLLMQ8KBlocks;
       Q8KDot:TPasLLMQ8KRowDot;
@@ -657,6 +687,22 @@ begin
 
 end;
 
+// A source without a GGUF mapping has no packed tensor or permutation.
+function TPasLLMLanguageWeights.Layout(const aName:string):TPasLLMGGUFLayout;
+begin
+ result.Tensor:=nil;
+ result.Second:=nil;
+ result.Dims:=nil;
+ result.Base:=0;
+ result.Transform:=TPasLLMGGUFTransform.Identity;
+ result.Order:=TPasLLMGGUFOrder.Plain;
+ result.KeyHeads:=0;
+ result.ValueHeads:=0;
+ result.HeadSpan:=0;
+ result.PrefixSpan:=0;
+ result.Period:=0;
+end;
+
 function TPasLLMLanguageWeights.PackedSource(const aName:string;out aLock:TCriticalSection):TPasLLMGGUFTensor;
 begin
  aLock:=nil;
@@ -817,6 +863,77 @@ end;
 function TPasLLMLanguageWeights.HostPool:TPasMP;
 begin
  result:=fHost.Pool;
+end;
+
+type TPasLLMActivationJob=record
+      Output:PPasLLMFloatArray;
+      Input:PPasLLMFloatArray;
+      Multiplier:PPasLLMFloatArray;
+      Mode:TPasLLMActivation;
+      Parameter:TPasLLMFloat;
+     end;
+     PPasLLMActivationJob=^TPasLLMActivationJob;
+
+// Each worker consumes a contiguous slice. The two gate kernels can replace either of their inputs.
+procedure ActivationRange(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                          const aFromIndex,aToIndex:TPasMPNativeInt);
+var Job:PPasLLMActivationJob;
+    Output,Input:PPasLLMFloatArray;
+    Count:TPasLLMSizeInt;
+begin
+
+ Job:=aData;
+ Output:=@Job^.Output^[aFromIndex];
+ Input:=@Job^.Input^[aFromIndex];
+ Count:=aToIndex-aFromIndex+1;
+ case Job^.Mode of
+  TPasLLMActivation.GEGLU:begin
+   DoaGEGLU(Output,Input,@Job^.Multiplier^[aFromIndex],Count);
+  end;
+  TPasLLMActivation.SwiGLU:begin
+   DoSwiGLU(Output,Input,@Job^.Multiplier^[aFromIndex],Count);
+  end;
+  TPasLLMActivation.Sigmoid:begin
+   PasLLMTransform(Output,Count,TPasLLMTransform.Sigmoid,0.0);
+  end;
+  TPasLLMActivation.SoftCap:begin
+   PasLLMTransform(Output,Count,TPasLLMTransform.SoftCap,Job^.Parameter);
+  end;
+  TPasLLMActivation.ShiftedExp:begin
+   PasLLMTransform(Output,Count,TPasLLMTransform.ShiftedExp,Job^.Parameter);
+  end;
+  else begin
+  end;
+ end;
+
+end;
+
+procedure TPasLLMLanguageWeights.Activate(const aOutput:PPasLLMFloatArray;const aCount:TPasLLMSizeInt;
+                                          const aMode:TPasLLMActivation;const aParameter:TPasLLMFloat;
+                                          const aInput,aMultiplier:PPasLLMFloatArray);
+var Job:TPasLLMActivationJob;
+    Pool:TPasMP;
+begin
+
+ Job.Output:=aOutput;
+ Job.Input:=aInput;
+ if not assigned(Job.Input) then begin
+  Job.Input:=aOutput;
+ end;
+ Job.Multiplier:=aMultiplier;
+ Job.Mode:=aMode;
+ Job.Parameter:=aParameter;
+ Pool:=fHost.Pool;
+ if assigned(Pool) and (aCount>=32768) then begin
+  {$if declared(PasMPStaticRanges)}
+  Pool.ParallelForStatic(@Job,0,aCount-1,ActivationRange,4096);
+  {$else}
+  Pool.Invoke(Pool.ParallelFor(@Job,0,aCount-1,ActivationRange,4096,PasMPDefaultDepth,nil,0,0,0,false));
+  {$ifend}
+ end else if aCount>0 then begin
+  ActivationRange(nil,0,@Job,0,aCount-1);
+ end;
+
 end;
 
 // An appended prediction layer follows the last trunk layer in both HF and GGUF placement.
@@ -1134,6 +1251,46 @@ procedure TPasLLMLanguageWeights.PrepareVectors(const aContext:TPasLLMGPUContext
 begin
  EnsureBuffer(aContext,fVectorOutput,length(aOutput)*SizeOf(TPasLLMFloat),TPasLLMGPUBufferUsage.ReadBack);
  UploadVector(aContext,0,aInput);
+end;
+
+// Each group reads at most 32 keys. Reserve the largest row count of a batch before recording it.
+function TPasLLMLanguageWeights.AttentionTiles(const aContext:TPasLLMGPUContext;const aRows,aWidth,aHeads:TPasLLMInt32):TPasLLMGPUBuffer;
+var Count:TPasLLMInt32;
+    Floats:TPasLLMInt64;
+begin
+
+ result:=nil;
+ if (aRows>=128) and (aWidth>0) and (aWidth<=512) and (aHeads>0) and (aHeads<=65535) and
+    (TGUSLCapability.SubgroupShuffle in aContext.Capabilities) and
+    (TGUSLCapability.SubgroupArithmetic in aContext.Capabilities) then begin
+  Count:=1+((aRows-1) div 32);
+  Floats:=(TPasLLMInt64(Count)*aHeads)*(aWidth+2);
+  if (Count<=65535) and (Floats<=(8 shl 20)) and
+     (TPasLLMUInt64(Floats)*SizeOf(TPasLLMFloat)<=aContext.MaximumStorageBufferRange) then begin
+   result:=Scratch(aContext,17,Floats,true);
+  end;
+ end;
+
+end;
+
+// Each tile carries its own maximum and unnormalized total. The merge rescales both before division.
+procedure PasLLMRecordAttentionTiles(const aGPU:TPasLLMBackendGPU;const aQuery,aKeys,aValues,aOutput,aTiles:TPasLLMGPUBuffer;
+                                    const aRows,aWidth,aHeads,aKVHeads,aIndicesOffset:TPasLLMInt32);
+var Context:TPasLLMGPUContext;
+    Count,Stride:TPasLLMInt32;
+    Attend:TPasLLMGPUKernel;
+begin
+
+ Context:=aGPU.GPUContext;
+ Count:=1+((aRows-1) div 32);
+ Stride:=aWidth*aKVHeads;
+ Attend:=Context.GetKernel('attention',['groupSize','tiled','indexedKeys'],[128,1,ord(aIndicesOffset>0)]);
+ aGPU.RecordKernel(Attend,[aQuery,aKeys,aValues,aTiles],
+                   ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','kStride','vStride','indicesOffset'],
+                   [aWidth,aHeads,aKVHeads,aRows-1,aRows,1,1,Stride,Stride,aIndicesOffset],aHeads,1,Count);
+ aGPU.RecordKernel(Context.GetKernel('attentionmerge',[],[]),[aTiles,aOutput],
+                   ['headDim','heads','count'],[aWidth,aHeads,Count],aHeads);
+
 end;
 
 function TPasLLMLanguageWeights.Scratch(const aContext:TPasLLMGPUContext;const aSlot,aFloats:TPasLLMInt32;
@@ -1637,7 +1794,6 @@ var Ops:TPasLLMCondLayers;
     Key:string;
     Bytes,Limit:TPasLLMInt64;
     Values:TPasLLMFloatDynamicArray;
-    Value:PPasLLMFloat;
     X,W:TPasLLMCondTensor;
 begin
 
@@ -1758,10 +1914,7 @@ begin
 
    // CPU placement applies the same cap to the completed dot products.
    if aSoftCap>0.0 then begin
-    for Index:=0 to length(result)-1 do begin
-     Value:=@result[Index];
-     Value^:=aSoftCap*tanh(Value^/aSoftCap);
-    end;
+    Activate(pointer(result),length(result),TPasLLMActivation.SoftCap,aSoftCap);
    end;
   end;
  finally
@@ -2675,6 +2828,109 @@ asm
 end;
 {$endif}
 
+// Eight output rows share at most 32 positions and one or two 256-column panels in the first-level cache.
+const ProjectionTileRows=8;
+
+// The grouped kernels share a weight tile across positions, including isolated FP32 fallbacks.
+procedure GroupedBlockRows(const aJob:PPasLLMHostRows;const aFrom,aTo:TPasLLMSizeInt);
+var Row,Position,First,Count:TPasLLMSizeInt;
+    Sums,Decoded:TPasLLMFloatDynamicArray;
+    Weight:PPasLLMUInt8Array;
+    Dot:TPasLLMRowDot;
+    Sum:TPasLLMFloat;
+begin
+
+ // Each worker owns its scratch buffers. Extreme inputs use the same dot product as an all-float row.
+ SetLength(Sums,aJob^.Positions*ProjectionTileRows);
+ Dot:=DotRow;
+ Decoded:=nil;
+ if aJob^.Q8KMixed then begin
+  SetLength(Decoded,aJob^.Width);
+  {$ifdef cpuamd64}
+  if (PasLLMCPUFeatures and PasLLMCPUFeatures_X86_FMA3_Mask)<>0 then begin
+   Dot:=DotRowAVX;
+  end;
+  {$endif}
+ end;
+
+ First:=aFrom;
+ Count:=0;
+ for Row:=aFrom to aTo do begin
+
+  // Each tile ends at the worker boundary, even when the row count is not a multiple of eight.
+  Weight:=@aJob^.PackedData^[Row*aJob^.Stride];
+  if Row>=(First+Count) then begin
+   First:=Row;
+   Count:=min(ProjectionTileRows,(aTo-First)+1);
+   PasLLMDotGroupedQ8K(aJob^.Encoding,Weight,aJob^.Width,aJob^.Q8KRows,pointer(Sums),true,Count);
+  end;
+
+  // A mixed row needs just one float expansion for all the exceptional positions.
+  if aJob^.Q8KMixed then begin
+   TPasLLMGGUF.Dequantize(aJob^.Encoding,Weight,pointer(Decoded),aJob^.Width);
+  end;
+
+  // Results use the stride of the full output, even for a partial weight tile.
+  for Position:=0 to aJob^.Positions-1 do begin
+   if assigned(aJob^.Q8KRows[Position]) then begin
+    Sum:=Sums[((Row-First)*aJob^.Positions)+Position];
+   end else begin
+    Sum:=Dot(pointer(Decoded),@aJob^.Input^[Position*aJob^.Width],aJob^.Width);
+   end;
+   aJob^.Output^[(Position*aJob^.Outputs)+Row]:=Sum;
+  end;
+
+ end;
+
+end;
+
+{$ifdef cpuamd64}
+// An output tile stays in worker-local memory until every panel has contributed in column order.
+procedure InterleavedMatrixAVX2(const aJob:PPasLLMHostRows;const aFrom,aTo,aBytes:TPasLLMSizeInt);
+var Shape:TPasLLMRowBlockShape;
+    Sums:TPasLLMFloatDynamicArray;
+    First,Count,Row,BlockIndex,Blocks,Panel,Position:TPasLLMSizeInt;
+    Inputs:PPasLLMQ8KBlock;
+    Sum:TPasLLMFloat;
+begin
+
+ // Two panels of 32 activation blocks occupy 18.25 KiB. Short prompts fit more columns.
+ Shape.Positions:=aJob^.Positions;
+ Shape.Bytes:=aBytes;
+ Blocks:=aJob^.Width div 256;
+ Panel:=max(1,64 div Shape.Positions);
+ SetLength(Sums,Shape.Positions*ProjectionTileRows);
+ First:=aFrom;
+ while First<=aTo do begin
+
+  // Interleaving places the successive positions of each superblock next to each other.
+  Count:=min(ProjectionTileRows,(aTo-First)+1);
+  FillChar(Sums[0],(Count*Shape.Positions)*SizeOf(TPasLLMFloat),0);
+  BlockIndex:=0;
+  while BlockIndex<Blocks do begin
+   Shape.Blocks:=min(Panel,Blocks-BlockIndex);
+   Inputs:=@aJob^.Q8KInterleaved[BlockIndex*Shape.Positions];
+   for Row:=0 to Count-1 do begin
+    InterleavedRowAVX2(@aJob^.PackedData^[((First+Row)*aJob^.Stride)+(BlockIndex*aBytes)],
+                       Inputs,@Sums[Row*Shape.Positions],@Shape);
+   end;
+   inc(BlockIndex,Shape.Blocks);
+  end;
+
+  // Only the final values are transposed into the position-major output.
+  for Position:=0 to Shape.Positions-1 do begin
+   for Row:=0 to Count-1 do begin
+    Sum:=Sums[(Row*Shape.Positions)+Position];
+    aJob^.Output^[((Position*aJob^.Outputs)+First)+Row]:=Sum;
+   end;
+  end;
+  inc(First,Count);
+
+ end;
+
+end;
+{$endif}
+
 // Share the decoded integer levels across the Q8_K activations before advancing to the next superblock.
 procedure QuantizedBlockRows(const aJob:PPasLLMHostRows;const aFrom,aTo:TPasLLMSizeInt);
 var Row,Position,BlockIndex,Index,BlockBytes:TPasLLMSizeInt;
@@ -2687,7 +2943,6 @@ var Row,Position,BlockIndex,Index,BlockBytes:TPasLLMSizeInt;
     Sums,Decoded:TPasLLMFloatDynamicArray;
     FloatDot:TPasLLMRowDot;
     {$ifdef cpuamd64}
-    Shape:TPasLLMRowBlockShape;
     RoundToFP32:boolean;
     Rounded:TPasLLMFloat;
     {$endif}
@@ -2696,26 +2951,14 @@ begin
 
  Q4:=aJob^.Encoding=TPasLLMGGMLType.Q4_K;
  BlockBytes:=TPasLLMGGUF.GGMLTypeSize(aJob^.Encoding);
- SetLength(Sums,aJob^.Positions);
  {$ifdef cpuamd64}
  RoundToFP32:=(PasLLMCPUFeatures and Q8KDotFeatures)=Q8KDotFeatures;
  if assigned(aJob^.Q8KInterleaved) then begin
-  Shape.Positions:=aJob^.Positions;
-  Shape.Blocks:=aJob^.Width div 256;
-  Shape.Bytes:=BlockBytes;
-  for Row:=aFrom to aTo do begin
-   FillChar(Sums[0],length(Sums)*SizeOf(TPasLLMFloat),0);
-   InterleavedRowAVX2(@aJob^.PackedData^[Row*aJob^.Stride],pointer(aJob^.Q8KInterleaved),pointer(Sums),@Shape);
-   for Position:=0 to aJob^.Positions-1 do begin
-    if aJob^.SoftCap>0.0 then begin
-     Sums[Position]:=aJob^.SoftCap*tanh(Sums[Position]/aJob^.SoftCap);
-    end;
-    aJob^.Output^[(Position*aJob^.Outputs)+Row]:=Sums[Position];
-   end;
-  end;
+  InterleavedMatrixAVX2(aJob,aFrom,aTo,BlockBytes);
   exit;
  end;
  {$endif}
+ SetLength(Sums,aJob^.Positions);
  FloatDot:=DotRow;
  Decoded:=nil;
  if aJob^.Q8KMixed then begin
@@ -2802,17 +3045,13 @@ begin
    if not assigned(aJob^.Q8KRows[Position]) then begin
     Sums[Position]:=FloatDot(pointer(Decoded),@aJob^.Input^[Position*aJob^.Width],aJob^.Width);
    end;
-   if aJob^.SoftCap>0.0 then begin
-    Sums[Position]:=aJob^.SoftCap*tanh(Sums[Position]/aJob^.SoftCap);
-   end;
    aJob^.Output^[(Position*aJob^.Outputs)+Row]:=Sums[Position];
   end;
  end;
 
 end;
 
-procedure TPasLLMLanguageWeights.PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
-                                           const aFromIndex,aToIndex:TPasMPNativeInt);
+procedure ProjectPackedRows(const aData:pointer;const aFromIndex,aToIndex:TPasMPNativeInt);
 {$ifdef cpuamd64}
 const PackedFeatures=(PasLLMCPUFeatures_X86_AVX2_Mask or PasLLMCPUFeatures_X86_FMA3_Mask) or PasLLMCPUFeatures_X86_F16C_Mask;
 {$endif}
@@ -2832,15 +3071,16 @@ begin
  Job:=aData;
 
  // The activation blocks are shared read-only by every output row and worker.
+ if Job^.Q8KGrouped then begin
+  GroupedBlockRows(Job,aFromIndex,aToIndex);
+  exit;
+ end;
  if assigned(Job^.Q8KDot) then begin
   if Job^.Positions>1 then begin
    QuantizedBlockRows(Job,aFromIndex,aToIndex);
   end else begin
    for Row:=aFromIndex to aToIndex do begin
     Sum:=Job^.Q8KDot(@Job^.PackedData^[Row*Job^.Stride],Job^.Q8K);
-    if Job^.SoftCap>0.0 then begin
-     Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
-    end;
     Job^.Output^[Row]:=Sum;
    end;
   end;
@@ -2864,9 +3104,6 @@ begin
   if assigned(PackedDot) then begin
    for Row:=aFromIndex to aToIndex do begin
     Sum:=PackedDot(@Job^.PackedData^[Row*Job^.Stride],Job^.Input,Job^.Width,Scales);
-    if Job^.SoftCap>0.0 then begin
-     Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
-    end;
     Job^.Output^[Row]:=Sum;
    end;
    exit;
@@ -2900,23 +3137,223 @@ begin
   for Position:=0 to Job^.Positions-1 do begin
    Input:=@Job^.Input^[Position*Job^.Width];
    Sum:=Dot(Weights,Input,Job^.Width);
-   if Job^.SoftCap>0.0 then begin
-    Sum:=Job^.SoftCap*tanh(Sum/Job^.SoftCap);
-   end;
    Job^.Output^[(Position*Job^.Outputs)+Row]:=Sum;
   end;
  end;
 
 end;
 
+// The worker caps only its own completed rows, including the scalar tail of each position.
+procedure TPasLLMLanguageWeights.PackedRows(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                                           const aFromIndex,aToIndex:TPasMPNativeInt);
+var Job:PPasLLMHostRows;
+    Position:TPasLLMSizeInt;
+begin
+
+ Job:=aData;
+ ProjectPackedRows(aData,aFromIndex,aToIndex);
+ if Job^.SoftCap>0.0 then begin
+  for Position:=0 to Job^.Positions-1 do begin
+   PasLLMTransform(@Job^.Output^[(Position*Job^.Outputs)+aFromIndex],aToIndex-aFromIndex+1,
+                   TPasLLMTransform.SoftCap,Job^.SoftCap);
+  end;
+ end;
+
+end;
+
+type TPasLLMHeadJob=record
+      Query:PPasLLMFloatArray;
+      Keys:PPasLLMFloatArray;
+      Values:PPasLLMFloatArray;
+      PendingKeys:PPasLLMFloatArray;
+      PendingValues:PPasLLMFloatArray;
+      Indices:PPasLLMInt32Array;
+      Scale:TPasLLMFloat;
+      Output:PPasLLMFloatArray;
+      Heads:TPasLLMInt32;
+      GroupSize:TPasLLMInt32;
+      HeadWidth:TPasLLMInt32;
+      KVWidth:TPasLLMInt32;
+      Start:TPasLLMInt32;
+      Rows:TPasLLMInt32;
+      Window:TPasLLMInt32;
+      Dot:TPasLLMRowDot;
+     end;
+     PPasLLMHeadJob=^TPasLLMHeadJob;
+
+// A negative window selects scaled attention. Gemma uses unscaled scores and keeps the new rows outside the ring.
+procedure AttentionHeads(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                         const aFromIndex,aToIndex:TPasMPNativeInt);
+var Job:PPasLLMHeadJob;
+    Scores:TPasLLMFloatDynamicArray;
+    Index,Offset:TPasLLMSizeInt;
+    Position,FirstPosition,Count,Previous,Width:TPasLLMInt32;
+    Query,Output:PPasLLMFloatArray;
+    Maximum,Scale:TPasLLMFloat;
+    Total:TPasLLMDouble;
+
+ function Visible(const aHistory,aPending:PPasLLMFloatArray;const aPosition,aOffset:TPasLLMSizeInt):PPasLLMFloatArray;
+                  {$if defined(fpc) and defined(CAN_INLINE)}inline;{$ifend}
+ var Row:TPasLLMSizeInt;
+ begin
+  if assigned(Job^.Indices) then begin
+   Row:=Job^.Indices^[aPosition];
+  end else begin
+   Row:=aPosition;
+  end;
+  if assigned(aPending) and (Row>=Job^.Start) then begin
+   result:=@aPending^[((Row-Job^.Start)*Job^.KVWidth)+aOffset];
+  end else begin
+   if Job^.Window>0 then begin
+    Row:=Row mod Job^.Window;
+   end;
+   result:=@aHistory^[(Row*Job^.KVWidth)+aOffset];
+  end;
+ end;
+
+begin
+
+ Job:=aData;
+ Width:=Job^.HeadWidth;
+ Count:=Job^.Start+Job^.Rows;
+ if Job^.Window>0 then begin
+  Count:=min(Count,Job^.Window);
+ end;
+ SetLength(Scores,Count);
+ for Index:=aFromIndex to aToIndex do begin
+
+  // Consecutive query heads share one key/value head. Each output head has one owner.
+  Position:=Job^.Start+(Index div Job^.Heads);
+  Offset:=((Index mod Job^.Heads) div Job^.GroupSize)*Width;
+  Query:=@Job^.Query^[Index*Width];
+  Output:=@Job^.Output^[Index*Width];
+  if (Job^.Window<0) and (not assigned(Job^.Indices)) then begin
+   PasLLM.Backend.CPU.Attention(Output,pointer(Scores),Query,@Job^.Keys^[Offset],@Job^.Values^[Offset],
+                                Width,Job^.KVWidth,Position+1,0.0);
+   continue;
+  end;
+
+  FirstPosition:=0;
+  if Job^.Window>0 then begin
+   FirstPosition:=max(0,Position-Job^.Window+1);
+  end;
+  Count:=Position-FirstPosition+1;
+  Maximum:=-MaxSingle;
+  for Previous:=0 to Count-1 do begin
+   Scores[Previous]:=Job^.Dot(Query,Visible(Job^.Keys,Job^.PendingKeys,FirstPosition+Previous,Offset),Width)*Job^.Scale;
+   Maximum:=max(Maximum,Scores[Previous]);
+  end;
+
+  // The exponentials share a maximum. Accumulation follows the order of the visible positions.
+  PasLLMTransform(pointer(Scores),Count,TPasLLMTransform.ShiftedExp,Maximum);
+  Total:=0.0;
+  for Previous:=0 to Count-1 do begin
+   Total:=Total+Scores[Previous];
+  end;
+  Scale:=1.0/Total;
+  for Previous:=0 to Count-1 do begin
+   AddFloatsWithFactor(Output,Visible(Job^.Values,Job^.PendingValues,FirstPosition+Previous,Offset),Width,Scores[Previous]*Scale);
+  end;
+
+ end;
+
+end;
+
+function TPasLLMLanguageWeights.HostAttention(const aQuery,aKeys,aValues:TPasLLMFloatDynamicArray;
+                                              const aWidth,aKVWidth,aHeadWidth,aStart,aWindow:TPasLLMInt32;
+                                              const aPendingKeys,aPendingValues:TPasLLMFloatDynamicArray;
+                                              const aIndices:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
+var Job:TPasLLMHeadJob;
+    Pool:TPasMP;
+    Count,History,Index:TPasLLMSizeInt;
+begin
+
+ result:=nil;
+ if (aWidth<=0) or (aKVWidth<=0) or (aHeadWidth<=0) or (aStart<0) or ((aWidth mod aKVWidth)<>0) or
+    ((aKVWidth mod aHeadWidth)<>0) or (length(aQuery)=0) or ((length(aQuery) mod aWidth)<>0) then begin
+  raise EArgumentException.Create('Invalid attention dimensions');
+ end;
+ Job.Rows:=length(aQuery) div aWidth;
+ History:=aStart+Job.Rows;
+ Job.Indices:=pointer(aIndices);
+ Job.Scale:=1.0;
+ if assigned(aIndices) then begin
+
+  // The indexer emits one ordered list of visible tokens for all heads of a single query.
+  if (Job.Rows<>1) or (aWindow>=0) or (length(aIndices)<>History) or assigned(aPendingKeys) then begin
+   raise EArgumentException.Create('Invalid indexed attention dimensions');
+  end;
+  for Index:=0 to length(aIndices)-1 do begin
+   if (aIndices[Index]<0) or (aIndices[Index]>=(length(aKeys) div aKVWidth)) then begin
+    raise EArgumentException.Create('Invalid indexed attention position');
+   end;
+  end;
+  Job.Scale:=1.0/sqrt(aHeadWidth);
+
+ end;
+ if assigned(aPendingKeys) then begin
+  History:=aStart;
+  if (length(aPendingKeys)<>(TPasLLMSizeInt(Job.Rows)*aKVWidth)) or (length(aPendingKeys)<>length(aPendingValues)) then begin
+   raise EArgumentException.Create('Invalid pending attention rows');
+  end;
+ end;
+ if aWindow>0 then begin
+  History:=min(History,aWindow);
+ end;
+ if ((TPasLLMInt64(History)*aKVWidth)>length(aKeys)) or (length(aKeys)<>length(aValues)) then begin
+  raise EArgumentException.Create('Invalid attention cache');
+ end;
+
+ // The query and cache stay read-only until the last head returns.
+ SetLength(result,length(aQuery));
+ Job.Query:=pointer(aQuery);
+ Job.Keys:=pointer(aKeys);
+ Job.Values:=pointer(aValues);
+ Job.PendingKeys:=pointer(aPendingKeys);
+ Job.PendingValues:=pointer(aPendingValues);
+ Job.Output:=pointer(result);
+ Job.Heads:=aWidth div aHeadWidth;
+ Job.GroupSize:=aWidth div aKVWidth;
+ Job.HeadWidth:=aHeadWidth;
+ Job.KVWidth:=aKVWidth;
+ Job.Start:=aStart;
+ Job.Window:=aWindow;
+ Job.Dot:=DotRow;
+ {$ifdef cpuamd64}
+ if ((aHeadWidth and 15)=0) and ((PasLLMCPUFeatures and PasLLMCPUFeatures_X86_FMA3_Mask)<>0) then begin
+  Job.Dot:=DotRowAVX;
+ end;
+ {$endif}
+
+ // Small contexts cost less than waking all workers.
+ Pool:=fHost.Pool;
+ Count:=Job.Heads*Job.Rows;
+ if assigned(Pool) and (Count>1) and ((TPasLLMInt64(length(aQuery))*(History+Job.Rows))>=65536) then begin
+  {$if declared(PasMPStaticRanges)}
+  Pool.ParallelForStatic(@Job,0,Count-1,AttentionHeads);
+  {$else}
+  Pool.Invoke(Pool.ParallelFor(@Job,0,Count-1,AttentionHeads,1,PasMPDefaultDepth,nil,0,0,0,false));
+  {$ifend}
+ end else begin
+  AttentionHeads(nil,0,@Job,0,Count-1);
+ end;
+
+end;
+
 function TPasLLMLanguageWeights.TryHostRows(const aTensor:TPasLLMGGUFTensor;const aLock:TCriticalSection;const aInput:TPasLLMFloatDynamicArray;
                                            const aWidth,aOutputs:TPasLLMInt32;const aBase:TPasLLMInt64;
-                                           const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray):boolean;
+                                           const aSoftCap:TPasLLMFloat;out aOutput:TPasLLMFloatDynamicArray;
+                                           const aPrepared,aShared:pointer):boolean;
 var Job:TPasLLMHostRows;
     Bytes:TPasLLMUInt8DynamicArray;
     Mapped:PPasLLMUInt8Array;
     InputRow:TPasLLMFloatDynamicArray;
-    BlockSize,First,Count,TileRows,Grain,Position:TPasLLMInt32;
+    RowData:PPasLLMFloatArray;
+    RowWidth:TPasLLMSizeInt;
+    BlockSize,First,Count,TileRows,Position:TPasLLMInt32;
+    {$if not declared(PasMPStaticRanges)}
+    Grain:TPasLLMInt32;
+    {$ifend}
     Quantized:boolean;
     Stride:TPasLLMInt64;
     Pool:TPasMP;
@@ -2943,7 +3380,14 @@ begin
  end;
  {$ifend}
 
- // Read bounded packed tiles under the shared file lock, then let independent workers consume the rows.
+ // A batch needs a stable address for every matrix until all workers return.
+ Mapped:=aTensor.GetDataPointer;
+ if assigned(aPrepared) and (not assigned(Mapped)) then begin
+  exit;
+ end;
+ if assigned(aShared) then begin
+  Job:=PPasLLMHostRows(aShared)^;
+ end;
  Job.Encoding:=aTensor.GGMLType;
  Job.Input:=pointer(aInput);
  Job.Width:=aWidth;
@@ -2953,19 +3397,34 @@ begin
  Job.SoftCap:=aSoftCap;
 
  // Quantize once per projection, before dividing the output rows into tiles.
- Job.Q8KDot:=nil;
- Job.Q8KMixed:=false;
- if fCPUQ8KActivations and ((Job.Positions=1) or (fVerifyProjections>0)) and
-    (Job.Encoding in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q6_K]) then begin
-  if Job.Positions=1 then begin
+ if not assigned(aShared) then begin
+  Job.Q8KDot:=nil;
+  Job.Q8KMixed:=false;
+  Job.Q8KGrouped:=false;
+ end;
+ if fCPUQ8KActivations and ((Job.Positions<=PasLLMVerifyBlockLimit) or (fVerifyProjections>0)) and
+    (not assigned(aShared)) and
+    (Job.Encoding in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q6_K,TPasLLMGGMLType.Q5_K,TPasLLMGGMLType.Q8_0,
+                      TPasLLMGGMLType.IQ4_XS,TPasLLMGGMLType.NVFP4,TPasLLMGGMLType.MXFP4]) then begin
+  Job.Q8KGrouped:=not (Job.Encoding in [TPasLLMGGMLType.Q4_K,TPasLLMGGMLType.Q6_K]);
+  if (Job.Positions=1) and (not Job.Q8KGrouped) then begin
    Quantized:=PasLLMQuantizeQ8K(aInput,Job.Q8K);
   end else begin
-   // Each speculative position uses the same activation scale and arithmetic as its scalar token.
+   // Each prompt or speculative position uses the same activation scale and arithmetic as its scalar token.
    Quantized:=false;
+   RowWidth:=(aWidth+255) and (not 255);
+   InputRow:=nil;
+   if RowWidth<>aWidth then begin
+    SetLength(InputRow,RowWidth);
+   end;
    SetLength(Job.Q8KRows,Job.Positions);
    for Position:=0 to Job.Positions-1 do begin
-    InputRow:=copy(aInput,TPasLLMSizeInt(Position)*aWidth,aWidth);
-    if PasLLMQuantizeQ8K(InputRow,Job.Q8KRows[Position]) then begin
+    RowData:=@aInput[TPasLLMSizeInt(Position)*aWidth];
+    if assigned(InputRow) then begin
+     Move(RowData^[0],InputRow[0],aWidth*SizeOf(TPasLLMFloat));
+     RowData:=pointer(InputRow);
+    end;
+    if PasLLMQuantizeQ8KRow(RowData,RowWidth,Job.Q8KRows[Position]) then begin
      Quantized:=true;
     end else begin
      Job.Q8KMixed:=true;
@@ -2974,24 +3433,36 @@ begin
   end;
 
   if Quantized then begin
-   {$ifdef cpuamd64}
-   if (Job.Positions>1) and (not Job.Q8KMixed) and
-      ((PasLLMCPUFeatures and Q8KDotFeatures)=Q8KDotFeatures) then begin
-    InterleaveQ8KRows(Job);
+   if not Job.Q8KGrouped then begin
+    {$ifdef cpuamd64}
+    if (Job.Positions>1) and (not Job.Q8KMixed) and
+       ((PasLLMCPUFeatures and Q8KDotFeatures)=Q8KDotFeatures) then begin
+     InterleaveQ8KRows(Job);
+    end;
+    {$endif}
+    if Job.Encoding=TPasLLMGGMLType.Q4_K then begin
+     Job.Q8KDot:=PasLLMDotQ4KQ8K;
+    end else begin
+     Job.Q8KDot:=PasLLMDotQ6KQ8K;
+    end;
    end;
-   {$endif}
-   if Job.Encoding=TPasLLMGGMLType.Q4_K then begin
-    Job.Q8KDot:=PasLLMDotQ4KQ8K;
-   end else begin
-    Job.Q8KDot:=PasLLMDotQ6KQ8K;
-   end;
+  end else begin
+   Job.Q8KGrouped:=false;
   end;
  end;
 
  SetLength(aOutput,TPasLLMSizeInt(Job.Positions)*aOutputs);
+ if assigned(aPrepared) then begin
+  Job.PackedData:=@Mapped^[(aBase div aWidth)*Stride];
+  Job.Output:=pointer(aOutput);
+  PPasLLMHostRows(aPrepared)^:=Job;
+  result:=true;
+  exit;
+ end;
+
+ // Otherwise read bounded tiles under the shared file lock and submit each contiguous group of rows.
  TileRows:=min(TPasLLMInt64(aOutputs),(8 shl 20) div Stride);
- Mapped:=aTensor.GetDataPointer;
- if assigned(Mapped) and assigned(Job.Q8KDot) then begin
+ if assigned(Mapped) and (Job.Q8KGrouped or assigned(Job.Q8KDot)) then begin
   // All mapped rows can share one parallel invocation and the same quantized activation buffer.
   TileRows:=aOutputs;
  end else if not assigned(Mapped) then begin
@@ -3014,8 +3485,12 @@ begin
   end;
   Job.Output:=@aOutput[First];
   if assigned(Pool) and (Count>=64) then begin
+   {$if declared(PasMPStaticRanges)}
+   Pool.ParallelForStatic(@Job,0,Count-1,PackedRows,8);
+   {$else}
    Grain:=max(8,Count div max(1,Pool.CountJobWorkerThreads*2));
    Pool.Invoke(Pool.ParallelFor(@Job,0,Count-1,PackedRows,Grain,PasMPDefaultDepth,nil,0,0,0,false));
+   {$ifend}
   end else begin
    PackedRows(nil,0,@Job,0,Count-1);
   end;
@@ -3024,6 +3499,152 @@ begin
  inc(fStats.CPUProjections);
  result:=true;
 
+end;
+
+type TPasLLMProjectionJobs=array of TPasLLMHostRows;
+     PPasLLMProjectionJobs=^TPasLLMProjectionJobs;
+
+// Each range intersects one or more matrices. Crossing a boundary changes the output pointer and the row stride.
+procedure ProjectionRange(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                          const aFromIndex,aToIndex:TPasMPNativeInt);
+var Jobs:PPasLLMProjectionJobs;
+    Index,First,Last:TPasLLMSizeInt;
+begin
+
+ Jobs:=aData;
+ First:=0;
+ for Index:=0 to length(Jobs^)-1 do begin
+  Last:=First+(Jobs^[Index].Outputs-1);
+  if Last>=aFromIndex then begin
+   ProjectPackedRows(@Jobs^[Index],max(First,aFromIndex)-First,min(Last,aToIndex)-First);
+  end;
+  if Last>=aToIndex then begin
+   break;
+  end;
+  First:=Last+1;
+ end;
+
+end;
+
+// All inputs and mapped weights stay alive until the synchronous pass returns. Unsupported layouts use the normal loader.
+function TPasLLMLanguageWeights.TryHostBatch(const aNames:array of string;const aInputs:array of TPasLLMFloatDynamicArray;
+                                             const aWidth:TPasLLMInt32;const aExperts:TPasLLMInt32DynamicArray;
+                                             out aOutputs:TPasLLMFloatDynamicArrayDynamicArray):boolean;
+var Jobs:TPasLLMProjectionJobs;
+    Values:TPasLLMFloatDynamicArrayDynamicArray;
+    Matrix:TPasLLMGGUFLayout;
+    Count,Slot,Index,Item,InputIndex,Previous,Axis,Rows:TPasLLMSizeInt;
+    Total,Base:TPasLLMInt64;
+    Pool:TPasMP;
+    Shared:PPasLLMHostRows;
+begin
+
+ result:=false;
+ if (not fGGUF) or (aWidth<=0) or (length(aNames)=0) or (length(aInputs)=0) or
+    (assigned(aExperts) and (fPlacement<>TPasLLMLanguagePlacement.Layers)) then begin
+  exit;
+ end;
+ Count:=max(1,length(aExperts));
+ if (length(aInputs)<>1) and (length(aInputs)<>Count) then begin
+  exit;
+ end;
+ for Index:=0 to length(aNames)-1 do begin
+  if assigned(DeviceForLayer(aNames[Index])) then begin
+   exit;
+  end;
+ end;
+
+ // Resolve each matrix once, even when many selected experts share the same bank.
+ Axis:=ord(assigned(aExperts));
+ SetLength(Jobs,Count*length(aNames));
+ SetLength(Values,length(Jobs));
+ Total:=0;
+ for Index:=0 to length(aNames)-1 do begin
+  Matrix:=Layout(aNames[Index]);
+  if (not assigned(Matrix.Tensor)) or assigned(Matrix.Second) or (Matrix.Order<>TPasLLMGGUFOrder.Plain) or
+     (Matrix.Transform<>TPasLLMGGUFTransform.Identity) or (length(Matrix.Dims)<>(Axis+2)) or
+     (Matrix.Dims[Axis+1]<>aWidth) or (Matrix.Dims[Axis]<1) or (Matrix.Dims[Axis]>high(TPasLLMInt32)) then begin
+   exit;
+  end;
+  Rows:=Matrix.Dims[Axis];
+  for Slot:=0 to Count-1 do begin
+
+   // A down projection has its own activation row for each expert. The input projections share one row.
+   InputIndex:=Slot mod length(aInputs);
+   Item:=(Index*Count)+Slot;
+   Base:=Matrix.Base;
+   if assigned(aExperts) then begin
+    if (aExperts[Slot]<0) or (aExperts[Slot]>=Matrix.Dims[0]) then begin
+     exit;
+    end;
+    inc(Base,(TPasLLMInt64(aExperts[Slot])*Rows)*aWidth);
+   end;
+   inc(Total,Rows);
+   if (Total>high(TPasLLMInt32)) or (length(aInputs[InputIndex])=0) or
+      ((length(aInputs[InputIndex]) mod aWidth)<>0) or
+      ((length(aInputs[InputIndex]) div aWidth)>((high(TPasLLMSizeInt) div SizeOf(TPasLLMFloat)) div Rows)) then begin
+    exit;
+   end;
+
+   // Equal layouts reuse the quantized input and its optional interleaved prompt panels.
+   Shared:=nil;
+   for Previous:=0 to Item-1 do begin
+    if (Jobs[Previous].Input=pointer(aInputs[InputIndex])) and (Jobs[Previous].Encoding=Matrix.Tensor.GGMLType) then begin
+     Shared:=@Jobs[Previous];
+     break;
+    end;
+   end;
+   if not TryHostRows(Matrix.Tensor,nil,aInputs[InputIndex],aWidth,Rows,Base,0.0,Values[Item],@Jobs[Item],Shared) then begin
+    exit;
+   end;
+
+  end;
+ end;
+
+ // Submit the concatenated row space once. Every output retains its own position-major layout.
+ Pool:=fHost.Pool;
+ if assigned(Pool) and (Total>=64) then begin
+  {$if declared(PasMPStaticRanges)}
+  Pool.ParallelForStatic(@Jobs,0,Total-1,ProjectionRange,8);
+  {$else}
+  Pool.Invoke(Pool.ParallelFor(@Jobs,0,Total-1,ProjectionRange,8,PasMPDefaultDepth,nil,0,0,0,false));
+  {$ifend}
+ end else begin
+  ProjectionRange(nil,0,@Jobs,0,Total-1);
+ end;
+ inc(fStats.CPUProjections,length(Jobs));
+ inc(fStats.CPUBatches);
+ aOutputs:=Values;
+ result:=true;
+
+end;
+
+procedure TPasLLMLanguageWeights.LinearPair(const aFirst,aSecond:string;const aInput:TPasLLMFloatDynamicArray;
+                                          const aWidth:TPasLLMInt32;out aLeft,aRight:TPasLLMFloatDynamicArray);
+var Rows:TPasLLMFloatDynamicArrayDynamicArray;
+begin
+ if TryHostBatch([aFirst,aSecond],[aInput],aWidth,nil,Rows) then begin
+  aLeft:=Rows[0];
+  aRight:=Rows[1];
+ end else begin
+  aLeft:=LinearRows(aFirst,aInput,aWidth);
+  aRight:=LinearRows(aSecond,aInput,aWidth);
+ end;
+end;
+
+procedure TPasLLMLanguageWeights.LinearQKV(const aQueryName,aKeyName,aValueName:string;const aInput:TPasLLMFloatDynamicArray;
+                                         const aWidth:TPasLLMInt32;out aQuery,aKey,aValue:TPasLLMFloatDynamicArray);
+var Rows:TPasLLMFloatDynamicArrayDynamicArray;
+begin
+ if TryHostBatch([aQueryName,aKeyName,aValueName],[aInput],aWidth,nil,Rows) then begin
+  aQuery:=Rows[0];
+  aKey:=Rows[1];
+  aValue:=Rows[2];
+ end else begin
+  aQuery:=LinearRows(aQueryName,aInput,aWidth);
+  aKey:=LinearRows(aKeyName,aInput,aWidth);
+  aValue:=LinearRows(aValueName,aInput,aWidth);
+ end;
 end;
 
 function TPasLLMLanguageWeights.TryDeviceRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;
@@ -3260,6 +3881,7 @@ begin
  inherited Create;
 
  fWeights:=aWeights;
+ fNorms:=TPasLLMStringHashMap<TPasLLMFloatDynamicArray>.Create(nil);
  fRootConfig:=aConfig;
  fConfig:=aConfig.Properties['text_config'] as TPasJSONItemObject;
  if not assigned(fConfig) then begin
@@ -3271,7 +3893,26 @@ end;
 destructor TPasLLMLanguageDecoder.Destroy;
 begin
  ClearVerification;
+ FreeAndNil(fNorms);
  inherited Destroy;
+end;
+
+// Each decoder owns the immutable scales read from either a GGUF tensor or a SafeTensors shard.
+function TPasLLMLanguageDecoder.ReadNorm(const aName:string):TPasLLMFloatDynamicArray;
+var Key:TPasLLMUTF8String;
+begin
+ Key:=TPasLLMUTF8String(aName);
+ if not fNorms.TryGet(Key,result) then begin
+  result:=fWeights.Read(aName);
+  fNorms.Add(Key,result);
+ end;
+end;
+
+procedure TPasLLMLanguageDecoder.CacheNorm(const aName:string);
+begin
+ if fWeights.Has(aName) then begin
+  ReadNorm(aName);
+ end;
 end;
 
 function TPasLLMLanguageDecoder.EncodeAudio(const aAudio:TPasLLMLanguageAudio):TPasLLMFloatDynamicArray;

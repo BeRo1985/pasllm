@@ -180,7 +180,7 @@ type TPasLLMInklingCache=record
 
 implementation
 
-uses Math,PasLLM.Arch.Inkling.Vision,PasLLM.SafeTensors,PasLLM.Backend.GPU;
+uses Math,PasMP,PasLLM.Arch.Inkling.Vision,PasLLM.SafeTensors,PasLLM.Backend.GPU,PasLLM.Backend.CPU;
 
 const HF='model.llm.';
       E2M1:array[0..7] of TPasLLMFloat=(0.0,0.5,1.0,1.5,2.0,3.0,4.0,6.0);
@@ -277,17 +277,6 @@ begin
   end;
  end;
 
-end;
-
-function Sigmoid(const aValue:TPasLLMFloat):TPasLLMFloat;
-var Factor:TPasLLMFloat;
-begin
- if aValue<0.0 then begin
-  Factor:=exp(aValue);
-  result:=Factor/(1.0+Factor);
- end else begin
-  result:=1.0/(1.0+exp(-aValue));
- end;
 end;
 
 function Add(const aLeft,aRight:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
@@ -1710,19 +1699,103 @@ begin
 
 end;
 
+type TPasLLMInklingHeads=record
+      Query:PPasLLMFloatArray;
+      RelativeQuery:PPasLLMFloatArray;
+      Profiles:PPasLLMFloatArray;
+      Sinks:PPasLLMFloatArray;
+      Gate:PPasLLMFloatArray;
+      Output:PPasLLMFloatArray;
+      Cache:PPasLLMInklingCache;
+      Capacity:TPasLLMInt32;
+      GroupSize:TPasLLMInt32;
+      Width:TPasLLMInt32;
+      KVWidth:TPasLLMInt32;
+      Relative:TPasLLMInt32;
+      Extent:TPasLLMInt32;
+      First:TPasLLMInt32;
+      Last:TPasLLMInt32;
+      GGUF:boolean;
+     end;
+     PPasLLMInklingHeads=^TPasLLMInklingHeads;
+
+// Each worker has its own double precision value accumulators and scores including one denominator-only sink.
+procedure InklingHeads(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                       const aFromIndex,aToIndex:TPasMPNativeInt);
+type TPasLLMInklingValueSums=array of TPasLLMDouble;
+var Job:PPasLLMInklingHeads;
+    Scores:TPasLLMFloatDynamicArray;
+    Sums:TPasLLMInklingValueSums;
+    Head,Position,Column,Count,Lag,Index,Base,Offset,Row:TPasLLMSizeInt;
+    Sum,Total:TPasLLMDouble;
+    Highest,Weight:TPasLLMFloat;
+begin
+
+ Job:=aData;
+ Count:=(Job^.Last-Job^.First)+1;
+ SetLength(Scores,Count+1);
+ SetLength(Sums,Job^.Width);
+ for Head:=aFromIndex to aToIndex do begin
+
+  // Nearby keys also contribute the profile at their lag in the layout of the checkpoint.
+  Base:=Head*Job^.Width;
+  Offset:=(Head div Job^.GroupSize)*Job^.Width;
+  Scores[Count]:=Job^.Sinks^[Head];
+  Highest:=Scores[Count];
+  for Position:=Job^.First to Job^.Last do begin
+   Row:=((Position mod Job^.Capacity)*Job^.KVWidth)+Offset;
+   Sum:=0.0;
+   for Column:=0 to Job^.Width-1 do begin
+    Sum:=Sum+(Job^.Query^[Base+Column]*Job^.Cache^.Keys[Row+Column]);
+   end;
+   Sum:=Sum/sqrt(Job^.Width);
+   Lag:=Job^.Last-Position;
+   if Lag<Job^.Extent then begin
+    for Column:=0 to Job^.Relative-1 do begin
+     if Job^.GGUF then begin
+      Index:=(Lag*Job^.Relative)+Column;
+     end else begin
+      Index:=(Column*Job^.Extent)+Lag;
+     end;
+     Sum:=Sum+(Job^.RelativeQuery^[(Head*Job^.Relative)+Column]*Job^.Profiles^[Index]);
+    end;
+   end;
+   Scores[Position-Job^.First]:=Sum;
+   Highest:=max(Highest,Scores[Position-Job^.First]);
+  end;
+
+  // The key and value rings share their wrap point. Each value row is contiguous.
+  PasLLMTransform(pointer(Scores),Count+1,TPasLLMTransform.ShiftedExp,Highest);
+  Total:=Scores[Count];
+  FillChar(Sums[0],Job^.Width*SizeOf(TPasLLMDouble),0);
+  for Position:=Job^.First to Job^.Last do begin
+   Row:=((Position mod Job^.Capacity)*Job^.KVWidth)+Offset;
+   Weight:=Scores[Position-Job^.First];
+   Total:=Total+Weight;
+   for Column:=0 to Job^.Width-1 do begin
+    Sums[Column]:=Sums[Column]+(Weight*Job^.Cache^.Values[Row+Column]);
+   end;
+  end;
+
+  // Only this worker writes the completed head.
+  for Column:=0 to Job^.Width-1 do begin
+   Job^.Output^[Base+Column]:=(Sums[Column]/Total)*Job^.Gate^[Base+Column];
+  end;
+
+ end;
+
+end;
+
 function TPasLLMInklingDecoder.Attention(const aLayer,aPosition:TPasLLMInt32;const aCache:PPasLLMInklingCache;
                                          var aInputs:TPasLLMInklingAxes;const aMessages:TPasLLMFloatDynamicArrayDynamicArray;
                                          var aVisit:TPasLLMInklingVisit):TPasLLMFloatDynamicArray;
-type TPasLLMInklingValueSums=array of TPasLLMDouble;
-var Q,K,V,R,Gate,Sinks,KeyTaps,ValueTaps,Profiles,Scores,Attended:TPasLLMFloatDynamicArray;
-    ValueSums:TPasLLMInklingValueSums;
-    Value:PPasLLMFloat;
-    ValueSum:PPasLLMDouble;
-    Weight:TPasLLMFloat;
+var Q,K,V,R,Gate,Sinks,KeyTaps,ValueTaps,Profiles,Attended:TPasLLMFloatDynamicArray;
+    Pool:TPasMP;
+    Job:TPasLLMInklingHeads;
     HP,GP:string;
-    Heads,KVHeads,Dim,KVWidth,Relative,Extent,FloorPos,Start,Capacity,Slot,Position,Head,KVHead,Column,Lag:TPasLLMInt32;
+    Heads,KVHeads,Dim,KVWidth,Relative,Extent,FloorPos,Start,Capacity,Slot,Head,Column:TPasLLMInt32;
     Index:TPasLLMSizeInt;
-    Sum,Highest,Total,Energy,Factor:TPasLLMDouble;
+    Energy,Factor:TPasLLMDouble;
     Tau,Threshold:TPasLLMFloat;
 
  function TryDeviceAttention(const aOutputName:string;out aOutput:TPasLLMFloatDynamicArray):boolean;
@@ -1878,9 +1951,9 @@ begin
  end;
 
  Threshold:=TPasJSON.GetNumber(fConfig.Properties['qk_l2_clip_threshold'],2.0*sqrt(Dim));
- Clip(Q,fWeights.Read(Name(HP+'q_l2_clip.scale',GP+'attn_q_clip.weight')),Dim,Threshold,Tau);
+ Clip(Q,ReadNorm(Name(HP+'q_l2_clip.scale',GP+'attn_q_clip.weight')),Dim,Threshold,Tau);
  Clip(K,nil,Dim,Threshold,1.0);
- Clip(R,fWeights.Read(Name(HP+'rel_l2_clip.scale',GP+'attn_rel_clip.weight')),Relative,
+ Clip(R,ReadNorm(Name(HP+'rel_l2_clip.scale',GP+'attn_rel_clip.weight')),Relative,
       TPasJSON.GetNumber(fConfig.Properties['rel_l2_clip_threshold'],8.0),Tau);
  for Head:=0 to KVHeads-1 do begin
   Energy:=0.0;
@@ -1909,73 +1982,36 @@ begin
  fWeights.ReleaseState(aCache^.Keys);
  fWeights.ReleaseState(aCache^.Values);
 
- // The learned sink contributes to the denominator only. Relative bias vanishes outside its extent.
+ // Prepare the shared projections before distributing the independent heads.
  SetLength(Attended,length(Q));
- SetLength(Scores,(aPosition-Start)+1);
- SetLength(ValueSums,Dim);
- for Head:=0 to Heads-1 do begin
+ fWeights.Activate(pointer(Gate),length(Gate),TPasLLMActivation.Sigmoid);
+ Job.Query:=pointer(Q);
+ Job.RelativeQuery:=pointer(R);
+ Job.Profiles:=pointer(Profiles);
+ Job.Sinks:=pointer(Sinks);
+ Job.Gate:=pointer(Gate);
+ Job.Output:=pointer(Attended);
+ Job.Cache:=aCache;
+ Job.Capacity:=Capacity;
+ Job.GroupSize:=Heads div KVHeads;
+ Job.Width:=Dim;
+ Job.KVWidth:=KVWidth;
+ Job.Relative:=Relative;
+ Job.Extent:=Extent;
+ Job.First:=Start;
+ Job.Last:=aPosition;
+ Job.GGUF:=fWeights.GGUF;
 
-  KVHead:=Head div (Heads div KVHeads);
-  Highest:=Sinks[Head];
-  for Position:=Start to aPosition do begin
-   Slot:=Position mod Capacity;
-   Sum:=0.0;
-   for Column:=0 to Dim-1 do begin
-    Sum:=Sum+(Q[(Head*Dim)+Column]*aCache^.Keys[((TPasLLMSizeInt(Slot)*KVWidth)+(KVHead*Dim))+Column]);
-   end;
-   Sum:=Sum/sqrt(Dim);
-   Lag:=aPosition-Position;
-   if Lag<Extent then begin
-    for Column:=0 to Relative-1 do begin
-     if fWeights.GGUF then begin
-      Index:=(Lag*Relative)+Column;
-     end else begin
-      Index:=(Column*Extent)+Lag;
-     end;
-     Sum:=Sum+(R[(Head*Relative)+Column]*Profiles[Index]);
-    end;
-   end;
-   Scores[Position-Start]:=Sum;
-   Highest:=max(Highest,Sum);
-  end;
-
-  Total:=exp(Sinks[Head]-Highest);
-  for Position:=Start to aPosition do begin
-   Index:=Position-Start;
-   Scores[Index]:=exp(Scores[Index]-Highest);
-   Total:=Total+Scores[Index];
-  end;
-
-  // Read each ring-buffer row contiguously, accumulating in chronological order for every column.
-  FillChar(ValueSums[0],TPasLLMSizeInt(Dim)*SizeOf(TPasLLMDouble),0);
-  for Position:=Start to aPosition do begin
-
-   Slot:=Position mod Capacity;
-   Value:=@aCache^.Values[(TPasLLMSizeInt(Slot)*KVWidth)+(KVHead*Dim)];
-   ValueSum:=@ValueSums[0];
-   Weight:=Scores[Position-Start];
-
-   for Column:=0 to Dim-1 do begin
-    ValueSum^:=ValueSum^+(Weight*Value^);
-    inc(Value);
-    inc(ValueSum);
-   end;
-
-  end;
-
-  // Normalize and gate the completed head.
-  for Column:=0 to Dim-1 do begin
-   {
-   Sum:=0.0;
-   for Position:=Start to aPosition do begin
-    Slot:=Position mod Capacity;
-    Sum:=Sum+(Scores[Position-Start]*aCache^.Values[((TPasLLMSizeInt(Slot)*KVWidth)+(KVHead*Dim))+Column]);
-   end;
-   }
-   Index:=(TPasLLMSizeInt(Head)*Dim)+Column;
-   Attended[Index]:=(ValueSums[Column]/Total)*Sigmoid(Gate[Index]);
-  end;
-
+ // Short contexts stay on the calling thread.
+ Pool:=fWeights.HostPool;
+ if assigned(Pool) and (Heads>1) and ((TPasLLMInt64(length(Q))*((aPosition-Start)+1))>=65536) then begin
+  {$if declared(PasMPStaticRanges)}
+  Pool.ParallelForStatic(@Job,0,Heads-1,InklingHeads);
+  {$else}
+  Pool.Invoke(Pool.ParallelFor(@Job,0,Heads-1,InklingHeads,1,PasMPDefaultDepth,nil,0,0,0,false));
+  {$ifend}
+ end else begin
+  InklingHeads(nil,0,@Job,0,Heads-1);
  end;
  result:=fWeights.Linear(Name(HP+'wo_ud.weight',GP+'attn_output.weight'),Attended);
 
@@ -2442,11 +2478,26 @@ end;
 // The correction bias selects experts; only the uncorrected sigmoid scores weight their outputs.
 function TPasLLMInklingDecoder.MoE(const aLayer:TPasLLMInt32;const aInput,aMessage:TPasLLMFloatDynamicArray;var aVisit:TPasLLMInklingVisit):TPasLLMFloatDynamicArray;
 var Normal,Scores,Bias,Chosen,Gate,Mid,Branch:TPasLLMFloatDynamicArray;
-    Router:string;
+    Products,Inputs,Outputs:TPasLLMFloatDynamicArrayDynamicArray;
+    Router,Prefix:string;
     Experts:TPasLLMInt32DynamicArray;
     Rank,Index,Best,Top,Inner:TPasLLMInt32;
     Total,Factor,MaxScore:TPasLLMDouble;
     GateCap,UpCap:TPasLLMFloat;
+
+ // GGUF FP4 experts may carry an outer scale in addition to the scales inside the blocks.
+ procedure ScaleExpert(var aValues:TPasLLMFloatDynamicArray;const aName:string;const aExpert:TPasLLMInt32);
+ var Scale:TPasLLMFloatDynamicArray;
+     Column:TPasLLMInt32;
+ begin
+  if fWeights.Has(aName) then begin
+   Scale:=fWeights.Slice(aName,aExpert,1);
+   for Column:=0 to length(aValues)-1 do begin
+    aValues[Column]:=aValues[Column]*Scale[0];
+   end;
+  end;
+ end;
+
 begin
 
  Router:=Name(H(aLayer)+'mlp.gate.weight',G(aLayer)+'ffn_gate_inp.weight');
@@ -2473,9 +2524,7 @@ begin
  Need((length(Scores)=length(Bias)) and (Top>0) and (Top<=length(Scores)),'router dimensions');
  SetLength(Experts,Top);
  SetLength(Chosen,Top);
- for Index:=0 to length(Scores)-1 do begin
-  Scores[Index]:=Sigmoid(Scores[Index]);
- end;
+ fWeights.Activate(pointer(Scores),length(Scores),TPasLLMActivation.Sigmoid);
 
  Total:=0.0;
  for Rank:=0 to Top-1 do begin
@@ -2502,17 +2551,46 @@ begin
   exit;
  end;
 
- result:=nil;
- SetLength(result,fWidth);
+ // All selected experts see the same normalized input. Their outputs retain the order of selection.
+ Prefix:=G(aLayer)+'ffn_';
+ if not fWeights.TryHostBatch([Prefix+'gate_up_exps.weight'],[Normal],fWidth,Experts,Products) then begin
+  Products:=nil;
+ end;
+ SetLength(Inputs,Top);
  for Rank:=0 to Top-1 do begin
-  Gate:=Expert(aLayer,Experts[Rank],true,Normal);
+  if assigned(Products) then begin
+   Gate:=Products[Rank];
+   ScaleExpert(Gate,Prefix+'gate_up_exps.scale',Experts[Rank]);
+  end else begin
+   Gate:=Expert(aLayer,Experts[Rank],true,Normal);
+  end;
   Inner:=length(Gate) div 2;
   Need((Inner>0) and (length(Gate)=(2*Inner)),'expert activation width');
   SetLength(Mid,Inner);
+  Move(Gate[0],Mid[0],Inner*SizeOf(TPasLLMFloat));
+  fWeights.Activate(pointer(Mid),Inner,TPasLLMActivation.Sigmoid);
+  fWeights.Activate(pointer(Gate),Inner,TPasLLMActivation.SoftCap,GateCap);
+  fWeights.Activate(@Gate[Inner],Inner,TPasLLMActivation.SoftCap,UpCap);
   for Index:=0 to Inner-1 do begin
-   Mid[Index]:=((GateCap*tanh(Gate[Index]/GateCap))*Sigmoid(Gate[Index]))*(UpCap*tanh(Gate[Inner+Index]/UpCap));
+   Mid[Index]:=(Gate[Index]*Mid[Index])*Gate[Inner+Index];
   end;
-  Branch:=Expert(aLayer,Experts[Rank],false,Mid);
+  Inputs[Rank]:=Mid;
+  Mid:=nil;
+ end;
+
+ // Each selected down matrix consumes its own gated input.
+ if (not assigned(Products)) or (not fWeights.TryHostBatch([Prefix+'down_exps.weight'],Inputs,length(Inputs[0]),Experts,Outputs)) then begin
+  Outputs:=nil;
+ end;
+ result:=nil;
+ SetLength(result,fWidth);
+ for Rank:=0 to Top-1 do begin
+  if assigned(Outputs) then begin
+   Branch:=Outputs[Rank];
+   ScaleExpert(Branch,Prefix+'down_exps.scale',Experts[Rank]);
+  end else begin
+   Branch:=Expert(aLayer,Experts[Rank],false,Inputs[Rank]);
+  end;
   Need(length(Branch)=fWidth,'expert output width');
   for Index:=0 to fWidth-1 do begin
    result[Index]:=result[Index]+((Chosen[Rank]*Factor)*Branch[Index]);
@@ -2712,8 +2790,10 @@ begin
 
  result:=nil;
  SetLength(result,fWidth);
+ fWeights.Activate(pointer(Forget),fWidth,TPasLLMActivation.SoftCap,1.0);
+ fWeights.Activate(pointer(Gain),fWidth,TPasLLMActivation.SoftCap,1.0);
  for Index:=0 to fWidth-1 do begin
-  result[Index]:=((1.0-tanh(Forget[Index]))*aInput[Index])+(tanh(Gain[Index])*aMessage[Index]);
+  result[Index]:=((1.0-Forget[Index])*aInput[Index])+(Gain[Index]*aMessage[Index]);
  end;
 
 end;
@@ -2916,7 +2996,7 @@ begin
   Rows[0].State:=aEmbedding;
  end else begin
   Embedding:=Name(HF+'embed.weight','token_embd.weight');
-  NormWeights:=fWeights.Read(Name(HF+'embed_norm.weight','token_embd_norm.weight'));
+  NormWeights:=ReadNorm(Name(HF+'embed_norm.weight','token_embd_norm.weight'));
   for Index:=0 to length(Rows)-1 do begin
    Rows[Index].State:=Norm(fWeights.Slice(Embedding,TPasLLMInt64(aTokens[Index])*fWidth,fWidth),NormWeights,fEpsilon);
   end;
@@ -2959,7 +3039,7 @@ begin
  end;
 
  Query:=fWeights.Read(Name(HF+'attn_res.output_query','output_res_query.weight'));
- NormWeights:=fWeights.Read(Name(HF+'norm.weight','output_norm.weight'));
+ NormWeights:=ReadNorm(Name(HF+'norm.weight','output_norm.weight'));
  SetLength(aRows,length(Rows));
  for Index:=0 to length(Rows)-1 do begin
   Row:=@Rows[Index];

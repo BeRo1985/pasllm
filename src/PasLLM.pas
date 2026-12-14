@@ -12702,6 +12702,7 @@ end;
 
 constructor TPasLLMModelInferenceInstance.Create(const aModel:TPasLLMModel;const aSeed:TPasLLMUInt64);
 var LayerIndex,ExpertIndex:TPasLLMSizeInt;
+    WarmLogits:TPasLLMFloatDynamicArray;
 begin
  inherited Create; // Call the inherited constructor
 
@@ -12797,6 +12798,20 @@ begin
   fPCG32.Init(GetTickCount64); // Initialize the PCG32 random number generator with the current time
  end else begin
   fPCG32.Init(aSeed); // Initialize the PCG32 random number generator
+ end;
+
+ // Populate the device cache on the first token. The next one uses the resident decode pipelines.
+ // Neither step enters the sampler or the chat history. Reset releases the temporary sequence state.
+ if assigned(fLanguage) and (fGraphBackend is TPasLLMBackendGPU) and fLanguage.Weights.GGUF and
+    (fPasLLM.fLanguagePlacement=TPasLLMLanguagePlacement.Layers) and (fPasLLM.fDenseCacheMiB<>0) and
+    TPasLLMOffload.UsesDevice(0,fModel.fConfiguration.fCountLayers,fPasLLM.fDeviceLayers) and
+    (fModel.fConfiguration.fMaximumSequenceLength>1) then begin
+  try
+   fLanguage.Token(0,@WarmLogits);
+   fLanguage.Token(0,@WarmLogits);
+  finally
+   fLanguage.Reset;
+  end;
  end;
 
 end;
@@ -14298,6 +14313,9 @@ begin
    Batch:=min(fLanguage.PromptBlockSize,CountTokens-First);
    if Batch>1 then begin
     fLanguage.TokenBlock(slice(PPasLLMInt32Array(@aTokens[First])^,Batch),Rows);
+   end else if (TPasLLMForwardOutput.AllLogits in aOutputs) or
+               ((First=(CountTokens-1)) and (TPasLLMForwardOutput.LastLogits in aOutputs)) then begin
+    fLanguage.Token(aTokens[First],@Values);
    end else begin
     fLanguage.Token(aTokens[First]);
    end;
@@ -14317,7 +14335,9 @@ begin
     // Project the requested rows only. The final row also supplies the sampler.
     if (TPasLLMForwardOutput.AllLogits in aOutputs) or
        ((Index=(CountTokens-1)) and (TPasLLMForwardOutput.LastLogits in aOutputs)) then begin
-     Values:=fLanguage.Logits(Hidden);
+     if Batch>1 then begin
+      Values:=fLanguage.Logits(Hidden);
+     end;
      if length(Values)<>Vocabulary then begin
       raise EPasLLM.Create('Vocabulary projection has the wrong width');
      end;

@@ -96,7 +96,7 @@ type TPasLLMLanguageInput=record
        fSnapshotLimit:TPasLLMInt32;
        fOnMTPRow:TPasLLMLanguageSessionOnMTPRow;
        function HasMTPState:boolean;
-       procedure Apply(const aInput:TPasLLMLanguageInput);
+       procedure Apply(const aInput:TPasLLMLanguageInput;const aLogits:PPasLLMFloatDynamicArray=nil);
        procedure AppendEmbedding(const aToken:TPasLLMInt32;const aValues:TPasLLMFloatDynamicArray;const aOffset:TPasLLMSizeInt);
        function NextRope:integer;
        procedure RequireCommitted;
@@ -118,7 +118,7 @@ type TPasLLMLanguageInput=record
        function Rewind(const aPosition:TPasLLMInt32):TPasLLMInt32;
        function NeedsCheckpoints:boolean;
        procedure Checkpoint(const aPinned:boolean);
-       procedure Token(const aToken:integer);
+       procedure Token(const aToken:TPasLLMInt32;const aLogits:PPasLLMFloatDynamicArray=nil);
        procedure TokenBlock(const aTokens:array of TPasLLMInt32;out aRows:TPasLLMFloatDynamicArrayDynamicArray);
        procedure VerifyBlock(const aTokens:array of TPasLLMInt32;out aLogits:TPasLLMFloatDynamicArrayDynamicArray);
        procedure Commit(const aCount:TPasLLMInt32);
@@ -176,7 +176,7 @@ begin
  fOnMTPRow:=nil;
 
  // Bound the per-position residual banks held during a text prefill.
- if (fDecoder is TPasLLMMinistralDecoder) or (fDecoder is TPasLLMQwenHybridDecoder) or (fDecoder is TPasLLMGemma4Decoder) or
+ if (fDecoder is TPasLLMMinistralDecoder) or HasMTPState or (fDecoder is TPasLLMGemma4Decoder) or
     (((fDecoder is TPasLLMInklingDecoder) or (fDecoder is TPasLLMLFM3Decoder)) and fWeights.GGUF) then begin
   fPromptBlockSize:=32;
  end else begin
@@ -434,7 +434,7 @@ begin
  end;
 end;
 
-procedure TPasLLMLanguageSession.Apply(const aInput:TPasLLMLanguageInput);
+procedure TPasLLMLanguageSession.Apply(const aInput:TPasLLMLanguageInput;const aLogits:PPasLLMFloatDynamicArray);
 begin
 
  RequireCommitted;
@@ -446,7 +446,13 @@ begin
  end;
 
  try
-  fDecoder.Step(aInput.Token,fCount,aInput.Rope,aInput.Embedding,fHidden);
+  if (not assigned(aLogits)) or (not (fDecoder is TPasLLMQwenHybridDecoder)) or
+     (not TPasLLMQwenHybridDecoder(fDecoder).TryDeviceToken(aInput.Token,fCount,aInput.Rope,fHidden,aLogits^)) then begin
+   fDecoder.Step(aInput.Token,fCount,aInput.Rope,aInput.Embedding,fHidden);
+   if assigned(aLogits) then begin
+    aLogits^:=fDecoder.Logits(fHidden);
+   end;
+  end;
   if length(fHidden)<>fWidth then begin
    raise EReadError.Create('Decoder returned an invalid hidden width');
   end;
@@ -475,7 +481,8 @@ begin
  result:=(fDecoder is TPasLLMQwenHybridDecoder) or (fDecoder is TPasLLMQwenFlashDecoder);
 end;
 
-procedure TPasLLMLanguageSession.Token(const aToken:integer);
+// Supplying a logits destination lets the decoder record the vocabulary projection with the token.
+procedure TPasLLMLanguageSession.Token(const aToken:TPasLLMInt32;const aLogits:PPasLLMFloatDynamicArray);
 var Entry:TPasLLMLanguageInput;
     Axis,Position:integer;
 begin
@@ -487,13 +494,15 @@ begin
   Entry.Rope[Axis]:=Position;
  end;
  Entry.Next:=Position+1;
- Apply(Entry);
+ Apply(Entry,aLogits);
 
 end;
 
 procedure TPasLLMLanguageSession.TokenBlock(const aTokens:array of TPasLLMInt32;out aRows:TPasLLMFloatDynamicArrayDynamicArray);
 var Index,Axis,Next,Count:TPasLLMInt32;
     Entry:TPasLLMLanguageInput;
+    Residuals,Prediction:TPasLLMFloatDynamicArray;
+    Stride:TPasLLMSizeInt;
 begin
 
  // Reserve the entire block before advancing any recurrent state.
@@ -508,6 +517,7 @@ begin
 
  Next:=NextRope;
  Entry:=Default(TPasLLMLanguageInput);
+ Residuals:=nil;
  try
   if fDecoder is TPasLLMLFM3Decoder then begin
    TPasLLMLFM3Decoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
@@ -515,6 +525,8 @@ begin
    TPasLLMMinistralDecoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
   end else if fDecoder is TPasLLMQwenHybridDecoder then begin
    TPasLLMQwenHybridDecoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
+  end else if fDecoder is TPasLLMQwenFlashDecoder then begin
+   TPasLLMQwenFlashDecoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows,Residuals);
   end else if fDecoder is TPasLLMGemma4Decoder then begin
    TPasLLMGemma4Decoder(fDecoder).StepBlock(aTokens,fCount,Next,aRows);
   end else begin
@@ -548,11 +560,17 @@ begin
   raise;
  end;
 
- // Only Qwen-Hybrid among the decoders with a prediction head computes prompt blocks; its rows are the head's input.
- if assigned(fOnMTPRow) and (fDecoder is TPasLLMQwenHybridDecoder) then begin
+ // Flash-Next predicts from the residual streams of each position. Qwen-Hybrid uses the normalized output.
+ if assigned(fOnMTPRow) and HasMTPState then begin
+  Stride:=length(Residuals) div Count;
   for Index:=0 to Count-1 do begin
    Entry:=fInputs[(fCount-Count)+Index];
-   fOnMTPRow((fCount-Count)+Index,Entry.Token,Entry.Rope[0],aRows[Index]);
+   if assigned(Residuals) then begin
+    Prediction:=copy(Residuals,Index*Stride,Stride);
+   end else begin
+    Prediction:=aRows[Index];
+   end;
+   fOnMTPRow((fCount-Count)+Index,Entry.Token,Entry.Rope[0],Prediction);
   end;
  end;
 

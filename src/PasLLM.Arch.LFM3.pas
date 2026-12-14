@@ -192,6 +192,7 @@ type TPasLLMLFM3DeviceBlock=record
       Value:TPasLLMPackedMatrix;
       Gate:TPasLLMPackedMatrix;
       Tiles:TPasLLMInt32;
+      Partials:TPasLLMGPUBuffer;
       function Resolve(const aDecoder:TPasLLMLFM3Decoder;const aLayer:TPasLLMLFM3Layer):boolean;
       procedure RecordConvolution(const aDecoder:TPasLLMLFM3Decoder;const aGPU:TPasLLMBackendGPU;
                                   const aSource,aTarget,aRaw,aFiltered,aFilter,aHistory,aInputBias,aConvBias:TPasLLMGPUBuffer;
@@ -282,7 +283,7 @@ begin
 end;
 
 procedure RecordAttentionRow(const aDecoder:TPasLLMLFM3Decoder;const aGPU:TPasLLMBackendGPU;
-                             const aRaw,aTable,aQueries,aKeys,aValues,aAttended:TPasLLMGPUBuffer;
+                             const aRaw,aTable,aQueries,aKeys,aValues,aAttended,aPartials:TPasLLMGPUBuffer;
                              const aRows,aSlot,aTableStart,aRawStart,aOutputStart:TPasLLMInt32;const aCopyValue:boolean);
 var Context:TPasLLMGPUContext;
     Width,HeadWidth,KVWidth,Heads,KeyStart,Offset:TPasLLMInt32;
@@ -307,9 +308,13 @@ begin
  aGPU.RecordKernel(Context.GetKernel('qwenattentionprep',['scalarHeadGate'],[1]),[aRaw,aTable,aQueries,aKeys],
                    ['heads','width','rotary','tableOffset','keyOffset','epsilon','rawOffset'],
                    [Heads,HeadWidth,HeadWidth,aTableStart,Offset,PPasLLMUInt32(@aDecoder.fEpsilon)^,aRawStart],Heads+aDecoder.fKVHeads);
- aGPU.RecordKernel(Context.GetKernel('attention',[],[]),[aQueries,aKeys,aValues,aAttended],
-                   ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','qStride','kStride','vStride','yStride','yOffset'],
-                   [HeadWidth,Heads,aDecoder.fKVHeads,aRows-1,aRows,1,1,Width,KVWidth,KVWidth,Width,aOutputStart],Heads,1,(HeadWidth+255) div 256);
+ if assigned(aPartials) and (aRows>=128) then begin
+  PasLLMRecordAttentionTiles(aGPU,aQueries,aKeys,aValues,aAttended,aPartials,aRows,HeadWidth,Heads,aDecoder.fKVHeads,0);
+ end else begin
+  aGPU.RecordKernel(Context.GetKernel('attention',[],[]),[aQueries,aKeys,aValues,aAttended],
+                    ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','qStride','kStride','vStride','yStride','yOffset'],
+                    [HeadWidth,Heads,aDecoder.fKVHeads,aRows-1,aRows,1,1,Width,KVWidth,KVWidth,Width,aOutputStart],Heads,1,(HeadWidth+255) div 256);
+ end;
  aGPU.RecordKernel(Context.GetKernel('gated',['activation'],[8]),[aAttended,aQueries,aAttended],
                    ['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2','bOffset','aOffset','yOffset'],
                    [1,Width,1,1,1,1,1,1,Width,aOutputStart,aOutputStart],min(65535,1+((Width-1) div 256)));
@@ -332,7 +337,7 @@ begin
   Key.RecordProjection(aGPU,Key.ProjectionKernel(Context),aSource,aRaw,Width+aDecoder.fHeads,false);
   Value.RecordProjection(aGPU,Value.ProjectionKernel(Context),aSource,aValues,aSlot*KVWidth);
  end;
- RecordAttentionRow(aDecoder,aGPU,aRaw,aTable,aQueries,aKeys,aValues,aAttended,aRows,aSlot,aTableStart,0,0,not aPacked);
+ RecordAttentionRow(aDecoder,aGPU,aRaw,aTable,aQueries,aKeys,aValues,aAttended,Partials,aRows,aSlot,aTableStart,0,0,not aPacked);
  if aPacked then begin
   Output.RecordProjection(aGPU,Output.ProjectionKernel(Context),aAttended,aTarget);
  end;
@@ -1027,7 +1032,7 @@ begin
  KVWidth:=fKVHeads*fHeadWidth;
  Move(aKey[0],aLayer.Keys[aSlot*KVWidth],KVWidth*SizeOf(TPasLLMFloat));
  Move(aValue[0],aLayer.Values[aSlot*KVWidth],KVWidth*SizeOf(TPasLLMFloat));
- result:=HeartAttention(aQuery,aLayer.Keys,aLayer.Values,fHeads*fHeadWidth,KVWidth,fHeadWidth,aRows,aRows-1,true);
+ result:=fWeights.HostAttention(aQuery,aLayer.Keys,aLayer.Values,fHeads*fHeadWidth,KVWidth,fHeadWidth,aRows-1);
 
  // One scalar gate per query head precedes the output projection.
  for Head:=0 to fHeads-1 do begin
@@ -1053,9 +1058,7 @@ var Query,Key,Value,Gate,Output:TPasLLMFloatDynamicArray;
 
   if not assigned(Query) then begin
    Normalized:=NormalizedInput(aLayer,aInput);
-   Query:=fWeights.Linear(QueryName,Normalized);
-   Key:=fWeights.Linear(KeyName,Normalized);
-   Value:=fWeights.Linear(ValueName,Normalized);
+   fWeights.LinearQKV(QueryName,KeyName,ValueName,Normalized,fWidth,Query,Key,Value);
    Gate:=fWeights.Linear(GateName,Normalized);
 
    RequireSize(Query,Width,'attention query');
@@ -1160,6 +1163,7 @@ var Query,Key,Value,Gate,Output:TPasLLMFloatDynamicArray;
    end;
    Source:=Input;
    Destination:=fWeights.VectorOutput;
+   Matrices.Partials:=fWeights.AttentionTiles(Context,Rows,fHeadWidth,fHeads);
 
    GPU.BeginKernelBatch;
    try
@@ -1234,8 +1238,6 @@ function TPasLLMLFM3Decoder.ProjectFFN(const aLayer:TPasLLMLFM3Layer;
                                       const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
 var Gate,Up:TPasLLMFloatDynamicArray;
     GateName,UpName,DownName:string;
-    Index:TPasLLMInt32;
-    Value:PPasLLMFloat;
 begin
 
  // Run the two input projections, SwiGLU and output projection together once their GGUF weights are resident.
@@ -1247,13 +1249,9 @@ begin
  end;
 
  // Individual projections also populate the device cache on its first visit.
- Gate:=fWeights.Linear(GateName,aInput);
- Up:=fWeights.Linear(UpName,aInput);
+ fWeights.LinearPair(GateName,UpName,aInput,fWidth,Gate,Up);
  RequireSize(Up,length(Gate),'feed-forward gate');
- for Index:=0 to length(Gate)-1 do begin
-  Value:=@Gate[Index];
-  Value^:=(Value^*Sigmoid(Value^))*Up[Index];
- end;
+ fWeights.Activate(pointer(Gate),length(Gate),TPasLLMActivation.SwiGLU,0.0,nil,pointer(Up));
 
  result:=fWeights.Linear(DownName,Gate);
 
@@ -1267,7 +1265,7 @@ var GPU:TPasLLMBackendGPU;
     Item:PPasLLMLFM3PreparedLayer;
     Layer:PPasLLMLFM3Layer;
     Params:TPasLLMFloatDynamicArray;
-    Raw,Output,Queries,Residual,Branch,GateValues,UpValues,State,Input,Source,Target,Row,Destination:TPasLLMGPUBuffer;
+    Raw,Output,Queries,Residual,Branch,GateValues,UpValues,State,Input,Source,Target,Row,Destination,Partials:TPasLLMGPUBuffer;
     Count,Index,Width,KVWidth,FFNWidth,Offset,Tiles:TPasLLMInt32;
     RawCount,OutputCount,QueryCount,ParamCount:TPasLLMInt64;
     MaxBytes:TPasLLMUInt64;
@@ -1401,6 +1399,7 @@ begin
   end;
 
   // Each layer consumes the preceding residual. Only the last one writes a host-visible row.
+  Partials:=fWeights.AttentionTiles(Context,fPosition+1,fHeadWidth,fHeads);
   Row:=Input;
   GPU.BeginKernelBatch;
   try
@@ -1411,6 +1410,7 @@ begin
      Item^.Matrices.RecordConvolution(self,GPU,Source,Target,Raw,Output,Item^.Filter,Item^.History,
                                       Item^.Filter,Item^.Filter,Item^.Slot,true);
     end else begin
+     Item^.Matrices.Partials:=Partials;
      Item^.Matrices.RecordAttention(self,GPU,Source,Target,Raw,Input,Queries,Item^.Keys,Item^.Values,
                                     Output,Item^.Rows,Item^.Slot,Item^.TableStart,true);
     end;
@@ -1716,7 +1716,7 @@ begin
       Slot:=Slot mod fWindow;
       Rows:=min(Rows,fWindow);
      end;
-     RecordAttentionRow(self,GPU,Raw,Input,Queries,Keys,Values,Filtered,Rows,Slot,
+     RecordAttentionRow(self,GPU,Raw,Input,Queries,Keys,Values,Filtered,nil,Rows,Slot,
                         length(aHidden)+(Position*(3*fHeadWidth)),Position*RawWidth,Position*Width,true);
      if Verifying and (aLayer.Kind=TPasLLMLFM3LayerKind.SlidingAttention) and (Position<(aPositions-1)) then begin
       CaptureVerifyStates(Position,aLayerIndex,StatesAt(aLayerIndex,aLayerIndex,(fPosition+Position)+1),true);
@@ -1866,9 +1866,12 @@ begin
    end else begin
 
     // A row can see only the cache prefix already written, including across sliding-window wraparound.
-    Queries:=Project(Name('self_attn.q_proj.weight','attn_q.weight'),Input,fWidth,Width);
-    Keys:=Project(Name('self_attn.k_proj.weight','attn_k.weight'),Input,fWidth,KVWidth);
-    Values:=Project(Name('self_attn.v_proj.weight','attn_v.weight'),Input,fWidth,KVWidth);
+    fWeights.LinearQKV(Layer^.Prefix+Name('self_attn.q_proj.weight','attn_q.weight'),
+                       Layer^.Prefix+Name('self_attn.k_proj.weight','attn_k.weight'),
+                       Layer^.Prefix+Name('self_attn.v_proj.weight','attn_v.weight'),Input,fWidth,Queries,Keys,Values);
+    RequireSize(Queries,TPasLLMInt64(Positions)*Width,'attention queries');
+    RequireSize(Keys,TPasLLMInt64(Positions)*KVWidth,'attention keys');
+    RequireSize(Values,length(Keys),'attention values');
     Gates:=Project(Name('self_attn.gate_proj.weight','attn_gate.weight'),Input,fWidth,fHeads);
     fWeights.ReleaseState(Layer^.Keys,true);
     fWeights.ReleaseState(Layer^.Values,true);
@@ -1895,12 +1898,10 @@ begin
    Add(Hidden,Branch);
    Input:=copy(Hidden);
    Normalize(Input,Layer^.FFNNorm);
-   Gates:=Project(Name('feed_forward.w1.weight','ffn_gate.weight'),Input,fWidth,0);
-   Up:=Project(Name('feed_forward.w3.weight','ffn_up.weight'),Input,fWidth,length(Gates) div Positions);
-   for Column:=0 to length(Gates)-1 do begin
-    Value:=@Gates[Column];
-    Value^:=(Value^*Sigmoid(Value^))*Up[Column];
-   end;
+   fWeights.LinearPair(Layer^.Prefix+Name('feed_forward.w1.weight','ffn_gate.weight'),
+                       Layer^.Prefix+Name('feed_forward.w3.weight','ffn_up.weight'),Input,fWidth,Gates,Up);
+   RequireSize(Up,length(Gates),'feed-forward gates');
+   fWeights.Activate(pointer(Gates),length(Gates),TPasLLMActivation.SwiGLU,0.0,nil,pointer(Up));
    Branch:=Project(Name('feed_forward.w2.weight','ffn_down.weight'),Gates,length(Gates) div Positions,fWidth);
    if fSandwich then begin
     Normalize(Branch,Layer^.PostFFNNorm);

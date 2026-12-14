@@ -1700,11 +1700,15 @@ var Pool:TPasMP;
  // The source of a task as planar stereo, a mono source in both channels, filled up with silence to whole latent
  // frames, a repainted range behind its end included.
  function SourceWave:TPasLLMFloatDynamicArray;
- var Samples,Total,Index:TPasLLMInt64;
+ var Samples,Total:TPasLLMInt64;
+     Index:TPasLLMSizeInt;
      Channel:TPasLLMInt32;
  begin
   Samples:=length(aOptions.Source) div aOptions.SourceChannels;
   Total:=TPasLLMInt64(Frames)*PasLLMVAESamplesPerFrame;
+  if Total>(high(TPasLLMSizeInt) div (2*SizeOf(TPasLLMFloat))) then begin
+   raise EArgumentException.Create('Stereo source exceeds the addressable size');
+  end;
   result:=nil;
   SetLength(result,2*Total);
   for Channel:=0 to 1 do begin

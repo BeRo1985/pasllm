@@ -256,8 +256,9 @@ end;
 function PasLLMDecodeWAV(const aData:TPasLLMPointer;const aSize:TPasLLMSizeInt;out aAudio:TPasLLMAudioSamples;
                          out aBitsPerSample:TPasLLMInt32;out aFloat:boolean):boolean;
 var Data,Chunk,Samples:PPasLLMUInt8Array;
-    Position,ChunkLength,DataStart,DataSize,DS64DataSize,Frames,FrameIndex,BlockIndex,Blocks,BlockStart,
-    BlockBytes,FrameInBlock,GroupIndex,Groups,FactFrames,Remaining,ChunkStart,ChunkBytes,DeclaredDataSize:TPasLLMInt64;
+    Position,ChunkLength,DataStart,DataSize,DS64DataSize,Frames,Blocks,BlockStart,
+    BlockBytes,FrameInBlock,Groups,FactFrames,Remaining,ChunkStart,ChunkBytes,DeclaredDataSize:TPasLLMInt64;
+    FrameIndex,BlockIndex,GroupIndex:TPasLLMSizeInt;
     ChunkSize,RIFFSize:TPasLLMUInt32;
     Format,PCMFormat:TPasLLMAudioWAVFormat;
     HasData,SizesUnset:boolean;
@@ -386,6 +387,9 @@ begin
     end;
     aBitsPerSample:=Format.BitsPerSample;
     Frames:=DataSize div (ContainerBytes*Channels);
+    if Frames>(high(TPasLLMSizeInt) div (Channels*SizeOf(TPasLLMFloat))) then begin
+     exit;
+    end;
     aAudio.Frames:=Frames;
     SetLength(aAudio.Samples,Frames*Channels);
     Output:=@aAudio.Samples[0];
@@ -424,6 +428,9 @@ begin
     end;
     aBitsPerSample:=16;
     Frames:=DataSize div Channels;
+    if Frames>(high(TPasLLMSizeInt) div (Channels*SizeOf(TPasLLMFloat))) then begin
+     exit;
+    end;
     aAudio.Frames:=Frames;
     SetLength(aAudio.Samples,Frames*Channels);
     Output:=@aAudio.Samples[0];
@@ -458,6 +465,9 @@ begin
     end;
     if (FactFrames>=0) and (FactFrames<Frames) then begin
      Frames:=FactFrames;
+    end;
+    if Frames>(high(TPasLLMSizeInt) div (Channels*SizeOf(TPasLLMFloat))) then begin
+     exit;
     end;
     aAudio.Frames:=Frames;
     SetLength(aAudio.Samples,Frames*Channels);
@@ -517,7 +527,8 @@ function PasLLMEncodeWAV(const aAudio:TPasLLMAudioSamples;const aFormat:TPasLLMA
 var Info,Chunks:TPasLLMUInt8DynamicArray;
     Bits,BytesPerSample,FrameBytes,Channels,ChannelIndex,HeaderSize,At:TPasLLMInt32;
     Float,Extensible,Large:boolean;
-    DataBytes,FileBytes,FrameIndex,Offset:TPasLLMInt64;
+    DataBytes,FileBytes,Offset:TPasLLMInt64;
+    FrameIndex:TPasLLMSizeInt;
     Mask:TPasLLMUInt32;
     Value:TPasLLMInt32;
     Sample:TPasLLMFloat;
@@ -589,6 +600,11 @@ begin
  DataBytes:=TPasLLMInt64(aAudio.Frames)*FrameBytes;
  FileBytes:=((HeaderSize+DataBytes)+(DataBytes and 1))+length(Chunks);
  Large:=(FileBytes-8)>TPasLLMInt64($ffffffff);
+ {$if sizeof(pointer)<8}
+ if FileBytes>high(TPasLLMSizeInt) then begin
+  exit;
+ end;
+ {$ifend}
  SetLength(aData,FileBytes);
  At:=0;
  if Large then begin

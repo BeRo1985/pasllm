@@ -463,7 +463,8 @@ end;
 function TPasLLMStableAudio3Decoder.Chunk(const aLatents:TPasLLMFloatDynamicArray;
                                           const aStart,aCount:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var Input,Projected,Tokens,NewToken,Noise,Shifted:TPasLLMFloatDynamicArray;
-    Frame,Slot,Column,Index,BlockIndex,Padded,GroupSize,Offset:TPasLLMInt32;
+    Frame,Slot,Column,Index,BlockIndex,Padded:TPasLLMInt32;
+    GroupSize,Offset:TPasLLMSizeInt;
 begin
 
  SetLength(Noise,aCount*LatentWidth);

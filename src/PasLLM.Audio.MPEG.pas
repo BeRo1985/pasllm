@@ -983,7 +983,8 @@ const Taps=16;
       Beta=8.0;
 var Weights:TPasLLMAudioMPEGValues;
     Phase,Tap:TPasLLMInt32;
-    Index,Base,Source:TPasLLMInt64;
+    Index:TPasLLMSizeInt;
+    Base,Source:TPasLLMInt64;
     Distance,Position,Sum:TPasLLMDouble;
 begin
 
@@ -1006,6 +1007,9 @@ begin
 
  // Every sample of the higher rate from the samples around its position
  result:=nil;
+ if aLength>(high(TPasLLMSizeInt) div SizeOf(TPasLLMDouble)) then begin
+  raise EPasLLMAudio.Create('Interpolated MPEG samples exceed the addressable size');
+ end;
  SetLength(result,aLength);
  for Index:=0 to aLength-1 do begin
   Base:=Index div aFactor;

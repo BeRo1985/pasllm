@@ -66,12 +66,14 @@ unit PasLLM.Language.Tokenizer;
 
 interface
 
-uses SysUtils,PasLLM.Types,PasLLM.Loader.Language,PasLLM.Arch.ACEStep.LM.Grammar;
+uses SysUtils,FLRE,PasLLM.Types,PasLLM.Loader.Language,PasLLM.Arch.ACEStep.LM.Grammar;
 
 type TPasLLMLanguageTokenizer=class
       private
        fVocabulary:TPasLLMBPEVocabulary;
        fArchitecture:string;
+       fPattern:TFLRE;
+       function CreatePattern:TFLRE;
       public
        constructor Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
        constructor CreateQwen3(const aTokenizerFile:string;const aSize:TPasLLMInt32);
@@ -86,7 +88,7 @@ type TPasLLMLanguageTokenizer=class
 
 implementation
 
-uses Math,FLRE,PUCU;
+uses Math,PUCU;
 
 constructor TPasLLMLanguageTokenizer.Create(const aFile:TPasLLMLanguageFile;const aSize:integer);
 var Merges:TPasLLMUTF8StringDynamicArray;
@@ -110,6 +112,7 @@ begin
  end else begin
   fVocabulary:=TPasLLMBPEVocabulary.Create(aFile.TokenizerDirectory+'tokenizer.json',aSize,true,fArchitecture='gemma4',TokenRanks);
  end;
+ fPattern:=CreatePattern;
 
 end;
 
@@ -120,6 +123,7 @@ begin
 
  fArchitecture:='qwen3';
  fVocabulary:=TPasLLMBPEVocabulary.Create(aTokenizerFile,aSize,true);
+ fPattern:=CreatePattern;
 
 end;
 
@@ -133,16 +137,19 @@ begin
  end;
  fArchitecture:='qwen3';
  fVocabulary:=aVocabulary;
+ fPattern:=CreatePattern;
 
 end;
 
 destructor TPasLLMLanguageTokenizer.Destroy;
 begin
+ fPattern.Free;
  fVocabulary.Free;
  inherited Destroy;
 end;
 
-function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean;const aLimit:TPasLLMInt32):TPasLLMInt32DynamicArray;
+// A tokenizer keeps its architecture and compiled pattern for its entire lifetime.
+function TPasLLMLanguageTokenizer.CreatePattern:TFLRE;
 const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
       Prefix='[^\r\n\p{L}\p{N}]?';
       Upper='[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]';
@@ -155,8 +162,26 @@ const WhiteSpace='\p{Z}\x09-\x0d\x{85}';
       Qwen3=Contractions+'|'+Prefix+'\p{L}+|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n]*'+SpaceTail;
       Liquid=Contractions+'|'+Prefix+'\p{L}+|\p{N}{1,3}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n]*'+SpaceTail;
       Tekken=Prefix+Upper+'*'+Lower+'+|'+Prefix+Upper+'+'+Lower+'*|\p{N}| ?[^'+WhiteSpace+'\p{L}\p{N}]+[\r\n/]*'+SpaceTail;
-var Pattern:TFLRE;
-    First,Next,ID,Size,Used:integer;
+begin
+
+ if fArchitecture='inkling2_loop' then begin
+  result:=TFLRE.Create(Inkling,[rfUTF8]);
+ end else if fArchitecture='lfm3' then begin
+  result:=TFLRE.Create(Liquid,[rfUTF8]);
+ end else if fArchitecture='mistral3' then begin
+  result:=TFLRE.Create(Tekken,[rfUTF8]);
+ end else if fArchitecture='qwen3' then begin
+  result:=TFLRE.Create(Qwen3,[rfUTF8]);
+ end else if fArchitecture='gemma4' then begin
+  result:=nil;
+ end else begin
+  result:=TFLRE.Create(Qwen,[rfUTF8]);
+ end;
+
+end;
+
+function TPasLLMLanguageTokenizer.Encode(const aText:TPasLLMUTF8String;const aAllowSpecial:boolean;const aLimit:TPasLLMInt32):TPasLLMInt32DynamicArray;
+var First,Next,ID,Size,Used:TPasLLMInt32;
     Output:TPasLLMInt32DynamicArray;
     TokenRanks:boolean;
 
@@ -200,7 +225,7 @@ var Pattern:TFLRE;
   end;
   Posn:=1;
   while (Posn<=length(Piece)) and ((aLimit<=0) or (Used<aLimit)) do begin
-   if not Pattern.Match(Piece,Captures,Posn) or (Captures[0].Start<>Posn) or (Captures[0].Length<1) then begin
+   if not fPattern.Match(Piece,Captures,Posn) or (Captures[0].Start<>Posn) or (Captures[0].Length<1) then begin
     raise EConvertError.Create('Failed to split UTF-8 language input');
    end;
 
@@ -234,48 +259,31 @@ begin
   raise EConvertError.Create('Invalid UTF-8 language input');
  end;
  TokenRanks:=PasLLMIsQwen4(fArchitecture);
- if fArchitecture='inkling2_loop' then begin
-  Pattern:=TFLRE.Create(Inkling,[rfUTF8]);
- end else if fArchitecture='lfm3' then begin
-  Pattern:=TFLRE.Create(Liquid,[rfUTF8]);
- end else if fArchitecture='mistral3' then begin
-  Pattern:=TFLRE.Create(Tekken,[rfUTF8]);
- end else if fArchitecture='qwen3' then begin
-  Pattern:=TFLRE.Create(Qwen3,[rfUTF8]);
- end else if fArchitecture='gemma4' then begin
-  Pattern:=nil;
- end else begin
-  Pattern:=TFLRE.Create(Qwen,[rfUTF8]);
+
+ First:=1;
+ Next:=1;
+ Used:=0;
+ while aAllowSpecial and (Next<=length(aText)) and ((aLimit<=0) or (Used<aLimit)) do begin
+  ID:=fVocabulary.LiteralAt(aText,Next,Size);
+  if ID<0 then begin
+   inc(Next);
+  end else begin
+   Ordinary(copy(aText,First,Next-First));
+   Append([ID]);
+   inc(Next,Size);
+   First:=Next;
+  end;
  end;
 
- try
-  First:=1;
-  Next:=1;
-  Used:=0;
-  while aAllowSpecial and (Next<=length(aText)) and ((aLimit<=0) or (Used<aLimit)) do begin
-   ID:=fVocabulary.LiteralAt(aText,Next,Size);
-   if ID<0 then begin
-    inc(Next);
-   end else begin
-    Ordinary(copy(aText,First,Next-First));
-    Append([ID]);
-    inc(Next,Size);
-    First:=Next;
-   end;
-  end;
-
-  // The rest of the text, and with a limit only as many tokens as it allows
-  if (aLimit<=0) or (Used<aLimit) then begin
-   Ordinary(copy(aText,First,MaxInt));
-  end;
-  if (aLimit>0) and (Used>aLimit) then begin
-   Used:=aLimit;
-  end;
-  SetLength(Output,Used);
-  result:=Output;
- finally
-  Pattern.Free;
+ // The rest of the text, and with a limit only as many tokens as it allows
+ if (aLimit<=0) or (Used<aLimit) then begin
+  Ordinary(copy(aText,First,MaxInt));
  end;
+ if (aLimit>0) and (Used>aLimit) then begin
+  Used:=aLimit;
+ end;
+ SetLength(Output,Used);
+ result:=Output;
 
 end;
 

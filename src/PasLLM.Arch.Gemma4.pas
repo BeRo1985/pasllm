@@ -159,7 +159,7 @@ var Index,Shared:TPasLLMInt32;
     Cache:PPasLLMGemma4Cache;
     Latest:array[boolean] of TPasLLMInt32;
     Sliding:boolean;
-    LayerType:string;
+    LayerType,HF,GG:string;
     Types:TPasJSONItemArray;
     RoPE,Params:TPasJSONItemObject;
 begin
@@ -202,6 +202,20 @@ begin
   Cache:=@fCache[Index];
   Cache^.Source:=Latest[Sliding];
   Cache^.Sliding:=Sliding;
+
+  // Shared layers only normalize their own queries.
+  HF:='layers.'+IntToStr(Index)+'.';
+  GG:='blk.'+IntToStr(Index)+'.';
+  CacheNorm(Weight(HF+'self_attn.q_norm.weight',GG+'attn_q_norm.weight'));
+  if Cache^.Source=Index then begin
+   CacheNorm(Weight(HF+'self_attn.k_norm.weight',GG+'attn_k_norm.weight'));
+  end;
+  CacheNorm(Weight(HF+'input_layernorm.weight',GG+'attn_norm.weight'));
+  CacheNorm(Weight(HF+'post_attention_layernorm.weight',GG+'post_attention_norm.weight'));
+  CacheNorm(Weight(HF+'pre_feedforward_layernorm.weight',GG+'ffn_norm.weight'));
+  CacheNorm(Weight(HF+'post_feedforward_layernorm.weight',GG+'post_ffw_norm.weight'));
+  CacheNorm(Weight(HF+'post_per_layer_input_norm.weight',GG+'post_norm.weight'));
+  CacheNorm(Weight(HF+'layer_scalar',GG+'layer_output_scale.weight'));
 
   // Resolve the rotary parameters for the current attention type.
   if Sliding then begin
@@ -511,10 +525,9 @@ end;
 function TPasLLMGemma4Decoder.Attend(const aLayer,aPosition:TPasLLMInt32;
                                      const aInput:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
 var HFPrefix,GGUFPrefix:string;
-    Query,Key,Value,Scores,Context:TPasLLMFloatDynamicArray;
+    Query,Key,Value,Context:TPasLLMFloatDynamicArray;
     Cache:PPasLLMGemma4Cache;
-    Head,HeadWidth,KVHeads,KVWidth,Source,FirstPosition,Count,PositionIndex,CacheRow,Channel,Base,Offset:TPasLLMInt32;
-    DotProduct:TPasLLMDouble;
+    Head,HeadWidth,KVHeads,KVWidth,Source,CacheRow:TPasLLMInt32;
     Sliding:boolean;
 
  function Name(const aHF,aGG:string):string;
@@ -527,12 +540,18 @@ begin
  // Project the current query and apply the rotary parameters of this layer.
  HFPrefix:='layers.'+IntToStr(aLayer)+'.self_attn.';
  GGUFPrefix:='blk.'+IntToStr(aLayer)+'.';
- Query:=fWeights.Linear(Name('q_proj','attn_q'),aInput);
+ if fCache[aLayer].Source=aLayer then begin
+  fWeights.LinearQKV(Name('q_proj','attn_q'),Name('k_proj','attn_k'),Name('v_proj','attn_v'),aInput,fWidth,Query,Key,Value);
+ end else begin
+  Key:=nil;
+  Value:=nil;
+  Query:=fWeights.Linear(Name('q_proj','attn_q'),aInput);
+ end;
  HeadWidth:=length(Query) div fHeads;
  if (HeadWidth<=0) or (length(Query)<>(HeadWidth*fHeads)) then begin
   raise EConvertError.Create('Invalid Gemma 4 query dimensions');
  end;
- GemmaNorm(Query,fWeights.Read(Name('q_norm','attn_q_norm')),HeadWidth,fEpsilon);
+ GemmaNorm(Query,ReadNorm(Name('q_norm','attn_q_norm')),HeadWidth,fEpsilon);
 
  Cache:=@fCache[aLayer];
  Sliding:=Cache^.Sliding;
@@ -547,13 +566,11 @@ begin
  fWeights.ReleaseState(Cache^.Values,true);
  if Source=aLayer then begin
 
-  Key:=fWeights.Linear(Name('k_proj','attn_k'),aInput);
-  Value:=fWeights.Linear(Name('v_proj','attn_v'),aInput);
   KVWidth:=length(Key);
   if (KVWidth<=0) or ((KVWidth mod HeadWidth)<>0) or (length(Value)<>KVWidth) then begin
    raise EConvertError.Create('Invalid Gemma 4 key/value dimensions');
   end;
-  GemmaNorm(Key,fWeights.Read(Name('k_norm','attn_k_norm')),HeadWidth,fEpsilon);
+  GemmaNorm(Key,ReadNorm(Name('k_norm','attn_k_norm')),HeadWidth,fEpsilon);
   GemmaNorm(Value,nil,HeadWidth,fEpsilon);
   for Head:=0 to (KVWidth div HeadWidth)-1 do begin
    GemmaRotate(Key,Head*HeadWidth,HeadWidth,aPosition,fTheta[Sliding],fFraction[Sliding]);
@@ -578,43 +595,7 @@ begin
   raise EConvertError.Create('Incompatible Gemma 4 grouped query heads');
  end;
 
- FirstPosition:=0;
- if Sliding then begin
-  FirstPosition:=max(0,aPosition-fWindow+1);
- end;
- Count:=aPosition-FirstPosition+1;
- SetLength(Scores,Count);
- SetLength(Context,length(Query));
-
- for Head:=0 to fHeads-1 do begin
-  Offset:=(Head div (fHeads div KVHeads))*HeadWidth;
-  for PositionIndex:=0 to Count-1 do begin
-   CacheRow:=FirstPosition+PositionIndex;
-   if Sliding then begin
-    CacheRow:=CacheRow mod fWindow;
-   end;
-   Base:=(CacheRow*KVWidth)+Offset;
-   DotProduct:=0.0;
-   for Channel:=0 to HeadWidth-1 do begin
-    DotProduct:=DotProduct+(Query[(Head*HeadWidth)+Channel]*Cache^.Keys[Base+Channel]);
-   end;
-   Scores[PositionIndex]:=DotProduct;
-  end;
-
-  GemmaSoftmax(Scores,Count);
-  for PositionIndex:=0 to Count-1 do begin
-   CacheRow:=FirstPosition+PositionIndex;
-   if Sliding then begin
-    CacheRow:=CacheRow mod fWindow;
-   end;
-   Base:=(CacheRow*KVWidth)+Offset;
-   for Channel:=0 to HeadWidth-1 do begin
-    Context[(Head*HeadWidth)+Channel]:=Context[(Head*HeadWidth)+Channel]+
-                                       (Scores[PositionIndex]*Cache^.Values[Base+Channel]);
-   end;
-  end;
- end;
-
+ Context:=fWeights.HostAttention(Query,Cache^.Keys,Cache^.Values,length(Query),KVWidth,HeadWidth,aPosition,ord(Sliding)*fWindow);
  result:=fWeights.Linear(Name('o_proj','attn_output'),Context);
 
 end;
@@ -624,13 +605,10 @@ end;
 function TPasLLMGemma4Decoder.PromptAttend(const aLayer,aPositions:TPasLLMInt32;const aInput:TPasLLMFloatDynamicArray;
                                           var aPending:TPasLLMGemma4PendingRows):TPasLLMFloatDynamicArray;
 var HFPrefix,GGUFPrefix:string;
-    Query,Key,Value,Scores,Context:TPasLLMFloatDynamicArray;
+    Query,Key,Value,Context:TPasLLMFloatDynamicArray;
     Cache:PPasLLMGemma4Cache;
     Pending:PPasLLMGemma4Pending;
-    Keys,Values:PPasLLMFloatArray;
-    Head,Row,HeadWidth,QueryWidth,KVHeads,KVWidth,Source,Position,FirstPosition,Count,PositionIndex,Channel,Offset:TPasLLMInt32;
-    Base,QueryBase:TPasLLMSizeInt;
-    DotProduct:TPasLLMDouble;
+    Head,Row,HeadWidth,QueryWidth,KVHeads,KVWidth,Source:TPasLLMInt32;
     Sliding:boolean;
 
  function Name(const aHF,aGG:string):string;
@@ -638,37 +616,24 @@ var HFPrefix,GGUFPrefix:string;
   result:=Weight(HFPrefix+aHF+'.weight',GGUFPrefix+aGG+'.weight');
  end;
 
- // The rows of a visible position and the offset of its row: the block rows from the first position of the block on,
- // else the cache rows.
- function Locate(const aVisible:TPasLLMInt32;out aKeys,aValues:PPasLLMFloatArray):TPasLLMSizeInt;
- begin
-  if aVisible>=fLength then begin
-   aKeys:=pointer(Pending^.Keys);
-   aValues:=pointer(Pending^.Values);
-   result:=TPasLLMSizeInt(aVisible-fLength)*KVWidth;
-  end else begin
-   aKeys:=pointer(Cache^.Keys);
-   aValues:=pointer(Cache^.Values);
-   if Sliding then begin
-    result:=TPasLLMSizeInt(aVisible mod fWindow)*KVWidth;
-   end else begin
-    result:=TPasLLMSizeInt(aVisible)*KVWidth;
-   end;
-  end;
- end;
-
 begin
 
  // Project and rotate the queries of all positions together.
  HFPrefix:='layers.'+IntToStr(aLayer)+'.self_attn.';
  GGUFPrefix:='blk.'+IntToStr(aLayer)+'.';
- Query:=fWeights.LinearRows(Name('q_proj','attn_q'),aInput,fWidth);
+ if fCache[aLayer].Source=aLayer then begin
+  fWeights.LinearQKV(Name('q_proj','attn_q'),Name('k_proj','attn_k'),Name('v_proj','attn_v'),aInput,fWidth,Query,Key,Value);
+ end else begin
+  Key:=nil;
+  Value:=nil;
+  Query:=fWeights.LinearRows(Name('q_proj','attn_q'),aInput,fWidth);
+ end;
  QueryWidth:=length(Query) div aPositions;
  HeadWidth:=QueryWidth div fHeads;
  if (HeadWidth<=0) or (length(Query)<>((HeadWidth*fHeads)*aPositions)) then begin
   raise EConvertError.Create('Invalid Gemma 4 query dimensions');
  end;
- GemmaNorm(Query,fWeights.Read(Name('q_norm','attn_q_norm')),HeadWidth,fEpsilon);
+ GemmaNorm(Query,ReadNorm(Name('q_norm','attn_q_norm')),HeadWidth,fEpsilon);
 
  Cache:=@fCache[aLayer];
  Sliding:=Cache^.Sliding;
@@ -686,13 +651,11 @@ begin
  fWeights.ReleaseState(Cache^.Values,true);
  if Source=aLayer then begin
 
-  Key:=fWeights.LinearRows(Name('k_proj','attn_k'),aInput,fWidth);
-  Value:=fWeights.LinearRows(Name('v_proj','attn_v'),aInput,fWidth);
   KVWidth:=length(Key) div aPositions;
   if (KVWidth<=0) or ((KVWidth mod HeadWidth)<>0) or (length(Key)<>(KVWidth*aPositions)) or (length(Value)<>length(Key)) then begin
    raise EConvertError.Create('Invalid Gemma 4 key/value dimensions');
   end;
-  GemmaNorm(Key,fWeights.Read(Name('k_norm','attn_k_norm')),HeadWidth,fEpsilon);
+  GemmaNorm(Key,ReadNorm(Name('k_norm','attn_k_norm')),HeadWidth,fEpsilon);
   GemmaNorm(Value,nil,HeadWidth,fEpsilon);
   for Row:=0 to aPositions-1 do begin
    for Head:=0 to (KVWidth div HeadWidth)-1 do begin
@@ -711,42 +674,8 @@ begin
   raise EConvertError.Create('Incompatible Gemma 4 grouped query heads');
  end;
 
- // Normalize the scores of each query head over the visible positions in the order of single steps.
- SetLength(Context,length(Query));
- for Row:=0 to aPositions-1 do begin
-
-  Position:=fLength+Row;
-  FirstPosition:=0;
-  if Sliding then begin
-   FirstPosition:=max(0,Position-fWindow+1);
-  end;
-  Count:=Position-FirstPosition+1;
-  SetLength(Scores,Count);
-  QueryBase:=TPasLLMSizeInt(Row)*QueryWidth;
-
-  for Head:=0 to fHeads-1 do begin
-   Offset:=(Head div (fHeads div KVHeads))*HeadWidth;
-   for PositionIndex:=0 to Count-1 do begin
-    Base:=Locate(FirstPosition+PositionIndex,Keys,Values)+Offset;
-    DotProduct:=0.0;
-    for Channel:=0 to HeadWidth-1 do begin
-     DotProduct:=DotProduct+(Query[(QueryBase+(Head*HeadWidth))+Channel]*Keys^[Base+Channel]);
-    end;
-    Scores[PositionIndex]:=DotProduct;
-   end;
-
-   GemmaSoftmax(Scores,Count);
-   for PositionIndex:=0 to Count-1 do begin
-    Base:=Locate(FirstPosition+PositionIndex,Keys,Values)+Offset;
-    for Channel:=0 to HeadWidth-1 do begin
-     Context[(QueryBase+(Head*HeadWidth))+Channel]:=Context[(QueryBase+(Head*HeadWidth))+Channel]+
-                                                    (Scores[PositionIndex]*Values^[Base+Channel]);
-    end;
-   end;
-  end;
-
- end;
-
+ Context:=fWeights.HostAttention(Query,Cache^.Keys,Cache^.Values,QueryWidth,KVWidth,HeadWidth,fLength,
+                                 ord(Sliding)*fWindow,Pending^.Keys,Pending^.Values);
  result:=fWeights.LinearRows(Name('o_proj','attn_output'),Context,QueryWidth);
 
 end;
@@ -1283,7 +1212,7 @@ var HFPrefix,GGUFPrefix:string;
 
  procedure Normalize(var aValues:TPasLLMFloatDynamicArray;const aHF,aGG:string);
  begin
-  GemmaNorm(aValues,fWeights.Read(Name(aHF,aGG)),fWidth,fEpsilon);
+  GemmaNorm(aValues,ReadNorm(Name(aHF,aGG)),fWidth,fEpsilon);
  end;
 
 begin
@@ -1355,11 +1284,11 @@ begin
   // Apply the gated MLP and restore the residual.
   Norm:=copy(Hidden);
   Normalize(Norm,'pre_feedforward_layernorm','ffn_norm');
-  Gate:=fWeights.Linear(Name('mlp.gate_proj','ffn_gate'),Norm);
-  Up:=fWeights.Linear(Name('mlp.up_proj','ffn_up'),Norm);
-  for Index:=0 to length(Gate)-1 do begin
-   Gate[Index]:=GemmaGELU(Gate[Index])*Up[Index];
+  fWeights.LinearPair(Name('mlp.gate_proj','ffn_gate'),Name('mlp.up_proj','ffn_up'),Norm,fWidth,Gate,Up);
+  if length(Gate)<>length(Up) then begin
+   raise EConvertError.Create('Invalid Gemma 4 feed-forward dimensions');
   end;
+  fWeights.Activate(pointer(Gate),length(Gate),TPasLLMActivation.GEGLU,0.0,nil,pointer(Up));
   Branch:=fWeights.Linear(Name('mlp.down_proj','ffn_down'),Gate);
   Normalize(Branch,'post_feedforward_layernorm','post_ffw_norm');
   GemmaResidual(Hidden,Branch);
@@ -1369,14 +1298,12 @@ begin
   if length(Gate)<>fPerLayer then begin
    raise EConvertError.Create('Invalid Gemma 4 per-layer input gate');
   end;
-  for Index:=0 to fPerLayer-1 do begin
-   Gate[Index]:=GemmaGELU(Gate[Index])*PerLayer[(Layer*fPerLayer)+Index];
-  end;
+  fWeights.Activate(pointer(Gate),fPerLayer,TPasLLMActivation.GEGLU,0.0,nil,@PerLayer[Layer*fPerLayer]);
   Branch:=fWeights.Linear(Name('per_layer_projection','proj'),Gate);
   Normalize(Branch,'post_per_layer_input_norm','post_norm');
   GemmaResidual(Hidden,Branch);
 
-  Scale:=fWeights.Read(Weight(HFPrefix+'layer_scalar',GGUFPrefix+'layer_output_scale.weight'));
+  Scale:=ReadNorm(Weight(HFPrefix+'layer_scalar',GGUFPrefix+'layer_output_scale.weight'));
   for Index:=0 to fWidth-1 do begin
    Hidden[Index]:=Hidden[Index]*Scale[0];
   end;
@@ -1403,7 +1330,7 @@ var First,Positions,Position,Layer,Index,Row,Vocabulary,LookupSize:TPasLLMInt32;
 
  procedure Normalize(var aValues:TPasLLMFloatDynamicArray;const aHF,aGG:string);
  begin
-  GemmaNorm(aValues,fWeights.Read(Name(aHF,aGG)),fWidth,fEpsilon);
+  GemmaNorm(aValues,ReadNorm(Name(aHF,aGG)),fWidth,fEpsilon);
  end;
 
  // Layers on the device run a block only with resident matrices, the first scalar visit puts them there.
@@ -1542,14 +1469,11 @@ begin
     // Apply the gated MLP to all rows and restore the residual.
     Norm:=copy(Hidden);
     Normalize(Norm,'pre_feedforward_layernorm','ffn_norm');
-    Gate:=fWeights.LinearRows(Name('mlp.gate_proj','ffn_gate'),Norm,fWidth);
-    Up:=fWeights.LinearRows(Name('mlp.up_proj','ffn_up'),Norm,fWidth);
+    fWeights.LinearPair(Name('mlp.gate_proj','ffn_gate'),Name('mlp.up_proj','ffn_up'),Norm,fWidth,Gate,Up);
     if (length(Up)<>length(Gate)) or ((length(Gate) mod Positions)<>0) then begin
      raise EConvertError.Create('Invalid Gemma 4 feed-forward dimensions');
     end;
-    for Index:=0 to length(Gate)-1 do begin
-     Gate[Index]:=GemmaGELU(Gate[Index])*Up[Index];
-    end;
+    fWeights.Activate(pointer(Gate),length(Gate),TPasLLMActivation.GEGLU,0.0,nil,pointer(Up));
     Branch:=fWeights.LinearRows(Name('mlp.down_proj','ffn_down'),Gate,length(Gate) div Positions);
     Normalize(Branch,'post_feedforward_layernorm','post_ffw_norm');
     GemmaResidual(Hidden,Branch);
@@ -1560,16 +1484,15 @@ begin
      raise EConvertError.Create('Invalid Gemma 4 per-layer input gate');
     end;
     for Position:=0 to Positions-1 do begin
-     for Index:=0 to fPerLayer-1 do begin
-      Row:=(Position*fPerLayer)+Index;
-      Gate[Row]:=GemmaGELU(Gate[Row])*PerLayer[((TPasLLMSizeInt(Position)*LookupSize)+(Layer*fPerLayer))+Index];
-     end;
+     Row:=Position*fPerLayer;
+     fWeights.Activate(@Gate[Row],fPerLayer,TPasLLMActivation.GEGLU,0.0,nil,
+                       @PerLayer[(TPasLLMSizeInt(Position)*LookupSize)+(Layer*fPerLayer)]);
     end;
     Branch:=fWeights.LinearRows(Name('per_layer_projection','proj'),Gate,fPerLayer);
     Normalize(Branch,'post_per_layer_input_norm','post_norm');
     GemmaResidual(Hidden,Branch);
 
-    Scale:=fWeights.Read(Weight(HFPrefix+'layer_scalar',GGUFPrefix+'layer_output_scale.weight'));
+    Scale:=ReadNorm(Weight(HFPrefix+'layer_scalar',GGUFPrefix+'layer_output_scale.weight'));
     for Index:=0 to length(Hidden)-1 do begin
      Hidden[Index]:=Hidden[Index]*Scale[0];
     end;
@@ -1648,7 +1571,6 @@ var Name:string;
     Matrix:TPasLLMPackedMatrix;
     Raw:TPasLLMGPUBuffer;
     Project,Softcap:TPasLLMGPUKernel;
-    Index:TPasLLMSizeInt;
 begin
 
  Name:=OutputWeight;
@@ -1687,9 +1609,7 @@ begin
 
  result:=fWeights.Linear(Name,aHidden);
  if Cap>0.0 then begin
-  for Index:=0 to length(result)-1 do begin
-   result[Index]:=Cap*tanh(result[Index]/Cap);
-  end;
+  fWeights.Activate(pointer(result),length(result),TPasLLMActivation.SoftCap,Cap);
  end;
 
 end;

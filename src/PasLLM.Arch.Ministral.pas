@@ -215,8 +215,6 @@ end;
 function GatedMLP(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;const aInput:TPasLLMFloatDynamicArray;
                   const aWidth:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var Gate,Up:TPasLLMFloatDynamicArray;
-    Value,Factor:TPasLLMFloat;
-    Index:TPasLLMSizeInt;
 begin
 
  if aWeights.GGUF and aWeights.TryGatedMLP(aPrefix,aInput,result,length(aInput) div aWidth) then begin
@@ -224,20 +222,15 @@ begin
  end;
 
  // Compute the two input projections before applying the SiLU gate.
- Gate:=ProjectRows(aWeights,aPrefix+'gate_proj.weight',aInput,aWidth);
- Up:=ProjectRows(aWeights,aPrefix+'up_proj.weight',aInput,aWidth);
+ if aWeights.GGUF then begin
+  aWeights.LinearPair(aPrefix+'gate_proj.weight',aPrefix+'up_proj.weight',aInput,aWidth,Gate,Up);
+ end else begin
+  Gate:=ProjectRows(aWeights,aPrefix+'gate_proj.weight',aInput,aWidth);
+  Up:=ProjectRows(aWeights,aPrefix+'up_proj.weight',aInput,aWidth);
+ end;
  RequireWidth(Up,length(Gate));
 
- for Index:=0 to length(Gate)-1 do begin
-  Value:=Gate[Index];
-  if Value<0.0 then begin
-   Factor:=exp(Value);
-   Factor:=Factor/(1.0+Factor);
-  end else begin
-   Factor:=1.0/(1.0+exp(-Value));
-  end;
-  Gate[Index]:=(Value*Factor)*Up[Index];
- end;
+ aWeights.Activate(pointer(Gate),length(Gate),TPasLLMActivation.SwiGLU,0.0,nil,pointer(Up));
 
  result:=ProjectRows(aWeights,aPrefix+'down_proj.weight',Gate,length(Gate) div (length(aInput) div aWidth));
 
@@ -395,7 +388,7 @@ end;
 function TPasLLMMinistralDecoder.Attention(var aLayer:TPasLLMMinistralLayer;const aInput,aRotary,aScales:TPasLLMFloatDynamicArray;
                                           const aPosition:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var Prefix:string;
-    Q,K,V,Row,AttendedRows:TPasLLMFloatDynamicArray;
+    Q,K,V,AttendedRows:TPasLLMFloatDynamicArray;
     GPU:TPasLLMBackendGPU;
     KV,Capacity,MaxPositions:TPasLLMSizeInt;
     Width,Positions,Position,Column,EndPosition:TPasLLMInt32;
@@ -404,9 +397,13 @@ var Prefix:string;
  procedure ProjectInputs;
  begin
   if not assigned(Q) then begin
-   Q:=ProjectRows(fWeights,Prefix+'q_proj.weight',aInput,fWidth);
-   K:=ProjectRows(fWeights,Prefix+'k_proj.weight',aInput,fWidth);
-   V:=ProjectRows(fWeights,Prefix+'v_proj.weight',aInput,fWidth);
+   if fWeights.GGUF then begin
+    fWeights.LinearQKV(Prefix+'q_proj.weight',Prefix+'k_proj.weight',Prefix+'v_proj.weight',aInput,fWidth,Q,K,V);
+   end else begin
+    Q:=ProjectRows(fWeights,Prefix+'q_proj.weight',aInput,fWidth);
+    K:=ProjectRows(fWeights,Prefix+'k_proj.weight',aInput,fWidth);
+    V:=ProjectRows(fWeights,Prefix+'v_proj.weight',aInput,fWidth);
+   end;
    RequireWidth(Q,TPasLLMInt64(Width)*Positions);
    RequireWidth(K,TPasLLMInt64(KV)*Positions);
    RequireWidth(V,length(K));
@@ -416,7 +413,7 @@ var Prefix:string;
  function DeviceAttention(out aOutput:TPasLLMFloatDynamicArray):boolean;
  var Context:TPasLLMGPUContext;
      QueryMatrix,KeyMatrix,ValueMatrix,OutputMatrix:TPasLLMPackedMatrix;
-     Raw,Input,Phases,Queries,Keys,Values,Attended:TPasLLMGPUBuffer;
+     Raw,Input,Phases,Queries,Keys,Values,Attended,Partials:TPasLLMGPUBuffer;
      Prepare,Attend:TPasLLMGPUKernel;
      Projected,Tables:TPasLLMFloatDynamicArray;
      RawCount,RawWidth:TPasLLMInt64;
@@ -501,6 +498,10 @@ var Prefix:string;
 
    Prepare:=Context.GetKernel('ministralrope',[],[]);
    Attend:=Context.GetKernel('attention',[],[]);
+   Partials:=nil;
+   if Positions=1 then begin
+    Partials:=fWeights.AttentionTiles(Context,EndPosition,fHeadWidth,fHeads);
+   end;
    GPU.BeginKernelBatch;
    try
 
@@ -520,9 +521,13 @@ var Prefix:string;
     GPU.RecordKernel(Prepare,[Raw,Phases,Queries,Keys,Values],['heads','keyHeads','width','offset','interleaved','queryScale','scaleOffset'],
                      [fHeads,fKVHeads,fHeadWidth,aPosition*KV,ord(fWeights.GGUF),PPasLLMUInt32(@aScales[0])^,ScaleOffset],
                      (fHeadWidth+127) div 128,fHeads+fKVHeads,Positions);
-    GPU.RecordKernel(Attend,[Queries,Keys,Values,Attended],
-                     ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','qStride','kStride','vStride','yStride'],
-                     [fHeadWidth,fHeads,fKVHeads,aPosition,EndPosition,1,Positions,Width,KV,KV,Width],fHeads,Positions,(fHeadWidth+255) div 256);
+    if assigned(Partials) then begin
+     PasLLMRecordAttentionTiles(GPU,Queries,Keys,Values,Attended,Partials,EndPosition,fHeadWidth,fHeads,fKVHeads,0);
+    end else begin
+     GPU.RecordKernel(Attend,[Queries,Keys,Values,Attended],
+                      ['headDim','queryHeads','keyValueHeads','position','maximumSequenceLength','causal','columns','qStride','kStride','vStride','yStride'],
+                      [fHeadWidth,fHeads,fKVHeads,aPosition,EndPosition,1,Positions,Width,KV,KV,Width],fHeads,Positions,(fHeadWidth+255) div 256);
+    end;
     if Resident then begin
      if Positions=1 then begin
       OutputMatrix.RecordProjection(GPU,OutputMatrix.ProjectionKernel(Context),Attended,fWeights.VectorOutput);
@@ -602,16 +607,7 @@ begin
  // Store the block once and expose only the causal prefix to each individual query.
  Move(K[0],aLayer.Keys[aPosition*KV],length(K)*SizeOf(TPasLLMFloat));
  Move(V[0],aLayer.Values[aPosition*KV],length(V)*SizeOf(TPasLLMFloat));
- if Positions=1 then begin
-  AttendedRows:=HeartAttention(Q,aLayer.Keys,aLayer.Values,Width,KV,fHeadWidth,EndPosition,aPosition,true);
- end else begin
-  SetLength(AttendedRows,length(Q));
-  for Position:=0 to Positions-1 do begin
-   Row:=HeartAttention(copy(Q,Position*Width,Width),aLayer.Keys,aLayer.Values,Width,KV,fHeadWidth,
-                       (aPosition+Position)+1,aPosition+Position,true);
-   Move(Row[0],AttendedRows[Position*Width],Width*SizeOf(TPasLLMFloat));
-  end;
- end;
+ AttendedRows:=fWeights.HostAttention(Q,aLayer.Keys,aLayer.Values,Width,KV,fHeadWidth,aPosition);
  result:=ProjectRows(fWeights,Prefix+'o_proj.weight',AttendedRows,Width);
 
 end;
