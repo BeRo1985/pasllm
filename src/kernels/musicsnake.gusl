@@ -1,0 +1,31 @@
+// The bottleneck has one parameter per channel. Spatial blocks share parameters by frequency.
+buffer readonly float source[];
+buffer readonly float alpha[];
+buffer readonly float inverseBeta[];
+buffer writeonly float target[];
+push uint count;
+push uint channels;
+push uint bins;
+push uint split;
+push uint offset;
+kernel(256) void main() {
+  uint index = (((groupID.y * 32768u) + groupID.x) * 256u) + localIndex;
+  if (index < count) {
+    uint row = index / channels;
+    uint channel = index % channels;
+    uint factor = bins == 1u ? channel : row % bins;
+    uint src = index;
+    if (split == 1u) {
+      src = ((row / bins) * channels * bins) + (channel * bins) + (row % bins);
+    }
+    if (split == 2u) {
+      src = (row * channels * 2u) + channel;
+    }
+    float value = source[offset + src];
+    if (split == 0u) {
+      float wave = sin(value * alpha[factor]);
+      value += wave * wave * inverseBeta[factor];
+    }
+    target[index] = value;
+  }
+}

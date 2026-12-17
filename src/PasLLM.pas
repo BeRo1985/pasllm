@@ -1773,6 +1773,7 @@ type PPPasLLMInt8=PasLLM.Types.PPPasLLMInt8;
        procedure SetSpeculativeMode(const aValue:TPasLLMSpeculativeMode);
        procedure SetSpeculativeMaximumDraft(const aValue:TPasLLMInt32);
        procedure WarmSpeculation(const aMode:TPasLLMSpeculativeMode;const aDepth:TPasLLMInt32);
+       procedure WarmLanguageDevice;
        procedure SetSpeculativeDraftModel(const aValue:TPasLLMModel);
        procedure ReleaseSpeculativeDraftModel;
        function PrepareSpeculativeDraftModel:TPasLLMDrafter;
@@ -12702,7 +12703,6 @@ end;
 
 constructor TPasLLMModelInferenceInstance.Create(const aModel:TPasLLMModel;const aSeed:TPasLLMUInt64);
 var LayerIndex,ExpertIndex:TPasLLMSizeInt;
-    WarmLogits:TPasLLMFloatDynamicArray;
 begin
  inherited Create; // Call the inherited constructor
 
@@ -12800,19 +12800,8 @@ begin
   fPCG32.Init(aSeed); // Initialize the PCG32 random number generator
  end;
 
- // Populate the device cache on the first token. The next one uses the resident decode pipelines.
- // Neither step enters the sampler or the chat history. Reset releases the temporary sequence state.
- if assigned(fLanguage) and (fGraphBackend is TPasLLMBackendGPU) and fLanguage.Weights.GGUF and
-    (fPasLLM.fLanguagePlacement=TPasLLMLanguagePlacement.Layers) and (fPasLLM.fDenseCacheMiB<>0) and
-    TPasLLMOffload.UsesDevice(0,fModel.fConfiguration.fCountLayers,fPasLLM.fDeviceLayers) and
-    (fModel.fConfiguration.fMaximumSequenceLength>1) then begin
-  try
-   fLanguage.Token(0,@WarmLogits);
-   fLanguage.Token(0,@WarmLogits);
-  finally
-   fLanguage.Reset;
-  end;
- end;
+ // Prepare a device placement before the first user token.
+ WarmLanguageDevice;
 
 end;
 
@@ -14660,6 +14649,7 @@ var Target:TPasLLMBackendType;
     Backend:TPasLLMBackend;
     HostBackend:TPasLLMBackendCPU;
     Executor:TPasLLMGraphExecutor;
+    Switched:boolean;
 begin
 
  // A placement with zero device layers always computes on the CPU.
@@ -14670,6 +14660,9 @@ begin
  if assigned(fGraphBackend) and (Target=fBackendType) then begin
   exit;
  end;
+
+ // The constructor selects the first backend, every later call switches.
+ Switched:=assigned(fGraphBackend);
 
  // Prepare the target before releasing the working backend.
  Backend:=nil;
@@ -14745,6 +14738,32 @@ begin
  fWarmVerificationRows:=0;
  fMTPHeadWarm:=false;
  WarmSpeculation(fSpeculativeMode,fSpeculativeMaximumDraft);
+
+ // A switch before the first token prepares the device like an instance created on it.
+ if Switched and assigned(fLanguage) and (fLanguage.Count=0) then begin
+  WarmLanguageDevice;
+ end;
+
+end;
+
+procedure TPasLLMModelInferenceInstance.WarmLanguageDevice;
+var WarmLogits:TPasLLMFloatDynamicArray;
+begin
+
+ // Populate the device cache on the first token. The next one uses the resident decode pipelines.
+ // Neither step enters the sampler or the chat history. Reset releases the temporary sequence state.
+ if assigned(fLanguage) and (fGraphBackend is TPasLLMBackendGPU) and fLanguage.Weights.GGUF and
+    (fPasLLM.fLanguagePlacement=TPasLLMLanguagePlacement.Layers) and (fPasLLM.fDenseCacheMiB<>0) and
+    TPasLLMOffload.UsesDevice(0,fModel.fConfiguration.fCountLayers,fPasLLM.fDeviceLayers) and
+    (fModel.fConfiguration.fMaximumSequenceLength>1) then begin
+  try
+   fLanguage.Token(0,@WarmLogits);
+   fLanguage.Token(0,@WarmLogits);
+  finally
+   fLanguage.Reset;
+  end;
+ end;
+
 end;
 
 procedure TPasLLMModelInferenceInstance.GraphCompareMismatch(const aTensor:TPasLLMGraphTensor;const aMaximumAbsoluteDifference,aRelativeRMS:TPasLLMDouble);

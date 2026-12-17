@@ -1302,13 +1302,13 @@ begin
     GPU.RecordCopy(Input,Values,ValueOffset*sizeof(TPasLLMFloat),CacheOffset,KVWidth*sizeof(TPasLLMFloat));
    end;
    if assigned(Partials) then begin
-    // The sigmoid gate belongs to the normalized output, after all partial softmax sums have been merged.
+    // The packed gate contains raw logits. Apply sigmoid once to gate the merged output.
     if not Sparse then begin
      IndexOffset:=0;
     end;
     PasLLMRecordAttentionTiles(GPU,Input,Keys,Values,Output,Partials,aCount,fHeadWidth,fHeads,fKVHeads,IndexOffset);
-    GPU.RecordKernel(Context.GetKernel('gated',['activation'],[8]),[Output,Input,Output],
-                     ['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2','bOffset'],
+    GPU.RecordKernel(Context.GetKernel('gated',['activation'],[9]),[Input,Output,Output],
+                     ['rows','count','aCount1','aCount2','bCount1','bCount2','yCount1','yCount2','aOffset'],
                      [1,QueryWidth,1,1,1,1,1,1,QueryWidth],(QueryWidth+255) div 256);
    end else begin
     GPU.RecordKernel(Context.GetKernel('attention',['indexedKeys','gatedOutput'],[ord(Sparse),1]),[Input,Keys,Values,Output],

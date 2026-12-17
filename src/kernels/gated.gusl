@@ -1,5 +1,5 @@
 // A gated activation: the activation of a times b, element by element, with the activation in the spec constant
-// (0 SiLU, 1 GELU, 2 XIELU, 3 ReLU, 4 ReLU squared, 5 Swish, 6 SoftPlus, 7 Mish, 8 linear). XIELU acts on b alone.
+// (0 SiLU, 1 GELU, 2 XIELU, 3 ReLU, 4 ReLU squared, 5 Swish, 6 SoftPlus, 7 Mish, 8 linear, 9 sigmoid). XIELU acts on b alone.
 import rows;
 
 buffer readonly float a[];
@@ -73,6 +73,8 @@ kernel(256) void main() {
     for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {
       if (activation == 2u) {
         y[yBase + i] = xielu(b[bBase + i]);
+      } else if (activation == 9u) {
+        y[yBase + i] = b[bBase + i] / (1.0 + exp(-a[aBase + i]));
       } else {
         y[yBase + i] = activate(a[aBase + i]) * b[bBase + i];
       }

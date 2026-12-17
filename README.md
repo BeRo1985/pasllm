@@ -398,6 +398,95 @@ and `complete` adds the instruments of repeated `--track` options. Every ACE-Ste
   --repaint-start=20 --repaint-end=35 --output=song-brass.flac
 ```
 
+### Generate music with ACE Music v1 Flash
+
+PasLLM runs [ACE Music](https://acemusic.ai) v1 Flash locally with the CPU or Vulkan backend.
+Download the [Flash checkpoint](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) separately
+and review its [Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE).
+The weights have their own terms, including attribution requirements for applications and services.
+Point `ACEMUSIC_CHECKPOINTS` or `--checkpoints=DIR` at a directory containing `lm/`, `dit/` and `decoder/`.
+Keep each directory's tokenizer and configuration files together with the weights.
+The optional `drafter/` enables DSpark. Generation needs no Python process or network access.
+
+```bash
+export ACEMUSIC_CHECKPOINTS=/path/to/ACE-Music-V1-Flash
+./bin/pasllmmusic --model=ace-music-v1-flash --backend=vulkan --seed=42 \
+  --prompt="Warm acoustic piano and double bass" --duration=30 --output=piano.flac
+
+./bin/pasllmmusic --model=ace-music-v1-flash --backend=vulkan --seed=42 \
+  --prompt="Quiet folk duet" --lyrics-file=words.txt --plan-only=yes --plan-out=duet.plan
+./bin/pasllmmusic --model=ace-music-v1-flash --backend=vulkan --seed=42 \
+  --prompt="Quiet folk duet" --lyrics-file=words.txt --plan-file=duet.plan \
+  --plan=full --abc-out=duet.abc --state-out=duet.state --output=duet.wav
+
+./bin/pasllmmusic --model=ace-music-v1-flash --backend=vulkan --resume=duet.state \
+  --retake=12 --seed=43 --output=variation.wav
+```
+
+The plan has six fields, `bpm`, `caption`, `duration`, `keyscale`, `language` and `timesignature`.
+Edit the values or leave fields out for the model to fill. `--plan-caption=TEXT` replaces its description.
+With `--plan-caption-prompt=yes` the later language model passes also use that description.
+Use `--plan=full` for generated ABC or `--abc-file=score.abc` for a score-based cover.
+`--score-only=yes --abc-out=FILE` stops after the score. `--score-semitones=N` transposes the supplied score,
+while `--score-octaves=N` shifts only the vocal line. The score supplies tempo, key and meter unless overridden.
+
+Save direct prompts, lyrics, seed, numeric controls and sampling profiles in the Flash app's
+`acemusic-generation-inputs` JSON format with `--inputs-out=FILE`. Omit the audio output to save inputs
+without loading weights. Load them with `--inputs-in=FILE` and override individual values on the command
+line. Local model paths and runtime options stay local. Keep a supplied plan or cover score in its own file.
+Use binary checkpoints for continuations. Portable JSON supports direct generation without a bound adapter.
+
+For an LM LoRA, pass `--lora=FILE` or the folder containing `adapter_model.safetensors` and its optional
+`adapter_config.json`. Use `--lora-scale=0.8` to adjust the strength (default 1, maximum 2).
+The adapter modifies the physical projections before the model repeats its middle layers. PasLLM keeps
+these matrices in private BF16 memory. The checkpoint on disk stays unchanged.
+
+For covers from recordings, install [SheetSage2](https://huggingface.co/m-a-p/SheetSage2) and
+[MERT-v2-FullSong](https://huggingface.co/m-a-p/MERT-v2-FullSong) by m-a-p separately.
+Their weights are [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) for noncommercial use.
+Put the two `model.safetensors` files in `SheetSage2/` and `MERT-v2-FullSong/` below
+`SHEETSAGE2_CHECKPOINTS`. The native transcriber downmixes and resamples the recording to 24 kHz.
+It reads full 300-second windows, even for short input, and keeps one tempo and meter and one melody
+per voice for the ABC export. For longer recordings the second window is decoded independently.
+Check the score before using it as a cover. To go straight to audio, replace `--transcribe-only=yes`
+with `--prompt="..."` and `--output=cover.flac`.
+
+```bash
+./bin/pasllmmusic --model=ace-music-v1-flash --backend=vulkan --source=recording.wav \
+  --sheetsage=/path/to/transcription-models --transcribe-only=yes --abc-out=recording.abc
+```
+
+The acoustic model takes 25 codes per second and outputs 48 kHz stereo. Automatic generation allows up to
+600 seconds. `--max-duration=N` bounds an automatic run. `--duration=N` also conditions the song length.
+Flash accepts fractional seconds from 0.08 and fractional BPM up to 300. The token budget rounds down to whole frames.
+Set `--minimum-duration=N` to the same value for a fixed length. The default midpoint solver runs 16 intervals.
+`--solver=euler`, `--solver=ab3` and `--steps=N` control the integration. `--whole-song=yes` renders all codes
+in a single pass and can take considerably more memory. `--staged=yes` releases the language model before
+windowed rendering. `--device-layers=N` limits the number of language model layers on Vulkan.
+
+The default language model uses BF16. `--lm-precision=int4|int8|fp8|mxfp8` selects the corresponding
+`lm-*` directory. PasLLM expands quantized matrices for projection, so file size does not predict VRAM use.
+`--loop-depth=1..3` selects the number of shared layer passes. `--draft-tokens=1..8` enables optional
+DSpark proposals verified against the target model's own draws. Use `--help` for the individual sampling controls.
+
+The API uses `TPasLLMMusicModel.ACEMusicV1Flash` and `Request.Flash`. `Settings.OnAudio` receives a sample
+offset and planar stereo floats. The CLI writes interleaved float32 to `--stream-pcm=FILE`.
+Use `--pause-after=SECONDS --state-out=FILE` to stop at a music code boundary. `--resume=FILE` restores
+the prompt, lyrics, plan, score, seed and codes. Repeat any non-default model, sampler and solver options.
+`--render-codes=yes` decodes the saved codes directly. A retake also needs the rendered audio and latents
+up to the cut. Use a separate state output to keep the original take.
+
+See the [upstream project](https://github.com/ACE-Music/ACE-Music-V1-Flash) for the model architecture.
+Run `bash tests/acemusic/run.sh --light` without weights. With `ACEMUSIC_CHECKPOINTS` set, run
+`bash tests/acemusic/run.sh --cpu --window` or `bash tests/acemusic/run.sh --vulkan --window`
+to compare block and single-position evaluation with the same DiT weights. This checks refiner queries,
+outputs, convolution history and recurrent memory across a block boundary and a continuation.
+For reference comparisons set
+`ACEMUSIC_ORIGINAL` to a separate checkout with its Python dependencies and run the same script with
+`--cpu` or `--vulkan`. The comparisons use fresh intermediate tensors from the reference implementation.
+For the optional transcriber use `bash tests/acemusic/run.sh --cpu --sheet` with the original
+SheetSage2 Python sources next to its weights. Set `SHEETSAGE_SECONDS=300` for the full input window.
+
 ### Generate music with YuE2
 
 The same Linux executable also runs YuE2-3B and its stereo decoder natively on CPU or Vulkan. It reads the two models from the local Hugging Face cache. For standalone checkpoints, pass `--checkpoints=/path/to/models` with `YuE2-3B/` and `YuE2-Vae/` underneath. The 3B directory must also contain the original `qwen.tiktoken`.

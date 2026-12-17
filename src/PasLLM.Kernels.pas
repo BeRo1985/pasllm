@@ -71,7 +71,7 @@ uses PasLLM.Types;
 // The GUSL sources of the GPU kernels and of their library modules. This unit is generated from src/kernels by
 // tools/kernels/embed.sh; edit the .gusl files and run the script again.
 
-const PasLLMCountKernelSources=62;
+const PasLLMCountKernelSources=64;
 
 // The name of a source by its index: a kernel by its file name, a library module with the prefix lib/
 function PasLLMKernelSourceName(const aIndex:TPasLLMInt32):TPasLLMUTF8String;
@@ -1305,10 +1305,10 @@ const PasLLMKernelFillLines:array[0..10] of TPasLLMUTF8String=
        );
 
 // src/kernels/gated.gusl
-const PasLLMKernelGatedLines:array[0..80] of TPasLLMUTF8String=
+const PasLLMKernelGatedLines:array[0..82] of TPasLLMUTF8String=
        (
         '// A gated activation: the activation of a times b, element by element, with the activation in the spec constant',
-        '// (0 SiLU, 1 GELU, 2 XIELU, 3 ReLU, 4 ReLU squared, 5 Swish, 6 SoftPlus, 7 Mish, 8 linear). XIELU acts on b alone.',
+        '// (0 SiLU, 1 GELU, 2 XIELU, 3 ReLU, 4 ReLU squared, 5 Swish, 6 SoftPlus, 7 Mish, 8 linear, 9 sigmoid). XIELU acts on b alone.',
         'import rows;',
         '',
         'buffer readonly float a[];',
@@ -1382,6 +1382,8 @@ const PasLLMKernelGatedLines:array[0..80] of TPasLLMUTF8String=
         '    for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {',
         '      if (activation == 2u) {',
         '        y[yBase + i] = xielu(b[bBase + i]);',
+        '      } else if (activation == 9u) {',
+        '        y[yBase + i] = b[bBase + i] / (1.0 + exp(-a[aBase + i]));',
         '      } else {',
         '        y[yBase + i] = activate(a[aBase + i]) * b[bBase + i];',
         '      }',
@@ -3821,6 +3823,113 @@ const PasLLMKernelMinistralropeLines:array[0..57] of TPasLLMUTF8String=
         '}'
        );
 
+// src/kernels/musicconv.gusl
+const PasLLMKernelMusicconvLines:array[0..65] of TPasLLMUTF8String=
+       (
+        '// Convolution in time, frequency, channel order. A work group computes one output phase.',
+        'buffer readonly float samples[];',
+        'buffer readonly float filters[];',
+        'buffer readonly float biases[];',
+        'buffer readonly float residual[];',
+        'buffer writeonly float target[];',
+        'push uint frames;',
+        'push uint bins;',
+        'push uint inputs;',
+        'push uint outputs;',
+        'push uint height;',
+        'push uint width;',
+        'push uint timeStride;',
+        'push uint binStride;',
+        'push uint transposeMode;',
+        'push uint skipMode;',
+        'shared float values[256];',
+        'shared float weights[256];',
+        '',
+        'kernel(256) void main() {',
+        '  uint lane = localIndex % 16u;',
+        '  uint slot = localIndex / 16u;',
+        '  uint pixel = (((groupID.z / (timeStride * binStride)) * 32768u + groupID.y) * 16u) + slot;',
+        '  uint column = (groupID.x * 16u) + lane;',
+        '  uint row = (groupID.x * 16u) + slot;',
+        '  uint t = ((pixel / bins) * timeStride) + ((groupID.z / binStride) % timeStride);',
+        '  uint f = ((pixel % bins) * binStride) + (groupID.z % binStride);',
+        '  uint centerT = t + ((height - timeStride) / 2u);',
+        '  uint centerF = f + ((width - binStride) / 2u);',
+        '  float sum = 0.0;',
+        '  for (uint y = centerT % timeStride; y < height; y += timeStride) {',
+        '    uint iy = transposeMode != 0u ? (centerT - y) / timeStride : (t + y) - (height / 2u);',
+        '    for (uint x = centerF % binStride; x < width; x += binStride) {',
+        '      uint ix = transposeMode != 0u ? (centerF - x) / binStride : (f + x) - (width / 2u);',
+        '      uint src = ((iy * bins) + ix) * inputs;',
+        '      uint base = ((((row * height) + y) * width) + x) * inputs;',
+        '      for (uint k = 0u; k < inputs; k += 16u) {',
+        '        float v = 0.0;',
+        '        float w = 0.0;',
+        '        if ((iy < frames) && (ix < bins)) {',
+        '          v = samples[src + k + lane];',
+        '        }',
+        '        if (row < outputs) {',
+        '          w = filters[base + k + lane];',
+        '        }',
+        '        values[localIndex] = v;',
+        '        weights[localIndex] = w;',
+        '        barrier();',
+        '        float partial = 0.0;',
+        '        for (uint i = 0u; i < 16u; i++) {',
+        '          partial += values[(slot * 16u) + i] * weights[(lane * 16u) + i];',
+        '        }',
+        '        sum += partial;',
+        '        barrier();',
+        '      }',
+        '    }',
+        '  }',
+        '  if ((pixel < (frames * bins)) && (column < outputs)) {',
+        '    uint index = (((t * bins * binStride) + f) * outputs) + column;',
+        '    float value = sum + biases[column];',
+        '    if (skipMode != 0u) {',
+        '      value += residual[(pixel * outputs) + column];',
+        '    }',
+        '    target[index] = value;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/musicsnake.gusl
+const PasLLMKernelMusicsnakeLines:array[0..30] of TPasLLMUTF8String=
+       (
+        '// The bottleneck has one parameter per channel. Spatial blocks share parameters by frequency.',
+        'buffer readonly float source[];',
+        'buffer readonly float alpha[];',
+        'buffer readonly float inverseBeta[];',
+        'buffer writeonly float target[];',
+        'push uint count;',
+        'push uint channels;',
+        'push uint bins;',
+        'push uint split;',
+        'push uint offset;',
+        'kernel(256) void main() {',
+        '  uint index = (((groupID.y * 32768u) + groupID.x) * 256u) + localIndex;',
+        '  if (index < count) {',
+        '    uint row = index / channels;',
+        '    uint channel = index % channels;',
+        '    uint factor = bins == 1u ? channel : row % bins;',
+        '    uint src = index;',
+        '    if (split == 1u) {',
+        '      src = ((row / bins) * channels * bins) + (channel * bins) + (row % bins);',
+        '    }',
+        '    if (split == 2u) {',
+        '      src = (row * channels * 2u) + channel;',
+        '    }',
+        '    float value = source[offset + src];',
+        '    if (split == 0u) {',
+        '      float wave = sin(value * alpha[factor]);',
+        '      value += wave * wave * inverseBeta[factor];',
+        '    }',
+        '    target[index] = value;',
+        '  }',
+        '}'
+       );
+
 // src/kernels/quantize.gusl
 const PasLLMKernelQuantizeLines:array[0..138] of TPasLLMUTF8String=
        (
@@ -5030,51 +5139,57 @@ begin
    result:='ministralrope';
   end;
   46:begin
-   result:='quantize';
+   result:='musicconv';
   end;
   47:begin
-   result:='qwenattentionprep';
+   result:='musicsnake';
   end;
   48:begin
-   result:='qwenconv';
+   result:='quantize';
   end;
   49:begin
-   result:='qwendelta';
+   result:='qwenattentionprep';
   end;
   50:begin
-   result:='qwendeltagate';
+   result:='qwenconv';
   end;
   51:begin
-   result:='qwenexpertbank';
+   result:='qwendelta';
   end;
   52:begin
-   result:='qwenexpertmix';
+   result:='qwendeltagate';
   end;
   53:begin
-   result:='qwenmix';
+   result:='qwenexpertbank';
   end;
   54:begin
-   result:='qwenstream';
+   result:='qwenexpertmix';
   end;
   55:begin
-   result:='rmsnorm';
+   result:='qwenmix';
   end;
   56:begin
-   result:='rope';
+   result:='qwenstream';
   end;
   57:begin
-   result:='rotatesinks';
+   result:='rmsnorm';
   end;
   58:begin
-   result:='unary';
+   result:='rope';
   end;
   59:begin
-   result:='vaeconv';
+   result:='rotatesinks';
   end;
   60:begin
-   result:='vaepack';
+   result:='unary';
   end;
   61:begin
+   result:='vaeconv';
+  end;
+  62:begin
+   result:='vaepack';
+  end;
+  63:begin
    result:='vaepoint';
   end;
   else begin
@@ -5178,6 +5293,10 @@ begin
   aSource:=JoinLines(PasLLMKernelMatmulhalfLines);
  end else if aName='ministralrope' then begin
   aSource:=JoinLines(PasLLMKernelMinistralropeLines);
+ end else if aName='musicconv' then begin
+  aSource:=JoinLines(PasLLMKernelMusicconvLines);
+ end else if aName='musicsnake' then begin
+  aSource:=JoinLines(PasLLMKernelMusicsnakeLines);
  end else if aName='quantize' then begin
   aSource:=JoinLines(PasLLMKernelQuantizeLines);
  end else if aName='qwenattentionprep' then begin

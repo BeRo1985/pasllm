@@ -1,0 +1,66 @@
+// Convolution in time, frequency, channel order. A work group computes one output phase.
+buffer readonly float samples[];
+buffer readonly float filters[];
+buffer readonly float biases[];
+buffer readonly float residual[];
+buffer writeonly float target[];
+push uint frames;
+push uint bins;
+push uint inputs;
+push uint outputs;
+push uint height;
+push uint width;
+push uint timeStride;
+push uint binStride;
+push uint transposeMode;
+push uint skipMode;
+shared float values[256];
+shared float weights[256];
+
+kernel(256) void main() {
+  uint lane = localIndex % 16u;
+  uint slot = localIndex / 16u;
+  uint pixel = (((groupID.z / (timeStride * binStride)) * 32768u + groupID.y) * 16u) + slot;
+  uint column = (groupID.x * 16u) + lane;
+  uint row = (groupID.x * 16u) + slot;
+  uint t = ((pixel / bins) * timeStride) + ((groupID.z / binStride) % timeStride);
+  uint f = ((pixel % bins) * binStride) + (groupID.z % binStride);
+  uint centerT = t + ((height - timeStride) / 2u);
+  uint centerF = f + ((width - binStride) / 2u);
+  float sum = 0.0;
+  for (uint y = centerT % timeStride; y < height; y += timeStride) {
+    uint iy = transposeMode != 0u ? (centerT - y) / timeStride : (t + y) - (height / 2u);
+    for (uint x = centerF % binStride; x < width; x += binStride) {
+      uint ix = transposeMode != 0u ? (centerF - x) / binStride : (f + x) - (width / 2u);
+      uint src = ((iy * bins) + ix) * inputs;
+      uint base = ((((row * height) + y) * width) + x) * inputs;
+      for (uint k = 0u; k < inputs; k += 16u) {
+        float v = 0.0;
+        float w = 0.0;
+        if ((iy < frames) && (ix < bins)) {
+          v = samples[src + k + lane];
+        }
+        if (row < outputs) {
+          w = filters[base + k + lane];
+        }
+        values[localIndex] = v;
+        weights[localIndex] = w;
+        barrier();
+        float partial = 0.0;
+        for (uint i = 0u; i < 16u; i++) {
+          partial += values[(slot * 16u) + i] * weights[(lane * 16u) + i];
+        }
+        sum += partial;
+        barrier();
+      }
+    }
+  }
+  if ((pixel < (frames * bins)) && (column < outputs)) {
+    uint index = (((t * bins * binStride) + f) * outputs) + column;
+    float value = sum + biases[column];
+    if (skipMode != 0u) {
+      value += residual[(pixel * outputs) + column];
+    }
+    target[index] = value;
+  }
+}

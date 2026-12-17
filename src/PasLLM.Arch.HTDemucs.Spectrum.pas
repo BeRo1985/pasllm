@@ -64,6 +64,12 @@
 unit PasLLM.Arch.HTDemucs.Spectrum;
 {$i PasLLM.inc}
 
+// Delphi 12 Win32 can emit incorrect code for the large FFT buffers.
+{$if defined(WIN32) and not defined(fpc)}
+ {$R+}
+ {$O-}
+{$ifend}
+
 interface
 
 uses PasLLM.Types;
@@ -74,6 +80,13 @@ const HTDemucsBins=2048;
 
 function HTDemucsSpectrum(const aAudio:TPasLLMFloatDynamicArray;const aChannels,aLength:TPasLLMSizeInt):TPasLLMFloatDynamicArray;
 function HTDemucsInverseSpectrum(const aSpectrum:TPasLLMFloatDynamicArray;const aChannels,aLength:TPasLLMSizeInt):TPasLLMFloatDynamicArray;
+// One centered, unnormalized spectrum with contiguous complex pairs and an omitted Nyquist bin.
+function PasLLMInverseSTFT4096(const aSpectrum:TPasLLMFloatDynamicArray;
+                                const aHop:TPasLLMSizeInt):TPasLLMFloatDynamicArray;
+
+// The power spectrum uses a supplied analysis window and reflection at both boundaries.
+function PasLLMPowerSTFT2048(const aAudio,aWindow:TPasLLMFloatDynamicArray;
+                              const aHop:TPasLLMSizeInt):TPasLLMFloatDynamicArray;
 
 implementation
 
@@ -121,18 +134,19 @@ begin
 end;
 
 // Both input arrays are already in bit-reversed order.
-procedure Transform(const aFFT:TPasLLMDemucsFFT;var aReal,aImag:TPasLLMDemucsFFTBuffer);
+procedure Transform(const aFFT:TPasLLMDemucsFFT;var aReal,aImag:TPasLLMDemucsFFTBuffer;
+                    const aSize:TPasLLMSizeInt=FFTSize);
 var Half,BlockStart,Index,Angle,Left,Right:TPasLLMSizeInt;
     RealPart,ImagPart:TPasLLMDouble;
 begin
 
  Half:=1;
 
- while Half<FFTSize do begin
+ while Half<aSize do begin
 
   BlockStart:=0;
 
-  while BlockStart<FFTSize do begin
+  while BlockStart<aSize do begin
    for Index:=0 to Half-1 do begin
     Angle:=Index*(HTDemucsBins div Half);
     Left:=BlockStart+Index;
@@ -152,6 +166,37 @@ begin
 
  end;
 
+end;
+
+// Centered power spectrum with reflection padding and the final frame omitted.
+function PasLLMPowerSTFT2048(const aAudio,aWindow:TPasLLMFloatDynamicArray;
+                              const aHop:TPasLLMSizeInt):TPasLLMFloatDynamicArray;
+var FFT:TPasLLMDemucsFFT;
+    RealPart,ImagPart:TPasLLMDemucsFFTBuffer;
+    Frames,Frame,Index,Sample,Offset:TPasLLMSizeInt;
+begin
+ result:=nil;
+ if (length(aAudio)<1025) or (length(aWindow)<>2048) or (aHop<1) then begin
+  raise EArgumentException.Create('Invalid input for 2048-point power spectrum');
+ end;
+ Prepare(FFT,false);
+ Frames:=length(aAudio) div aHop;
+ SetLength(result,Frames*1025);
+ for Frame:=0 to Frames-1 do begin
+  for Index:=0 to 2047 do begin
+   Sample:=abs((Frame*aHop)+Index-1024);
+   if Sample>=length(aAudio) then begin
+    Sample:=(2*length(aAudio))-Sample-2;
+   end;
+   Offset:=FFT.Reverse[Index] shr 1;
+   RealPart[Offset]:=aAudio[Sample]*aWindow[Index];
+   ImagPart[Offset]:=0.0;
+  end;
+  Transform(FFT,RealPart,ImagPart,2048);
+  for Index:=0 to 1024 do begin
+   result[(Frame*1025)+Index]:=sqr(RealPart[Index])+sqr(ImagPart[Index]);
+  end;
+ end;
 end;
 
 // Return the real and imaginary components as consecutive channel planes.
@@ -200,6 +245,61 @@ begin
    end;
 
   end;
+ end;
+
+end;
+
+// Centered overlap-add normalizes each sample by its accumulated squared window.
+function PasLLMInverseSTFT4096(const aSpectrum:TPasLLMFloatDynamicArray;
+                                const aHop:TPasLLMSizeInt):TPasLLMFloatDynamicArray;
+var FFT:TPasLLMDemucsFFT;
+    RealPart,ImagPart:TPasLLMDemucsFFTBuffer;
+    Frame,Index,Offset,Sample,Position:TPasLLMSizeInt;
+    Envelope:TPasLLMFloatDynamicArray;
+    Value:TPasLLMFloat;
+begin
+
+ if ((length(aSpectrum)=0) or ((length(aSpectrum) mod FFTSize)<>0)) or ((aHop<1) or (aHop>=HTDemucsBins)) then begin
+  raise EArgumentException.Create('Invalid centered inverse STFT dimensions');
+ end;
+ Prepare(FFT,true);
+ result:=nil;
+ SetLength(result,(length(aSpectrum) div FFTSize)*aHop);
+ SetLength(Envelope,length(result));
+
+ for Frame:=0 to (length(aSpectrum) div FFTSize)-1 do begin
+
+  // Restore Hermitian symmetry in bit-reversed order.
+  Offset:=Frame*FFTSize;
+  RealPart[0]:=aSpectrum[Offset];
+  ImagPart[0]:=0.0;
+  RealPart[FFT.Reverse[HTDemucsBins]]:=0.0;
+  ImagPart[FFT.Reverse[HTDemucsBins]]:=0.0;
+  for Index:=1 to HTDemucsBins-1 do begin
+   inc(Offset,2);
+   Position:=FFT.Reverse[Index];
+   RealPart[Position]:=aSpectrum[Offset];
+   ImagPart[Position]:=aSpectrum[Offset+1];
+   Position:=FFT.Reverse[FFTSize-Index];
+   RealPart[Position]:=aSpectrum[Offset];
+   ImagPart[Position]:=-aSpectrum[Offset+1];
+  end;
+  Transform(FFT,RealPart,ImagPart);
+
+  // Only actual frames contribute to the envelope at either end.
+  for Index:=0 to FFTSize-1 do begin
+   Sample:=((Frame*aHop)+Index)-HTDemucsBins;
+   if (Sample>=0) and (Sample<length(result)) then begin
+    Value:=(RealPart[Index]/FFTSize)*FFT.Window[Index];
+    result[Sample]:=result[Sample]+Value;
+    Envelope[Sample]:=Envelope[Sample]+sqr(FFT.Window[Index]);
+   end;
+  end;
+
+ end;
+
+ for Sample:=0 to length(result)-1 do begin
+  result[Sample]:=result[Sample]/Envelope[Sample];
  end;
 
 end;

@@ -108,10 +108,14 @@ type TPasLLMQwenDeltaRowEvent=procedure(const aRow,aLayer:TPasLLMInt32) of objec
       Recording:boolean;
      end;
 
+     TPasLLMQwenLayerVisit=procedure(const aLayer,aPosition:TPasLLMInt32;
+                                     var aHidden:TPasLLMFloatDynamicArray) of object;
+
      { TPasLLMQwenHybridDecoder }
      TPasLLMQwenHybridDecoder=class(TPasLLMLanguageDecoder)
       private
        fLayers:TPasLLMQwenLayerStates;
+       fVisit:TPasLLMQwenLayerVisit;
        fFinalNorm:TPasLLMFloatDynamicArray;
        fWidth:TPasLLMInt32;
        fHeads:TPasLLMInt32;
@@ -153,6 +157,7 @@ type TPasLLMQwenDeltaRowEvent=procedure(const aRow,aLayer:TPasLLMInt32) of objec
       public
        constructor Create(const aWeights:TPasLLMLanguageWeights;const aConfig:TPasJSONItemObject); override;
        destructor Destroy; override;
+       procedure RepeatLayers(const aStart,aCount,aPasses:TPasLLMInt32;const aVisit:TPasLLMQwenLayerVisit);
        procedure Reset; override;
        function CachedPositions:TPasLLMInt32; override;
        function MutableStates:TPasLLMLanguageStates; override;
@@ -199,12 +204,17 @@ function PasLLMQwenDelta(const aWeights:TPasLLMLanguageWeights;const aPrefix:str
 function PasLLMQwenDeltaRows(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;const aInput:TPasLLMFloatDynamicArray;
                              const aWidth,aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel:TPasLLMInt32;
                              const aEpsilon:TPasLLMFloat;var aState:TPasLLMQwenDeltaState;
-                             const aSigmoidGate:boolean;const aLayer:TPasLLMInt32;const aAfterRow:TPasLLMQwenDeltaRowEvent):TPasLLMFloatDynamicArray;
+                             const aSigmoidGate:boolean;const aLayer:TPasLLMInt32;
+                             const aAfterRow:TPasLLMQwenDeltaRowEvent;
+                             const aQueries:PPasLLMFloatDynamicArray=nil;
+                             const aWholeWindow:boolean=false):TPasLLMFloatDynamicArray;
 
 function PasLLMQwenTryDeltaHead(const aQuery,aKey,aValue,aMemory,aCore:PPasLLMFloatArray;
                                 const aKeyWidth,aValueWidth:TPasLLMInt32;const aDecay,aRate:TPasLLMFloat):boolean;
 
 function PasLLMQwenTopIndices(const aScores:TPasLLMFloatDynamicArray;const aK:TPasLLMInt32):TPasLLMInt32DynamicArray;
+function PasLLMQwenNorm(const aInput,aWeight:TPasLLMFloatDynamicArray;const aEpsilon:TPasLLMFloat;
+                        const aOffsetWeight:boolean):TPasLLMFloatDynamicArray;
 procedure PasLLMQwenResetDelta(const aWeights:TPasLLMLanguageWeights;var aState:TPasLLMQwenDeltaState);
 function PasLLMQwenDenseMLP(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;
                             const aInput:TPasLLMFloatDynamicArray;const aPositions:TPasLLMInt32=1):TPasLLMFloatDynamicArray;
@@ -217,7 +227,7 @@ uses SysUtils,Math,PasMP,PasLLM.Tensor,PasLLM.Arch.HeartMuLa.Transformer,PasLLM.
 
 type { TPasLLMQwenDeltaHeads }
 
-     // The host recurrence of one Gated DeltaNet position, divided among the workers by value heads.
+     // Each worker advances the same value heads across all positions in order.
      TPasLLMQwenDeltaHeads=class
       private
        fPrepared:PPasLLMFloatArray;
@@ -227,6 +237,8 @@ type { TPasLLMQwenDeltaHeads }
        fValueHeads:TPasLLMInt32;
        fKeyWidth:TPasLLMInt32;
        fValueWidth:TPasLLMInt32;
+       fPositions:TPasLLMInt32;
+       procedure AdvanceRow(const aPrepared,aCore:PPasLLMFloatArray;const aFromIndex,aToIndex:TPasMPNativeInt);
       public
        constructor Create;
        destructor Destroy; override;
@@ -346,8 +358,21 @@ begin
 end;
 
 // Each head reads its shared query and key and owns its rows of the memory and of the core.
+// Reuse the head partition across the block without a barrier between positions.
 procedure TPasLLMQwenDeltaHeads.Advance(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
                                         const aFromIndex,aToIndex:TPasMPNativeInt);
+var Position,Stride,Values:TPasLLMInt32;
+begin
+ Values:=fValueHeads*fValueWidth;
+ Stride:=(2*fKeyHeads*fKeyWidth)+Values+(2*fValueHeads);
+ for Position:=0 to fPositions-1 do begin
+  AdvanceRow(@fPrepared^[Position*Stride],@fCore^[Position*Values],aFromIndex,aToIndex);
+ end;
+end;
+
+// Each head owns a disjoint slice of the recurrent matrix.
+procedure TPasLLMQwenDeltaHeads.AdvanceRow(const aPrepared,aCore:PPasLLMFloatArray;
+                                          const aFromIndex,aToIndex:TPasMPNativeInt);
 var Head,Index,Channel,KeyBase,ValueBase,KeyCount,GateBase,Cell:TPasLLMInt32;
     Decay,Rate,Query,Key:TPasLLMFloat;
     Entry:PPasLLMFloat;
@@ -361,10 +386,10 @@ begin
 
   KeyBase:=(Head div (fValueHeads div fKeyHeads))*fKeyWidth;
   ValueBase:=Head*fValueWidth;
-  Decay:=fPrepared^[GateBase+Head];
-  Rate:=fPrepared^[(GateBase+fValueHeads)+Head];
-  if PasLLMQwenTryDeltaHead(@fPrepared^[KeyBase],@fPrepared^[KeyCount+KeyBase],@fPrepared^[(2*KeyCount)+ValueBase],
-                            @fMemory^[TPasLLMSizeInt(Head)*fKeyWidth*fValueWidth],@fCore^[ValueBase],
+  Decay:=aPrepared^[GateBase+Head];
+  Rate:=aPrepared^[(GateBase+fValueHeads)+Head];
+  if PasLLMQwenTryDeltaHead(@aPrepared^[KeyBase],@aPrepared^[KeyCount+KeyBase],@aPrepared^[(2*KeyCount)+ValueBase],
+                            @fMemory^[TPasLLMSizeInt(Head)*fKeyWidth*fValueWidth],@aCore^[ValueBase],
                             fKeyWidth,fValueWidth,Decay,Rate) then begin
    continue;
   end;
@@ -375,7 +400,7 @@ begin
   end;
   FillChar(Difference[0],fValueWidth*SizeOf(TPasLLMFloat),0);
   for Index:=0 to fKeyWidth-1 do begin
-   Key:=fPrepared^[(KeyCount+KeyBase)+Index];
+   Key:=aPrepared^[(KeyCount+KeyBase)+Index];
    Cell:=((Head*fKeyWidth)+Index)*fValueWidth;
    for Channel:=0 to fValueWidth-1 do begin
     Entry:=@fMemory^[Cell+Channel];
@@ -385,18 +410,18 @@ begin
   end;
 
   for Channel:=0 to fValueWidth-1 do begin
-   Difference[Channel]:=(fPrepared^[((2*KeyCount)+ValueBase)+Channel]-Difference[Channel])*Rate;
+   Difference[Channel]:=(aPrepared^[((2*KeyCount)+ValueBase)+Channel]-Difference[Channel])*Rate;
   end;
 
   // Read with the current query after the update.
   for Index:=0 to fKeyWidth-1 do begin
-   Query:=fPrepared^[KeyBase+Index];
-   Key:=fPrepared^[(KeyCount+KeyBase)+Index];
+   Query:=aPrepared^[KeyBase+Index];
+   Key:=aPrepared^[(KeyCount+KeyBase)+Index];
    Cell:=((Head*fKeyWidth)+Index)*fValueWidth;
    for Channel:=0 to fValueWidth-1 do begin
     Entry:=@fMemory^[Cell+Channel];
     Entry^:=Entry^+(Key*Difference[Channel]);
-    fCore^[ValueBase+Channel]:=fCore^[ValueBase+Channel]+(Entry^*Query);
+    aCore^[ValueBase+Channel]:=aCore^[ValueBase+Channel]+(Entry^*Query);
    end;
   end;
 
@@ -462,6 +487,13 @@ begin
 
  end;
 
+end;
+
+// The shared normalization helper accepts either direct or offset scale weights.
+function PasLLMQwenNorm(const aInput,aWeight:TPasLLMFloatDynamicArray;const aEpsilon:TPasLLMFloat;
+                        const aOffsetWeight:boolean):TPasLLMFloatDynamicArray;
+begin
+ result:=Norm(aInput,aWeight,aEpsilon,aOffsetWeight);
 end;
 
 procedure Add(var aTarget:TPasLLMFloatDynamicArray;const aBranch:TPasLLMFloatDynamicArray);
@@ -660,29 +692,19 @@ begin
 
 end;
 
-// Advance the convolution history and the recurrent memory by one projected position and return its gated core in
-// logical head order, ready for the output projection.
-function DeltaCore(const aWeights:TPasLLMLanguageWeights;const aDevice:TPasLLMBackendGPU;
-                   const aQKV,aZ,aAlpha,aBeta:TPasLLMFloatDynamicArray;const aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel:TPasLLMInt32;
-                   const aEpsilon:TPasLLMFloat;var aState:TPasLLMQwenDeltaState;const aSigmoidGate:boolean):TPasLLMFloatDynamicArray;
-var QKV,Core:TPasLLMFloatDynamicArray;
-    Head,Index,KeyBase,KeyCount,ValueCount,GateBase:TPasLLMInt32;
+// Capture the raw queries for the refiner before normalization, then append the two gates.
+procedure PrepareDeltaRow(const aQKV,aAlpha,aBeta:PPasLLMFloatArray;const aQuery:PPasLLMFloat;
+                          const aKeyHeads,aValueHeads,aKeyWidth,aValueWidth:TPasLLMInt32;
+                          const aState:TPasLLMQwenDeltaState);
+var Head,Index,KeyBase,KeyCount,GateBase:TPasLLMInt32;
     QueryNorm,KeyNorm:TPasLLMFloat;
     SquareQ,SquareK:TPasLLMDouble;
-    Heads:TPasLLMQwenDeltaHeads;
-    Pool:TPasMP;
-    OnDevice:boolean;
 begin
 
- // The convolution and the gates change the packed row in place.
  KeyCount:=aKeyHeads*aKeyWidth;
- ValueCount:=aValueHeads*aValueWidth;
- RequireSize(aQKV,(2*KeyCount)+ValueCount,'delta QKV');
- RequireSize(aZ,ValueCount,'delta output gate');
- RequireSize(aAlpha,aValueHeads,'delta step');
- RequireSize(aBeta,aValueHeads,'delta update');
- QKV:=copy(aQKV);
- Convolve(QKV,aState.History,aState.Conv,aKernel);
+ if assigned(aQuery) then begin
+  Move(aQKV^[0],aQuery^,KeyCount*SizeOf(TPasLLMFloat));
+ end;
 
  // Normalize each shared query and key once before expanding them over the value heads.
  for Head:=0 to aKeyHeads-1 do begin
@@ -691,38 +713,56 @@ begin
   SquareQ:=1.0e-6;
   SquareK:=1.0e-6;
   for Index:=0 to aKeyWidth-1 do begin
-   SquareQ:=SquareQ+sqr(TPasLLMDouble(QKV[KeyBase+Index]));
-   SquareK:=SquareK+sqr(TPasLLMDouble(QKV[(KeyCount+KeyBase)+Index]));
+   SquareQ:=SquareQ+sqr(TPasLLMDouble(aQKV^[KeyBase+Index]));
+   SquareK:=SquareK+sqr(TPasLLMDouble(aQKV^[(KeyCount+KeyBase)+Index]));
   end;
   QueryNorm:=1.0/sqrt(SquareQ*aKeyWidth);
   KeyNorm:=1.0/sqrt(SquareK);
   for Index:=0 to aKeyWidth-1 do begin
-   QKV[KeyBase+Index]:=QKV[KeyBase+Index]*QueryNorm;
-   QKV[(KeyCount+KeyBase)+Index]:=QKV[(KeyCount+KeyBase)+Index]*KeyNorm;
+   aQKV^[KeyBase+Index]:=aQKV^[KeyBase+Index]*QueryNorm;
+   aQKV^[(KeyCount+KeyBase)+Index]:=aQKV^[(KeyCount+KeyBase)+Index]*KeyNorm;
   end;
 
  end;
 
- GateBase:=length(QKV);
- SetLength(QKV,GateBase+(2*aValueHeads));
+ GateBase:=(2*KeyCount)+(aValueHeads*aValueWidth);
  for Head:=0 to aValueHeads-1 do begin
-  QKV[GateBase+Head]:=exp(-exp(aState.Decay[Head])*SoftPlus(aAlpha[Head]+aState.TimeBias[Head]));
-  QKV[(GateBase+aValueHeads)+Head]:=Sigmoid(aBeta[Head]);
+  aQKV^[GateBase+Head]:=exp(-exp(aState.Decay[Head])*SoftPlus(aAlpha^[Head]+aState.TimeBias[Head]));
+  aQKV^[(GateBase+aValueHeads)+Head]:=Sigmoid(aBeta^[Head]);
  end;
+end;
 
+// The same recurrence handles a single decode step and a block of prepared window positions.
+function AdvanceDeltaRows(const aWeights:TPasLLMLanguageWeights;const aDevice:TPasLLMBackendGPU;
+                          const aPrepared:TPasLLMFloatDynamicArray;const aZ:PPasLLMFloatArray;
+                          const aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aPositions:TPasLLMInt32;
+                          const aEpsilon:TPasLLMFloat;var aState:TPasLLMQwenDeltaState;
+                          const aSigmoidGate:boolean):TPasLLMFloatDynamicArray;
+var Core:TPasLLMFloatDynamicArray;
+    Index,ValueCount,Stride:TPasLLMInt32;
+    Heads:TPasLLMQwenDeltaHeads;
+    Pool:TPasMP;
+    OnDevice:boolean;
+begin
+
+ ValueCount:=aPositions*aValueHeads*aValueWidth;
  SetLength(Core,ValueCount);
  OnDevice:=false;
  if assigned(aDevice) then begin
-  OnDevice:=aWeights.RunRecurrent(aDevice,'qwendelta',QKV,aState.Memory,Core,
-                                  ['keyWidth','valueWidth','keyHeads','valueHeads'],
-                                  [aKeyWidth,aValueWidth,aKeyHeads,aValueHeads],(aValueWidth+15) div 16,aValueHeads);
+  Stride:=length(aPrepared) div aPositions;
+  OnDevice:=aWeights.RunRecurrent(aDevice,'qwendelta',aPrepared,aState.Memory,Core,
+                                  ['keyWidth','valueWidth','keyHeads','valueHeads',
+                                   'positions','inputStride','outputStride'],
+                                  [aKeyWidth,aValueWidth,aKeyHeads,aValueHeads,
+                                   aPositions,Stride,aValueHeads*aValueWidth],(aValueWidth+15) div 16,aValueHeads);
  end;
 
  // The value heads advance independently, on the workers when there are any.
  if not OnDevice then begin
   Heads:=TPasLLMQwenDeltaHeads.Create;
   try
-   Heads.fPrepared:=pointer(QKV);
+   Heads.fPrepared:=pointer(aPrepared);
+   Heads.fPositions:=aPositions;
    Heads.fMemory:=pointer(aState.Memory);
    Heads.fCore:=pointer(Core);
    Heads.fKeyHeads:=aKeyHeads;
@@ -746,16 +786,38 @@ begin
 
  Core:=Norm(Core,aState.Norm,aEpsilon,false);
  if aSigmoidGate then begin
-  result:=copy(aZ);
+  result:=nil;
+  SetLength(result,ValueCount);
+  Move(aZ^[0],result[0],ValueCount*SizeOf(TPasLLMFloat));
   aWeights.Activate(pointer(result),ValueCount,TPasLLMActivation.Sigmoid);
   for Index:=0 to ValueCount-1 do begin
    result[Index]:=Core[Index]*result[Index];
   end;
  end else begin
   result:=Core;
-  aWeights.Activate(pointer(result),ValueCount,TPasLLMActivation.SwiGLU,0.0,pointer(aZ),pointer(Core));
+  aWeights.Activate(pointer(result),ValueCount,TPasLLMActivation.SwiGLU,0.0,aZ,pointer(Core));
  end;
 
+end;
+
+// Streaming and verification advance the convolution history one row at a time.
+function DeltaCore(const aWeights:TPasLLMLanguageWeights;const aDevice:TPasLLMBackendGPU;
+                   const aQKV,aZ,aAlpha,aBeta:TPasLLMFloatDynamicArray;
+                   const aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel:TPasLLMInt32;
+                   const aEpsilon:TPasLLMFloat;var aState:TPasLLMQwenDeltaState;const aSigmoidGate:boolean;
+                   const aQuery:PPasLLMFloat=nil):TPasLLMFloatDynamicArray;
+var QKV:TPasLLMFloatDynamicArray;
+begin
+ RequireSize(aQKV,(2*aKeyHeads*aKeyWidth)+(aValueHeads*aValueWidth),'delta QKV');
+ RequireSize(aZ,aValueHeads*aValueWidth,'delta output gate');
+ RequireSize(aAlpha,aValueHeads,'delta step');
+ RequireSize(aBeta,aValueHeads,'delta update');
+ QKV:=copy(aQKV);
+ Convolve(QKV,aState.History,aState.Conv,aKernel);
+ SetLength(QKV,length(QKV)+(2*aValueHeads));
+ PrepareDeltaRow(pointer(QKV),pointer(aAlpha),pointer(aBeta),aQuery,aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aState);
+ result:=AdvanceDeltaRows(aWeights,aDevice,QKV,pointer(aZ),aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,1,
+                          aEpsilon,aState,aSigmoidGate);
 end;
 
 function PasLLMQwenDelta(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;const aInput:TPasLLMFloatDynamicArray;
@@ -781,15 +843,123 @@ begin
 
 end;
 
-// Project all positions of a prompt block together on the host, advance the convolution history and the recurrent
-// memory position by position, and project the gated cores together again.
+// The projected input stays immutable while workers fill disjoint rows of a bounded staging buffer.
+type TPasLLMDeltaWindow=record
+      State:TPasLLMQwenDeltaState;
+      QKV,Alpha,Beta,Prepared,Queries:PPasLLMFloatArray;
+      First,Channels,Stride,Kernel:TPasLLMInt32;
+      KeyHeads,ValueHeads,KeyWidth,ValueWidth:TPasLLMInt32;
+     end;
+     PPasLLMDeltaWindow=^TPasLLMDeltaWindow;
+
+// Each convolution reads directly from the preceding projected rows, including across block boundaries.
+procedure PrepareWindowRange(const aJob:PPasMPJob;const aThreadIndex:TPasMPInt32;const aData:pointer;
+                             const aFromIndex,aToIndex:TPasMPNativeInt);
+var Job:PPasLLMDeltaWindow;
+    Row:PPasLLMFloatArray;
+    Query:PPasLLMFloat;
+    Index,Position,Channel,Tap,Base,FirstTap:TPasLLMInt32;
+    Source:TPasLLMSizeInt;
+    Sum:TPasLLMFloat;
+begin
+ Job:=aData;
+ Query:=nil;
+ for Index:=aFromIndex to aToIndex do begin
+  Position:=Job^.First+Index;
+  Row:=@Job^.Prepared^[Index*Job^.Stride];
+
+  // The missing taps at the left edge multiply zero. Keep the scalar accumulation order.
+  FirstTap:=max(0,Job^.Kernel-1-Position);
+  Source:=TPasLLMSizeInt(Position+1-Job^.Kernel+FirstTap)*Job^.Channels;
+  for Channel:=0 to Job^.Channels-1 do begin
+   Base:=Channel*Job^.Kernel;
+   Sum:=0.0;
+   for Tap:=FirstTap to Job^.Kernel-1 do begin
+    Sum:=Sum+(Job^.QKV^[Source+((Tap-FirstTap)*Job^.Channels)+Channel]*Job^.State.Conv[Base+Tap]);
+   end;
+   Row^[Channel]:=Sum*Sigmoid(Sum);
+  end;
+
+  // The refiner's query array uses global window offsets.
+  if assigned(Job^.Queries) then begin
+   Query:=@Job^.Queries^[(TPasLLMSizeInt(Position)*Job^.KeyHeads)*Job^.KeyWidth];
+  end;
+  Base:=Position*Job^.ValueHeads;
+  PrepareDeltaRow(Row,@Job^.Alpha^[Base],@Job^.Beta^[Base],Query,Job^.KeyHeads,Job^.ValueHeads,
+                  Job^.KeyWidth,Job^.ValueWidth,Job^.State);
+ end;
+end;
+
+// Project all positions together. Complete windows start at zero and need no per-row state snapshots.
 function PasLLMQwenDeltaRows(const aWeights:TPasLLMLanguageWeights;const aPrefix:string;const aInput:TPasLLMFloatDynamicArray;
                              const aWidth,aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel:TPasLLMInt32;
                              const aEpsilon:TPasLLMFloat;var aState:TPasLLMQwenDeltaState;
-                             const aSigmoidGate:boolean;const aLayer:TPasLLMInt32;const aAfterRow:TPasLLMQwenDeltaRowEvent):TPasLLMFloatDynamicArray;
+                             const aSigmoidGate:boolean;const aLayer:TPasLLMInt32;
+                             const aAfterRow:TPasLLMQwenDeltaRowEvent;
+                             const aQueries:PPasLLMFloatDynamicArray;
+                             const aWholeWindow:boolean):TPasLLMFloatDynamicArray;
 var QKV,Z,Alpha,Beta,Core,Gated:TPasLLMFloatDynamicArray;
+    Query:PPasLLMFloat;
     Channels,Values,Positions,Position:TPasLLMInt32;
     Device:TPasLLMBackendGPU;
+
+ // Cap scratch space independently of the song length. Only the recurrent matrix crosses dispatches.
+ procedure AdvanceWindow;
+ const BlockRows=256;
+ var Job:TPasLLMDeltaWindow;
+     Prepared:TPasLLMFloatDynamicArray;
+     Pool:TPasMP;
+     Count,Channel,Tap:TPasLLMInt32;
+ begin
+  Job.State:=aState;
+  Job.QKV:=pointer(QKV);
+  Job.Alpha:=pointer(Alpha);
+  Job.Beta:=pointer(Beta);
+  Job.Queries:=nil;
+  if assigned(aQueries) then begin
+   Job.Queries:=pointer(aQueries^);
+  end;
+  Job.KeyHeads:=aKeyHeads;
+  Job.ValueHeads:=aValueHeads;
+  Job.KeyWidth:=aKeyWidth;
+  Job.ValueWidth:=aValueWidth;
+  Job.Channels:=Channels;
+  Job.Stride:=Channels+(2*aValueHeads);
+  Job.Kernel:=aKernel;
+  Pool:=aWeights.HostPool;
+  Job.First:=0;
+  while Job.First<Positions do begin
+
+   // Convolution, normalization and gates are independent across the projected rows.
+   Count:=min(BlockRows,Positions-Job.First);
+   SetLength(Prepared,Count*Job.Stride);
+   Job.Prepared:=pointer(Prepared);
+   if assigned(Pool) and (Count>1) then begin
+    {$if declared(PasMPStaticRanges)}
+    Pool.ParallelForStatic(@Job,0,Count-1,PrepareWindowRange);
+    {$else}
+    Pool.Invoke(Pool.ParallelFor(@Job,0,Count-1,PrepareWindowRange,1,PasMPDefaultDepth,nil,0,0,0,false));
+    {$ifend}
+   end else begin
+    PrepareWindowRange(nil,0,@Job,0,Count-1);
+   end;
+
+   // Submit a single ordered recurrence and read back the complete block.
+   Core:=AdvanceDeltaRows(aWeights,Device,Prepared,@Z[TPasLLMSizeInt(Job.First)*Values],
+                          aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,Count,aEpsilon,aState,aSigmoidGate);
+   Move(Core[0],Gated[TPasLLMSizeInt(Job.First)*Values],length(Core)*SizeOf(TPasLLMFloat));
+   inc(Job.First,Count);
+  end;
+
+  // Preserve the rolling history for callers continuing after the window.
+  SetLength(aState.History,length(aState.Conv));
+  for Channel:=0 to Channels-1 do begin
+   for Tap:=max(0,aKernel-Positions) to aKernel-1 do begin
+    aState.History[(Channel*aKernel)+Tap]:=QKV[(TPasLLMSizeInt(Positions-aKernel+Tap)*Channels)+Channel];
+   end;
+  end;
+ end;
+
 begin
 
  PrepareDelta(aWeights,aPrefix,aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel,aState);
@@ -807,13 +977,24 @@ begin
  aWeights.ReleaseState(aState.History,true);
  Device:=aWeights.DeviceForLayer(aPrefix);
  SetLength(Gated,TPasLLMSizeInt(Positions)*Values);
- for Position:=0 to Positions-1 do begin
-  Core:=DeltaCore(aWeights,Device,copy(QKV,Position*Channels,Channels),copy(Z,Position*Values,Values),
-                  copy(Alpha,Position*aValueHeads,aValueHeads),copy(Beta,Position*aValueHeads,aValueHeads),
-                  aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel,aEpsilon,aState,aSigmoidGate);
-  Move(Core[0],Gated[Position*Values],Values*SizeOf(TPasLLMFloat));
-  if assigned(aAfterRow) then begin
-   aAfterRow(Position,aLayer);
+ Query:=nil;
+ if assigned(aQueries) then begin
+  SetLength(aQueries^,(TPasLLMSizeInt(Positions)*aKeyHeads)*aKeyWidth);
+ end;
+ if aWholeWindow and (Positions>1) and (not assigned(aAfterRow)) and (not assigned(aState.History)) then begin
+  AdvanceWindow;
+ end else begin
+  for Position:=0 to Positions-1 do begin
+   if assigned(aQueries) then begin
+    Query:=@aQueries^[(Position*aKeyHeads)*aKeyWidth];
+   end;
+   Core:=DeltaCore(aWeights,Device,copy(QKV,Position*Channels,Channels),copy(Z,Position*Values,Values),
+                   copy(Alpha,Position*aValueHeads,aValueHeads),copy(Beta,Position*aValueHeads,aValueHeads),
+                   aKeyHeads,aValueHeads,aKeyWidth,aValueWidth,aKernel,aEpsilon,aState,aSigmoidGate,Query);
+   Move(Core[0],Gated[Position*Values],Values*SizeOf(TPasLLMFloat));
+   if assigned(aAfterRow) then begin
+    aAfterRow(Position,aLayer);
+   end;
   end;
  end;
  result:=aWeights.LinearRows(aPrefix+'out_proj.weight',Gated,Values);
@@ -1255,6 +1436,39 @@ begin
    Item^.IsDelta:=((Index+1) mod Interval)<>0;
   end;
  end;
+
+end;
+
+// Repeat a block of weight names, allocating separate recurrent and attention states for every visit.
+
+// Each visit needs separate attention and recurrent state even when the weights are shared.
+procedure TPasLLMQwenHybridDecoder.RepeatLayers(const aStart,aCount,aPasses:TPasLLMInt32;
+                                               const aVisit:TPasLLMQwenLayerVisit);
+var Layers:TPasLLMQwenLayerStates;
+    Index,Source:TPasLLMInt32;
+begin
+
+ if (fLength<>0) or assigned(fVisit) or (not assigned(aVisit)) or fWeights.GGUF or (fExperts<>0) or
+    (aStart<0) or (aCount<1) or (aCount>length(fLayers)) or (aStart>(length(fLayers)-aCount)) or
+    (aPasses<1) or (aPasses>3) then begin
+  raise EArgumentException.Create('Invalid repeated Qwen layer range');
+ end;
+
+ SetLength(Layers,length(fLayers)+((aPasses-1)*aCount));
+ for Index:=0 to length(Layers)-1 do begin
+  Source:=Index;
+  if Index>=aStart then begin
+   if Index<(aStart+(aCount*aPasses)) then begin
+    Source:=aStart+((Index-aStart) mod aCount);
+   end else begin
+    dec(Source,(aPasses-1)*aCount);
+   end;
+  end;
+  Layers[Index].Prefix:=fLayers[Source].Prefix;
+  Layers[Index].IsDelta:=fLayers[Source].IsDelta;
+ end;
+ fLayers:=Layers;
+ fVisit:=aVisit;
 
 end;
 
@@ -1784,6 +1998,9 @@ begin
    Layer:=@fLayers[Index];
    LoadNorms(Layer^);
 
+   if assigned(fVisit) then begin
+    fVisit(Index,aPosition,aHidden);
+   end;
    Normalized:=Norm(aHidden,Layer^.InputNorm,fEpsilon,true);
    if Layer^.IsDelta then begin
     Branch:=PasLLMQwenDelta(fWeights,Layer^.Prefix+'linear_attn.',Normalized,fKeyHeads,fValueHeads,
@@ -2323,6 +2540,9 @@ begin
 
    Layer:=@fLayers[Index];
    LoadNorms(Layer^);
+   if assigned(fVisit) then begin
+    fVisit(Index,aPosition+First,Hidden);
+   end;
    if not DevicePromptLayer(Layer^,Hidden,Index,Positions,aRoPE+First,Complete) then begin
     Normalized:=Norm(Hidden,Layer^.InputNorm,fEpsilon,true);
     if Layer^.IsDelta then begin

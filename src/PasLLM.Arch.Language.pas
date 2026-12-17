@@ -196,6 +196,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fSnapshots:TList;
        fDense:TPasLLMStringHashMap<TPasLLMGPUBuffer>;
        fMatrices:TPasLLMStringHashMap<TPasLLMPackedMatrix>;
+       fPreparedRows:TStringList;
        fBankLayers:TPasLLMExpertBankLayers;
        fVectorInputs:array[0..3] of TPasLLMGPUBuffer;
        fVectorOutput:TPasLLMGPUBuffer;
@@ -203,6 +204,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        fDenseBudget:Int64;
        fAutoDenseCache:boolean;
        fUseMappedBF16:boolean;
+       fMappedHostBF16:boolean;
        fSeen:array[0..16383] of string;
        fStats:TPasLLMLanguagePlacementStats;
        procedure Drop(const aIndex:integer);
@@ -213,6 +215,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
        function GetVectorInput:TPasLLMGPUBuffer;
        function ProjectTile(const aName:string;const aExpert,aWidth:integer;const aInput:TPasLLMFloatDynamicArray;
                             const aFirst,aCount:Int64;const aRead:TPasLLMLanguageTileReader;const aSoftCap:TPasLLMFloat=0.0):TPasLLMFloatDynamicArray;
+       procedure PrepareDeviceRows(const aName:string;const aWidth,aOutputs:TPasLLMInt32);
        function ProjectRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aExpert:TPasLLMInt32;
                             const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
       protected
@@ -242,6 +245,7 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                               const aExpertCacheBytes:Int64;const aDenseCacheBytes:Int64=0);
        function DeviceForLayer(const aName:string):TPasLLMBackendGPU;
        procedure EnableMappedBF16; virtual;
+       procedure EnableMappedHostBF16;
        // The layer holds the device lock while recording commands with these session-owned buffers.
        function CachedMatrix(const aName:string):TPasLLMPackedMatrix;
        function PrepareExpertBanks(const aContext:TPasLLMGPUContext;const aLayer,aWidth,aExperts:TPasLLMInt32;
@@ -288,7 +292,8 @@ type TPasLLMLanguagePosition=array[0..2] of TPasLLMInt32;
                               const aWidth,aKVWidth,aHeadWidth,aStart:TPasLLMInt32;const aWindow:TPasLLMInt32=-1;
                               const aPendingKeys:TPasLLMFloatDynamicArray=nil;
                               const aPendingValues:TPasLLMFloatDynamicArray=nil;
-                              const aIndices:TPasLLMInt32DynamicArray=nil):TPasLLMFloatDynamicArray;
+                              const aIndices:TPasLLMInt32DynamicArray=nil;
+                              const aFixedContext:TPasLLMInt32=0):TPasLLMFloatDynamicArray;
        property Stats:TPasLLMLanguagePlacementStats read fStats;
        property CPUQ8KActivations:boolean read fCPUQ8KActivations write fCPUQ8KActivations;
        function Has(const aName:string):boolean; virtual; abstract;
@@ -660,6 +665,9 @@ begin
  fSnapshots:=TList.Create;
  fDense:=TPasLLMStringHashMap<TPasLLMGPUBuffer>.Create(nil);
  fMatrices:=TPasLLMStringHashMap<TPasLLMPackedMatrix>.Create(nil);
+ fPreparedRows:=TStringList.Create;
+ fPreparedRows.CaseSensitive:=true;
+ fPreparedRows.Sorted:=true;
  fDeviceLayers:=TPasLLMOffload.AllLayers;
 
 end;
@@ -676,6 +684,7 @@ begin
  end;
  FreeAndNil(fSnapshots);
 
+ FreeAndNil(fPreparedRows);
  FreeAndNil(fMatrices);
  FreeAndNil(fStates);
  FreeAndNil(fDense);
@@ -717,6 +726,12 @@ end;
 procedure TPasLLMLanguageWeights.EnableMappedBF16;
 begin
  fUseMappedBF16:=true;
+end;
+
+// Mapped host projections can use the checkpoint directly without expanding it to single precision.
+procedure TPasLLMLanguageWeights.EnableMappedHostBF16;
+begin
+ fMappedHostBF16:=true;
 end;
 
 procedure TPasLLMLanguageWeights.SetDevice(const aDevice:TPasLLMBackendGPU;const aPool:TPasMP);
@@ -821,6 +836,7 @@ begin
     Matrix.Free;
    end;
    fMatrices.Clear;
+   fPreparedRows.Clear;
    for Index:=0 to length(fBankLayers)-1 do begin
     FreeAndNil(fBankLayers[Index].Banks);
    end;
@@ -3162,6 +3178,7 @@ begin
 end;
 
 type TPasLLMHeadJob=record
+      FixedContext:TPasLLMInt32;
       Query:PPasLLMFloatArray;
       Keys:PPasLLMFloatArray;
       Values:PPasLLMFloatArray;
@@ -3216,6 +3233,9 @@ begin
  Job:=aData;
  Width:=Job^.HeadWidth;
  Count:=Job^.Start+Job^.Rows;
+ if Job^.FixedContext>0 then begin
+  Count:=Job^.FixedContext;
+ end;
  if Job^.Window>0 then begin
   Count:=min(Count,Job^.Window);
  end;
@@ -3224,6 +3244,9 @@ begin
 
   // Consecutive query heads share one key/value head. Each output head has one owner.
   Position:=Job^.Start+(Index div Job^.Heads);
+  if Job^.FixedContext>0 then begin
+   Position:=Job^.FixedContext-1;
+  end;
   Offset:=((Index mod Job^.Heads) div Job^.GroupSize)*Width;
   Query:=@Job^.Query^[Index*Width];
   Output:=@Job^.Output^[Index*Width];
@@ -3262,7 +3285,8 @@ end;
 function TPasLLMLanguageWeights.HostAttention(const aQuery,aKeys,aValues:TPasLLMFloatDynamicArray;
                                               const aWidth,aKVWidth,aHeadWidth,aStart,aWindow:TPasLLMInt32;
                                               const aPendingKeys,aPendingValues:TPasLLMFloatDynamicArray;
-                                              const aIndices:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
+                                              const aIndices:TPasLLMInt32DynamicArray;
+                                              const aFixedContext:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var Job:TPasLLMHeadJob;
     Pool:TPasMP;
     Count,History,Index:TPasLLMSizeInt;
@@ -3275,6 +3299,15 @@ begin
  end;
  Job.Rows:=length(aQuery) div aWidth;
  History:=aStart+Job.Rows;
+ // Cross-attention and non-causal towers share one visible range across all rows.
+ Job.FixedContext:=aFixedContext;
+ if aFixedContext<>0 then begin
+  if (aFixedContext<0) or (aStart<>0) or (aWindow>=0) or assigned(aIndices) or
+     assigned(aPendingKeys) or assigned(aPendingValues) then begin
+   raise EArgumentException.Create('Invalid fixed attention context');
+  end;
+  History:=aFixedContext;
+ end;
  Job.Indices:=pointer(aIndices);
  Job.Scale:=1.0;
  if assigned(aIndices) then begin
@@ -3697,6 +3730,40 @@ begin
 
 end;
 
+// A block can reach a packed matrix before any single position. One position uploads the resident device tiles that the
+// block projection binds as well. Each matrix tries this once until the cache is cleared.
+procedure TPasLLMLanguageWeights.PrepareDeviceRows(const aName:string;const aWidth,aOutputs:TPasLLMInt32);
+var GPU:TPasLLMBackendGPU;
+    Context:TPasLLMGPUContext;
+    Input,Output:TPasLLMFloatDynamicArray;
+    Pending:boolean;
+begin
+
+ GPU:=DeviceForLayer(aName);
+ if (not assigned(GPU)) or ((aWidth mod 32)<>0) then begin
+  exit;
+ end;
+
+ // Resident matrices and earlier attempts keep their state.
+ Context:=GPU.GPUContext;
+ Context.Lock.Acquire;
+ try
+  Pending:=(not assigned(CachedMatrix(aName))) and (fPreparedRows.IndexOf(aName)<0);
+  if Pending then begin
+   fPreparedRows.Add(aName);
+  end;
+ finally
+  Context.Lock.Release;
+ end;
+
+ // The projected values of the zero position are not needed.
+ if Pending then begin
+  SetLength(Input,aWidth);
+  TryPackedVector(aName,Input,aOutputs,-1,0.0,Output);
+ end;
+
+end;
+
 function TPasLLMLanguageWeights.ProjectRows(const aName:string;const aInput:TPasLLMFloatDynamicArray;const aWidth,aExpert:TPasLLMInt32;
                                             const aSoftCap:TPasLLMFloat):TPasLLMFloatDynamicArray;
 const TileValues=1024*1024;
@@ -3707,6 +3774,57 @@ var Dims:TPasLLMSafeTensorsShape;
     Tensor:TPasLLMGGUFTensor;
     Lock:TCriticalSection;
     Mapped:pointer;
+    MappedOps:TPasLLMCondLayers;
+
+ // A resident BF16 matrix needs only the input upload and one readback. Reuse both buffers across layers.
+ function TryMappedRows(out aOutput:TPasLLMFloatDynamicArray):boolean;
+ var Device:TPasLLMBackendGPU;
+     Context:TPasLLMGPUContext;
+     Matrix,Input:TPasLLMGPUBuffer;
+     Bytes,Limit:TPasLLMUInt64;
+ begin
+  result:=false;
+  Device:=DeviceForLayer(aName);
+  if not assigned(Device) then begin
+   exit;
+  end;
+  Context:=Device.GPUContext;
+  Limit:=(Context.DeviceMemoryBytes div 4)*3;
+  Bytes:=TPasLLMUInt64(aWidth)*TPasLLMUInt32(Outputs)*SizeOf(TPasLLMUInt16);
+  if (Limit=0) or (Bytes>Context.MaximumStorageBufferRange) or
+     ((TPasLLMUInt64(Rows)*TPasLLMUInt32(max(aWidth,Outputs)))>
+      min(TPasLLMUInt64(high(TPasLLMInt32)),Context.MaximumStorageBufferRange div SizeOf(TPasLLMFloat))) then begin
+   exit;
+  end;
+
+  // The tiled path remains available if either the cache or the staging allocation is full.
+  Context.Lock.Acquire;
+  try
+   Matrix:=Context.GetWeight(Mapped,Bytes,self,Limit);
+   if not assigned(Matrix) then begin
+    exit;
+   end;
+   Input:=UploadVector(Context,0,aInput,true);
+   if (not assigned(Input)) or (not TryPrepareReadback(Context,Rows*Outputs)) then begin
+    exit;
+   end;
+
+   // Use the same reductions as the packed conditioning layer, including the two-row vector case.
+   if Rows<=2 then begin
+    Device.DispatchKernel('condvector',[Input,Matrix,fVectorOutput],['depth','count','branches','target1'],
+                          [aWidth,Outputs,Rows,Outputs],(Outputs+3) div 4);
+   end else begin
+    Device.DispatchKernel('condproject',[Input,Matrix,fVectorOutput],['rows','columns','depth','format'],
+                          [Rows,Outputs,aWidth,1],(Outputs+15) div 16,(Rows+15) div 16);
+   end;
+   SetLength(aOutput,Rows*Outputs);
+   Context.ReadBuffer(fVectorOutput,0,pointer(aOutput),length(aOutput)*SizeOf(TPasLLMFloat));
+   inc(fStats.GPUProjections);
+   result:=true;
+  finally
+   Context.Lock.Release;
+  end;
+ end;
 
  function ProjectMappedTile:TPasLLMFloatDynamicArray;
  var Matrix:TPasLLMTensor;
@@ -3716,12 +3834,14 @@ var Dims:TPasLLMSafeTensorsShape;
   Address:=TPasLLMPtrUInt(Mapped)+(TPasLLMPtrUInt(First)*TPasLLMPtrUInt(aWidth)*SizeOf(TPasLLMUInt16));
   Matrix:=TPasLLMTensor.Create(pointer(Address),TPasLLMTensorDataType.BF16,[TPasLLMSizeInt(Count)*aWidth]);
   try
-   fOps.BeginLayer;
+   MappedOps.BeginLayer;
    try
-    result:=fOps.Read(fOps.ProjectPacked(fOps.Load(aInput,aWidth),Matrix,self));
-    inc(fStats.GPUProjections);
+    result:=MappedOps.Read(MappedOps.ProjectPacked(MappedOps.Load(aInput,aWidth),Matrix,self));
+    if MappedOps<>fHost then begin
+     inc(fStats.GPUProjections);
+    end;
    finally
-    fOps.EndLayer;
+    MappedOps.EndLayer;
    end;
   finally
    Matrix.Free;
@@ -3781,6 +3901,7 @@ begin
     exit;
    end;
   end else if (Rows>1) and (aExpert<0) and (aSoftCap=0.0) then begin
+   PrepareDeviceRows(aName,aWidth,Outputs);
    if TryDeviceRows(aName,aInput,aWidth,Outputs,result) then begin
     exit;
    end;
@@ -3791,19 +3912,35 @@ begin
  end;
 
  // Read only the selected expert and bounded output tiles, including for the vocabulary head.
- SetLength(result,TPasLLMSizeInt(Rows)*Outputs);
  First:=0;
  Inputs:=max(1,TileValues div aWidth);
  Mapped:=nil;
- if fUseMappedBF16 and (not fGGUF) and (aExpert<0) and (Rank=2) and (aSoftCap=0.0) and
-    (not odd(aWidth)) and assigned(DeviceForLayer(aName)) then begin
-  Mapped:=MappedBF16(aName);
+ MappedOps:=nil;
+ if fUseMappedBF16 and (not fGGUF) and (aExpert<0) and (Rank=2) and (aSoftCap=0.0) and (not odd(aWidth)) then begin
+  if assigned(DeviceForLayer(aName)) then begin
+   MappedOps:=fOps;
+  end else if fMappedHostBF16 then begin
+   MappedOps:=fHost;
+  end;
+  if assigned(MappedOps) then begin
+   Mapped:=MappedBF16(aName);
+  end;
   if assigned(Mapped) then begin
    // Keep weights in their checkpoint representation across calls. Bound each device buffer to 64 MiB.
    Inputs:=max(1,((64*1024*1024) div SizeOf(TPasLLMUInt16)) div aWidth);
+   if Outputs<=Inputs then begin
+    Count:=Outputs;
+    if TryMappedRows(Part) then begin
+     result:=Part;
+    end else begin
+     result:=ProjectMappedTile;
+    end;
+    exit;
+   end;
   end;
  end;
 
+ SetLength(result,TPasLLMSizeInt(Rows)*Outputs);
  while First<Outputs do begin
 
   Count:=min(Outputs-First,Inputs);

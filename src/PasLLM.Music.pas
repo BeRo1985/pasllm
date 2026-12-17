@@ -66,12 +66,12 @@ unit PasLLM.Music;
 
 interface
 
-uses SysUtils,PasLLM.Types,PasLLM.Music.Score;
+uses SysUtils,PasLLM.Types,PasLLM.Music.Score,PasLLM.Arch.ACEMusic.LM,PasLLM.Arch.ACEMusic.DiT;
 
 {type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,MuLaCover,MiniMaxMusic3,StableAudio3SmallMusic);}
-     // The distilled XL checkpoint comes last so that the values of the others stay as they were.
+     // New checkpoints come last so that the values of the others stay as they were.
 type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,MuLaCover,MiniMaxMusic3,StableAudio3SmallMusic,
-                        ACEStepXLTurbo);
+                        ACEStepXLTurbo,ACEMusicV1Flash);
      TPasLLMMusicBackend=(CPU,Vulkan);
      TPasLLMMusicPlan=(Automatic,Off,Melody,Full);
      // What an ACE-Step song is made from: text alone, or a source song of which a range is generated anew
@@ -87,7 +87,7 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
      // The tasks on a source song come behind the older features so that their values stay as they were, and the
      // minimum length of a song with an automatic end behind them.
      TPasLLMMusicFeature=(Lyrics,Duration,AutomaticEnd,Melody,Chords,ABC,TempoChanges,AudioInpainting,Drums,GuidanceScale,
-                          Repaint,Cover,Lego,Extract,Complete,MinimumDuration);
+                          Repaint,Cover,Lego,Extract,Complete,MinimumDuration,Streaming,Retake,PlanPreview);
      TPasLLMMusicFeatures=set of TPasLLMMusicFeature;
      TPasLLMMusicStage=(Preparation,Duration,Conditioning,Score,Tokens,Diffusion,Decoding,AudioFrames,LoadingWeights,Prompt);
 
@@ -96,12 +96,61 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
      TPasLLMMusicCancelQuery=function:boolean of object;
      EPasLLMMusicCancelled=class(Exception);
 
+     // A continuation carries raw music codes without the language vocabulary offset.
+     TPasLLMFlashState=record
+      Caption:TPasLLMUTF8String;
+      Lyrics:TPasLLMUTF8String;
+      Seed:TPasLLMUInt64;
+      Budget:TPasLLMInt32;
+      MinimumSeconds:TPasLLMInt32;
+      Plan:TPasLLMUTF8String;
+      ABC:TPasLLMUTF8String;
+      Codes:TPasLLMInt32DynamicArray;
+      Latents:TPasLLMFloatDynamicArray;
+      Samples:TPasLLMFloatDynamicArray;
+     end;
+     // Flash controls extend the shared music request without changing the other models.
+     TPasLLMFlashOptions=record
+      Depth:TPasLLMInt32;
+      DraftTokens:TPasLLMInt32;
+      ScoreSemitones:TPasLLMInt32;
+      ScoreOctaves:TPasLLMInt32;
+      ScoreTokens:TPasLLMInt32;
+      PlanCaption:TPasLLMUTF8String;
+      PlanCaptionPrompt:boolean;
+      // Fractional plan values for Flash. The shared whole-number controls take priority.
+      Duration:TPasLLMDouble;
+      Tempo:TPasLLMDouble;
+      MaxSeconds:TPasLLMDouble;
+      PauseFrame:TPasLLMInt32;
+      DeviceLayers:TPasLLMInt32;
+      Solver:TPasLLMFlashSolver;
+      Sampling:TPasLLMFlashSamplers;
+      Redo:TPasLLMInt32;
+      WholeSong:boolean;
+      FixedWindow:boolean;
+      Staged:boolean;
+      PlanOnly:boolean;
+      ScoreOnly:boolean;
+      TranscribeOnly:boolean;
+      TranscriptionModels:string;
+      RenderCodes:boolean;
+      Resume:TPasLLMFlashState;
+      RetakeFrame:TPasLLMInt32;
+     end;
+     // Live audio offsets count frames per channel.
+     TPasLLMMusicAudioEvent=procedure(const aStart:TPasLLMSizeInt;const aStereo:TPasLLMFloatDynamicArray) of object;
+     // A checkpoint exposes only the portion of the timeline generated so far.
+     TPasLLMFlashCheckpoint=procedure(const aState:TPasLLMFlashState) of object;
+
      TPasLLMMusicSettings=record
       Checkpoints:string;
       Backend:TPasLLMMusicBackend;
       VulkanDevice:string;
       OnProgress:TPasLLMMusicProgress;
       IsCancelled:TPasLLMMusicCancelQuery;
+      OnAudio:TPasLLMMusicAudioEvent;
+      OnFlashCheckpoint:TPasLLMFlashCheckpoint;
      end;
 
      TPasLLMMusicRequest=record
@@ -157,6 +206,7 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
       // before it. Zero keeps the model's own minimum of eight seconds; equal to Seconds, the song lasts exactly
       // Seconds.
       MinimumSeconds:TPasLLMInt32;
+      Flash:TPasLLMFlashOptions;
      end;
 
      // A token or a line of the lyrics with the times in seconds where it begins and ends in the song.
@@ -181,6 +231,7 @@ type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,M
       LyricTokens:TPasLLMMusicLyricStamps;
       LyricLines:TPasLLMMusicLyricStamps;
       LyricScore:TPasLLMDouble;
+      Flash:TPasLLMFlashState;
       function FrameCount:TPasLLMSizeInt;
      end;
 
@@ -217,12 +268,12 @@ uses Math,Generics.Collections,PasMP,PasLLM.Backend,PasLLM.Backend.GPU,PasLLM.Ba
      PasLLM.Arch.HeartMuLa,PasLLM.Arch.MuLaCover.Symbolic,PasLLM.Arch.HeartCodec.Flow,
      PasLLM.Arch.MiniMaxMusic3.Prompt,PasLLM.Arch.MiniMaxMusic3.Song,PasLLM.Arch.MiniMaxMusic3.Flow,
      PasLLM.Arch.MiniMaxMusic3.Vocoder,PasLLM.Arch.StableAudio3.Text,PasLLM.Arch.StableAudio3.DiT,
-     PasLLM.Arch.StableAudio3.Decoder;
+     PasLLM.Arch.StableAudio3.Decoder,PasLLM.Music.Flash;
 
 {const ModelNames:array[TPasLLMMusicModel] of string=('turbo','xl-base','xl-sft','yue2','heartmula','mulacover',
                                                      'minimax-music3','stable-audio-3');}
 const ModelNames:array[TPasLLMMusicModel] of string=('turbo','xl-base','xl-sft','yue2','heartmula','mulacover',
-                                                     'minimax-music3','stable-audio-3','xl-turbo');
+                                                     'minimax-music3','stable-audio-3','xl-turbo','ace-music-v1-flash');
       // The checkpoints of ACE-Step 1.5.
       ACEStepModels=[TPasLLMMusicModel.ACEStepTurbo,TPasLLMMusicModel.ACEStepXLBase,TPasLLMMusicModel.ACEStepXLSFT,
                      TPasLLMMusicModel.ACEStepXLTurbo];
@@ -309,7 +360,11 @@ begin
   result:=result+[TPasLLMMusicFeature.Lego,TPasLLMMusicFeature.Extract,TPasLLMMusicFeature.Complete];
  end;
 
- if aModel=TPasLLMMusicModel.YuE2 then begin
+ if aModel=TPasLLMMusicModel.ACEMusicV1Flash then begin
+  result:=result+[TPasLLMMusicFeature.AutomaticEnd,TPasLLMMusicFeature.Melody,TPasLLMMusicFeature.Chords,
+                  TPasLLMMusicFeature.ABC,TPasLLMMusicFeature.MinimumDuration,TPasLLMMusicFeature.Streaming,
+                  TPasLLMMusicFeature.Retake,TPasLLMMusicFeature.PlanPreview,TPasLLMMusicFeature.Cover];
+ end else if aModel=TPasLLMMusicModel.YuE2 then begin
   result:=result+[TPasLLMMusicFeature.AutomaticEnd,TPasLLMMusicFeature.Melody,TPasLLMMusicFeature.Chords,TPasLLMMusicFeature.ABC,
                   TPasLLMMusicFeature.MinimumDuration];
  end else if aModel=TPasLLMMusicModel.MuLaCover then begin
@@ -681,11 +736,21 @@ procedure Prepare(var aRequest:TPasLLMMusicRequest);
 var HasScore:boolean;
 begin
 
- if (Trim(aRequest.Caption)='') and (not (aRequest.Model in [TPasLLMMusicModel.HeartMuLa,TPasLLMMusicModel.MuLaCover])) then begin
+ if (aRequest.Model=TPasLLMMusicModel.ACEMusicV1Flash) and (aRequest.Caption='') then begin
+  aRequest.Caption:=aRequest.Flash.Resume.Caption;
+  if aRequest.Lyrics='' then begin
+   aRequest.Lyrics:=aRequest.Flash.Resume.Lyrics;
+  end;
+ end;
+
+ if (Trim(aRequest.Caption)='') and
+    (not (aRequest.Model in [TPasLLMMusicModel.HeartMuLa,TPasLLMMusicModel.MuLaCover])) and
+    (not ((aRequest.Model=TPasLLMMusicModel.ACEMusicV1Flash) and aRequest.Flash.TranscribeOnly)) then begin
   raise EArgumentException.Create('Supply a music prompt');
  end;
 
- if (aRequest.Model<>TPasLLMMusicModel.StableAudio3SmallMusic) and (Trim(aRequest.Lyrics)='') then begin
+ if (not (aRequest.Model in [TPasLLMMusicModel.StableAudio3SmallMusic,TPasLLMMusicModel.ACEMusicV1Flash])) and
+    (Trim(aRequest.Lyrics)='') then begin
   aRequest.Lyrics:='[Instrumental]';
  end;
 
@@ -702,6 +767,11 @@ begin
 
  if (aRequest.MinimumSeconds<>0) and (not (TPasLLMMusicFeature.MinimumDuration in PasLLMMusicFeatures(aRequest.Model))) then begin
   raise EArgumentException.Create('This music model does not accept a minimum duration');
+ end;
+
+ if aRequest.Model=TPasLLMMusicModel.ACEMusicV1Flash then begin
+  PasLLMPrepareFlash(aRequest);
+  exit;
  end;
 
  // Key, meter, timbre reference, style adapter and the planning language model belong to ACE-Step alone.
@@ -2040,10 +2110,23 @@ begin
   Render.Notify(TPasLLMMusicStage.Preparation,'');
 
   result.SampleRate:=PasLLMVAEAudioRate;
+  result.Flash.Caption:='';
+  result.Flash.Lyrics:='';
+  result.Flash.Seed:=0;
+  result.Flash.Budget:=0;
+  result.Flash.MinimumSeconds:=0;
+  result.Flash.Plan:='';
+  result.Flash.ABC:='';
+  result.Flash.Codes:=nil;
+  result.Flash.Latents:=nil;
+  result.Flash.Samples:=nil;
   result.LyricTokens:=nil;
   result.LyricLines:=nil;
   result.LyricScore:=0.0;
-  if Request.Model=TPasLLMMusicModel.StableAudio3SmallMusic then begin
+  if Request.Model=TPasLLMMusicModel.ACEMusicV1Flash then begin
+   result.Flash:=PasLLMRenderFlash(Request,aSettings);
+   Samples:=result.Flash.Samples;
+  end else if Request.Model=TPasLLMMusicModel.StableAudio3SmallMusic then begin
    Samples:=RenderStableAudio3(Request,Render);
    result.SampleRate:=StableAudio3SampleRate;
   end else if Request.Model=TPasLLMMusicModel.MiniMaxMusic3 then begin
