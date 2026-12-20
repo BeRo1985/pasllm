@@ -72,7 +72,8 @@ uses SysUtils,PasLLM.Types,PasLLM.Music.Score,PasLLM.Arch.ACEMusic.LM,PasLLM.Arc
      // New checkpoints come last so that the values of the others stay as they were.
 type TPasLLMMusicModel=(ACEStepTurbo,ACEStepXLBase,ACEStepXLSFT,YuE2,HeartMuLa,MuLaCover,MiniMaxMusic3,StableAudio3SmallMusic,
                         ACEStepXLTurbo,ACEMusicV1Flash);
-     TPasLLMMusicBackend=(CPU,Vulkan);
+     // Flash also accepts Metal on Apple devices.
+     TPasLLMMusicBackend=(CPU,Vulkan,Metal);
      TPasLLMMusicPlan=(Automatic,Off,Melody,Full);
      // What an ACE-Step song is made from: text alone, or a source song of which a range is generated anew
      // (Repaint), which is played anew after the caption (Cover), over which one instrument is added as a layer of
@@ -278,7 +279,11 @@ const ModelNames:array[TPasLLMMusicModel] of string=('turbo','xl-base','xl-sft',
       ACEStepModels=[TPasLLMMusicModel.ACEStepTurbo,TPasLLMMusicModel.ACEStepXLBase,TPasLLMMusicModel.ACEStepXLSFT,
                      TPasLLMMusicModel.ACEStepXLTurbo];
       StableAudio3SampleRate=44100;
-      BackendNames:array[TPasLLMMusicBackend] of string=('cpu','vulkan');
+      BackendNames:array[TPasLLMMusicBackend] of string=(
+       'cpu',
+       'vulkan',
+       'metal'
+      );
       PlanNames:array[TPasLLMMusicPlan] of string=('','off','melody','full');
 
 type { TPasLLMMusicRender }
@@ -2106,6 +2111,9 @@ begin
 
   Render.CheckCancelled;
   Request:=aRequest;
+  if (aSettings.Backend=TPasLLMMusicBackend.Metal) and (Request.Model<>TPasLLMMusicModel.ACEMusicV1Flash) then begin
+   raise EArgumentException.Create('The Metal music backend requires ACE Music v1 Flash');
+  end;
   Prepare(Request);
   Render.Notify(TPasLLMMusicStage.Preparation,'');
 

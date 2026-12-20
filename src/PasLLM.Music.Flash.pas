@@ -86,7 +86,11 @@ function PasLLMFlashPrompt(const aCaption,aLyrics:TPasLLMUTF8String;const aScore
 
 implementation
 
-uses Math,PasMP,PasLLM.Backend.Vulkan,PasLLM.Music.Score,PasLLM.Music.Flash.Score,
+uses Math,PasMP,PasLLM.Backend.GPU,PasLLM.Backend.Vulkan,
+     {$if defined(darwin) or defined(macos)}
+     PasLLM.Backend.Metal,
+     {$ifend}
+     PasLLM.Music.Score,PasLLM.Music.Flash.Score,
      PasLLM.Music.Input,PasLLM.Arch.ACEStep.VAE,
      PasLLM.Arch.ACEMusic.Weights,PasLLM.Arch.ACEMusic.LM,PasLLM.Arch.ACEMusic.DiT,PasLLM.Arch.ACEMusic.Decoder,
      PasLLM.Arch.ACEMusic.SheetSage,PasLLM.Audio,PasLLM.Audio.Resample;
@@ -108,11 +112,12 @@ type { TPasLLMFlashSong }
        fModelPath:string;
        fScoreInfo:TPasLLMFlashScoreInfo;
        fPool:TPasMP;
-       fContext:TPasLLMVulkanContext;
-       fGPU:TPasLLMBackendVulkan;
+       fContext:TPasLLMGPUContext;
+       fGPU:TPasLLMBackendGPU;
        fLM:TPasLLMFlashLM;
        fDiT:TPasLLMFlashDiT;
        fDecoder:TPasLLMFlashDecoder;
+       fResidentTail:boolean;
        fChat:TPasLLMUTF8String;
        fPrompt:TPasLLMUTF8String;
        fLyrics:TPasLLMUTF8String;
@@ -546,7 +551,14 @@ begin
  fPool:=TPasMP.Create(-1,-1,8);
  if aSettings.Backend=TPasLLMMusicBackend.Vulkan then begin
   fContext:=TPasLLMVulkanContext.Create(TPasLLMUTF8String(aSettings.VulkanDevice));
-  fGPU:=TPasLLMBackendVulkan.Create(fContext,fPool);
+  fGPU:=TPasLLMBackendVulkan.Create(TPasLLMVulkanContext(fContext),fPool);
+ end else if aSettings.Backend=TPasLLMMusicBackend.Metal then begin
+  {$if defined(darwin) or defined(macos)}
+  fContext:=TPasLLMMetalContext.Create;
+  fGPU:=TPasLLMBackendMetal.Create(TPasLLMMetalContext(fContext),fPool);
+  {$else}
+  raise EArgumentException.Create('Metal requires an Apple device');
+  {$ifend}
  end;
 end;
 
@@ -652,7 +664,6 @@ end;
 // Prefill replays saved music codes after the encoded assistant prefix.
 function TPasLLMFlashSong.Prefill(const aPrefix:TPasLLMUTF8String;const aCodes:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var IDs:TPasLLMInt32DynamicArray;
-    Rows:TPasLLMFloatDynamicArrayDynamicArray;
     Index,Count,Offset:TPasLLMInt32;
 begin
 
@@ -674,8 +685,7 @@ begin
  result:=nil;
  while Index<length(IDs) do begin
   Count:=min(32,length(IDs)-Index);
-  Rows:=fLM.Forward(copy(IDs,Index,Count));
-  result:=Rows[Count-1];
+  result:=fLM.Advance(copy(IDs,Index,Count));
   inc(Index,Count);
   Progress(TPasLLMMusicStage.Prompt,Index,length(IDs));
  end;
@@ -720,7 +730,7 @@ begin
    break;
   end;
   Progress(TPasLLMMusicStage.Score,Index+1,Limit);
-  Hidden:=fLM.Forward([Token])[0];
+  Hidden:=fLM.Advance([Token]);
  end;
 
  // A score ends before the closing tag or at the last complete bar.
@@ -1025,7 +1035,7 @@ begin
     Render(false);
    end;
    if Draft=0 then begin
-    Hidden:=fLM.Forward([Token])[0];
+    Hidden:=fLM.Advance([Token]);
    end;
   end;
  end;
@@ -1122,12 +1132,12 @@ begin
    Progress(TPasLLMMusicStage.Conditioning,0,1,'ACE Music v1 Flash (https://acemusic.ai)');
    fDiT:=TPasLLMFlashDiT.Create(fDirectory+'dit',fPool,fGPU);
    fDiT.OnStep:=Diffusion;
-   fDiT.Condition(fDiT.Encode(fPrompt,false),fDiT.Encode(fLyrics,true));
+   fDiT.ConditionText(fPrompt,fLyrics);
   end;
 
   // Each generated latent row corresponds to one music code.
   Latents:=fDiT.Generate(copy(fCodes,Start,Limit-Start),Reference,fRequest.Seed,fRequest.Steps,Redo,
-                         fRequest.Flash.Solver,fRequest.Flash.WholeSong);
+                         fRequest.Flash.Solver,fRequest.Flash.WholeSong,fResidentTail);
   SetLength(fState.Latents,Limit*128);
   Move(Latents[0],fState.Latents[Start*128],length(Latents)*4);
   Progress(TPasLLMMusicStage.Decoding,fDone,fCount);
@@ -1136,7 +1146,12 @@ begin
   end;
 
   // The last window commits its entire tail.
-  Audio:=fDecoder.Decode(Latents);
+  if assigned(fDiT.Device) then begin
+   Audio:=fDecoder.Decode(Latents,fDiT.Device.State);
+   fResidentTail:=true;
+  end else begin
+   Audio:=fDecoder.Decode(Latents);
+  end;
   Stable:=Limit;
   if (not aFinal) or (Limit<fCount) then begin
    Stable:=max(fCommitted,Limit-OverlapFrames);

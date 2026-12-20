@@ -68,17 +68,65 @@ unit PasLLM.Arch.ACEMusic.DiT;
 interface
 
 uses Classes,SysUtils,PasMP,PasLLM.Types,PasLLM.Backend.GPU,PasLLM.Language.Tokenizer,
-     PasLLM.Arch.ACEMusic.Weights;
+     PasLLM.Arch.ACEMusic.Weights,PasLLM.Arch.ACEMusic.Device;
 
 // The solver determines the velocity evaluations for each integration interval.
 type TPasLLMFlashSolver=(Midpoint,Euler,AB3);
      // Progress counts completed intervals, including the final endpoint.
      TPasLLMFlashStep=procedure(const aStep,aCount:TPasLLMInt32) of object;
 
+     // One flow instance keeps the text prefix, solver vectors and overlap on the selected device.
+     { TPasLLMFlashFlow }
+     TPasLLMFlashFlow=class(TPasLLMFlashDevice)
+      private
+       fPrompt:TPasLLMGPUBuffer;
+       fLyrics:TPasLLMGPUBuffer;
+       fPrefix:TPasLLMGPUBuffer;
+       fFeatures:TPasLLMGPUBuffer;
+       fMusic:TPasLLMGPUBuffer;
+       fNoise:TPasLLMGPUBuffer;
+       fReference:TPasLLMGPUBuffer;
+       fSilence:TPasLLMGPUBuffer;
+       fState:TPasLLMGPUBuffer;
+       fOutput:TPasLLMGPUBuffer;
+       fPromptRows:TPasLLMInt32;
+       fLyricRows:TPasLLMInt32;
+       fStart:TPasLLMInt32;
+       fFrames:TPasLLMInt32;
+       fPadded:TPasLLMInt32;
+       fLocked:TPasLLMInt32;
+       fRedo:TPasLLMInt32;
+       fDT:TPasLLMFloat;
+       // The three invariant projections are recorded once per window.
+       procedure Prepare(const aCodes:TPasLLMInt32DynamicArray;const aSeed:TPasLLMUInt64;const aWhole:boolean);
+       // One dispatch applies a solver operation to all channels.
+       procedure Step(const aMode:TPasLLMInt32;const aTime:TPasLLMFloat;
+                      const aFirst,aPrevious,aOlder,aState,aTarget:TPasLLMGPUBuffer);
+       // One velocity evaluation reads only the prefix and current solver state.
+       procedure Velocity(const aInput,aOutput:TPasLLMGPUBuffer;const aTime:TPasLLMFloat);
+      public
+       // The output convolution is transposed once when the checkpoint opens.
+       constructor Create(const aGPU:TPasLLMBackendGPU;const aWeights:TPasLLMFlashWeights;
+                          const aOutput:TPasLLMFloatDynamicArray); reintroduce;
+       // The device buffers belong to the inherited workspace.
+       destructor Destroy; override;
+       // Text vectors are returned to the host only for explicit encoder requests.
+       function Encode(const aName:string;const aIDs:TPasLLMInt32DynamicArray;
+                       const aLyrics,aRead:boolean):TPasLLMFloatDynamicArray;
+       // An empty pair selects the two resident encoder results.
+       procedure Condition(const aPrompt,aLyrics:TPasLLMFloatDynamicArray);
+       // A window can reuse the tail of the preceding device state.
+       function Generate(const aCodes:TPasLLMInt32DynamicArray;const aReference:TPasLLMFloatDynamicArray;
+                         const aSeed:TPasLLMUInt64;const aSteps,aRedo:TPasLLMInt32;const aSolver:TPasLLMFlashSolver;
+                         const aWhole,aContinue:boolean;const aProgress:TPasLLMFlashStep):TPasLLMFloatDynamicArray;
+       property State:TPasLLMGPUBuffer read fState;
+     end;
+
      // The two text encodings remain constant across all acoustic windows of a song.
      { TPasLLMFlashDiT }
      TPasLLMFlashDiT=class
       private
+       fDevice:TPasLLMFlashFlow;
        fWeights:TPasLLMFlashWeights;
        fTokenizer:TPasLLMLanguageTokenizer;
        fPrefix:TPasLLMFloatDynamicArray;
@@ -101,10 +149,13 @@ type TPasLLMFlashSolver=(Midpoint,Euler,AB3);
        constructor Create(const aDirectory:string;const aPool:TPasMP;const aBackend:TPasLLMBackendGPU);
        destructor Destroy; override;
        function Encode(const aText:TPasLLMUTF8String;const aLyrics:boolean):TPasLLMFloatDynamicArray;
+       // Direct song rendering retains both encoder outputs on the device.
+       procedure ConditionText(const aPrompt,aLyrics:TPasLLMUTF8String);
        procedure Condition(const aPrompt,aLyrics:TPasLLMFloatDynamicArray);
        function Generate(const aCodes:TPasLLMInt32DynamicArray;const aReference:TPasLLMFloatDynamicArray;
                          const aSeed:TPasLLMUInt64;const aSteps,aRedo:TPasLLMInt32;const aSolver:TPasLLMFlashSolver;
-                         const aWhole:boolean):TPasLLMFloatDynamicArray;
+                         const aWhole:boolean;const aContinue:boolean=false):TPasLLMFloatDynamicArray;
+       property Device:TPasLLMFlashFlow read fDevice;
        property OnStep:TPasLLMFlashStep read fStep write fStep;
      end;
 
@@ -218,6 +269,322 @@ begin
  end;
 end;
 
+{ TPasLLMFlashFlow }
+
+// A device-side matrix represents the pointwise convolution in projection order.
+constructor TPasLLMFlashFlow.Create(const aGPU:TPasLLMBackendGPU;const aWeights:TPasLLMFlashWeights;
+                                    const aOutput:TPasLLMFloatDynamicArray);
+begin
+ inherited Create(aGPU,aWeights);
+ fContext.Lock.Acquire;
+ try
+  fOutput:=ConstantBuffer('transposed',length(aOutput),false,pointer(aOutput));
+ finally
+  fContext.Lock.Release;
+ end;
+end;
+
+// All allocations are registered in the shared workspace.
+destructor TPasLLMFlashFlow.Destroy;
+begin
+ inherited Destroy;
+end;
+
+// The final encoder norm writes one retained result for each text tower.
+function TPasLLMFlashFlow.Encode(const aName:string;const aIDs:TPasLLMInt32DynamicArray;
+                                const aLyrics,aRead:boolean):TPasLLMFloatDynamicArray;
+var Output:TPasLLMGPUBuffer;
+    Count:TPasLLMInt32;
+    Submit:boolean;
+begin
+
+ // The embeddings and every subsequent layer share one command sequence.
+ result:=nil;
+ Count:=length(aIDs)*1024;
+ if Count=0 then begin
+  raise EArgumentException.Create('Empty Flash text sequence');
+ end;
+ fContext.Lock.Acquire;
+ try
+  Reserve(length(aIDs),1024);
+  Output:=Buffer(aName,Count);
+  Submit:=false;
+  fGPU.BeginKernelBatch;
+  try
+   Embed(aName+'embed_tokens.weight',aIDs,248320,1024,fHidden);
+   Tower(aName,-1);
+   fGPU.RecordCopy(fHidden,Output,0,0,Count*4);
+   Submit:=true;
+  finally
+   Finish(Submit);
+  end;
+
+  // Direct encoder calls expose the final tensor for comparison.
+  if aLyrics then begin
+   fLyrics:=Output;
+   fLyricRows:=length(aIDs);
+  end else begin
+   fPrompt:=Output;
+   fPromptRows:=length(aIDs);
+  end;
+  if aRead then begin
+   result:=Read(Output,Count);
+  end;
+ finally
+  fContext.Lock.Release;
+ end;
+
+end;
+
+// The prefix contains both projected sequences followed by the null vocal token.
+procedure TPasLLMFlashFlow.Condition(const aPrompt,aLyrics:TPasLLMFloatDynamicArray);
+var Projected,Token:TPasLLMGPUBuffer;
+    Submit:boolean;
+begin
+ fContext.Lock.Acquire;
+ try
+
+  // Host-provided conditions may differ from the last encoder result.
+  if assigned(aPrompt) or assigned(aLyrics) then begin
+   if ((length(aPrompt) mod 1024)<>0) or ((length(aLyrics) mod 1024)<>0) then begin
+    raise EArgumentException.Create('Invalid Flash condition width');
+   end;
+   fPromptRows:=length(aPrompt) div 1024;
+   fLyricRows:=length(aLyrics) div 1024;
+   fPrompt:=Buffer('prompt_encoder.',length(aPrompt));
+   fLyrics:=Buffer('lyrics_encoder.',length(aLyrics));
+   fContext.WriteBuffer(fPrompt,0,pointer(aPrompt),length(aPrompt)*4);
+   fContext.WriteBuffer(fLyrics,0,pointer(aLyrics),length(aLyrics)*4);
+  end;
+  if (fPromptRows<1) or (fLyricRows<1) then begin
+   raise EArgumentException.Create('Missing Flash text features');
+  end;
+
+  // The solver appends its time token immediately before the audio rows.
+  fStart:=(fPromptRows+fLyricRows)+2;
+  fPrefix:=Buffer('prefix',(fStart-1)*2048);
+  Projected:=Buffer('condition',max(fPromptRows,fLyricRows)*2048);
+  Token:=ConstantBuffer('model.vocal_ref_encoder.null_token',2048);
+  Submit:=false;
+  fGPU.BeginKernelBatch;
+  try
+   Project('model.prompt_proj',fPrompt,Projected,fPromptRows,1024,2048,true);
+   fGPU.RecordCopy(Projected,fPrefix,0,0,fPromptRows*8192);
+   Project('model.lyric_proj',fLyrics,Projected,fLyricRows,1024,2048,true);
+   fGPU.RecordCopy(Projected,fPrefix,0,fPromptRows*8192,fLyricRows*8192);
+   fGPU.RecordCopy(Token,fPrefix,0,(fStart-2)*8192,8192);
+   Submit:=true;
+  finally
+   Finish(Submit);
+  end;
+ finally
+  fContext.Lock.Release;
+ end;
+end;
+
+// The initial random field and time-independent features stay unchanged across solver steps.
+procedure TPasLLMFlashFlow.Prepare(const aCodes:TPasLLMInt32DynamicArray;const aSeed:TPasLLMUInt64;
+                                  const aWhole:boolean);
+var Source,Projected,Tokens:TPasLLMGPUBuffer;
+    Half:TPasLLMInt32;
+begin
+
+ // A streaming window always takes its samples from the same counter range.
+ if aWhole then begin
+  Half:=fFrames*64;
+ end else begin
+  Half:=768*64;
+ end;
+ fNoise:=Buffer('noise',max(Half*2,fPadded*128));
+ RecordPass('flashnoise',[fNoise],['highKey','lowKey','halfCount'],
+            [TPasLLMUInt32(aSeed shr 32),TPasLLMUInt32(aSeed),Half],(Half+255) div 256);
+ fGPU.RecordCopy(fNoise,fState,0,0,fFrames*512);
+
+ // The silence sequence wraps once for long recordings.
+ fSilence:=ConstantBuffer('silence_latents',10000*128);
+ Source:=Buffer('source',fPadded*128);
+ fGPU.RecordCopy(fSilence,Source,0,0,min(fPadded,10000)*512);
+ if fPadded>10000 then begin
+  fGPU.RecordCopy(fSilence,Source,0,10000*512,(fPadded-10000)*512);
+ end;
+ if fPadded>fFrames then begin
+  fGPU.RecordCopy(Source,fState,fFrames*512,fFrames*512,512);
+ end;
+
+ // The first quarter of each row is reserved for the time-dependent target.
+ Projected:=Buffer('projected',fPadded*2048);
+ fFeatures:=Buffer('features',fPadded*8192);
+ Project('model.src_proj',Source,Projected,fPadded,128,2048,true);
+ RecordPass('flashfeatures',[Projected,ConstantBuffer('model.embeddings.mask_embed.weight',4096),
+                             ConstantBuffer('model.embeddings.time_embed.weight',4096*2048),fFeatures],
+            ['frames'],[fFrames],8,fPadded);
+ fMusic:=Buffer('music',fPadded*2048);
+ Tokens:=Buffer('tokens',fPadded*512);
+ Embed('model.embeddings.ace_music_token_embed.weight',aCodes,32768,512,Tokens);
+ Project('model.embeddings.ace_music_token_proj',Tokens,fMusic,fPadded,512,2048);
+
+end;
+
+// Time, prefix constraints and integration share a single set of scalar parameters.
+procedure TPasLLMFlashFlow.Step(const aMode:TPasLLMInt32;const aTime:TPasLLMFloat;
+                               const aFirst,aPrevious,aOlder,aState,aTarget:TPasLLMGPUBuffer);
+var Rows:TPasLLMInt32;
+begin
+ Rows:=fPadded;
+ if aMode=0 then begin
+  Rows:=2;
+ end;
+ RecordPass('flashstep',[fNoise,fSilence,fReference,aFirst,aPrevious,aOlder,aState,aTarget],
+            ['mode','frames','locked','redo','timeBits','dtBits'],
+            [aMode,fFrames,fLocked,fRedo,PPasLLMUInt32(@aTime)^,PPasLLMUInt32(@fDT)^],Rows);
+end;
+
+// Each velocity field reads one solver vector and emits the same number of latent channels.
+procedure TPasLLMFlashFlow.Velocity(const aInput,aOutput:TPasLLMGPUBuffer;const aTime:TPasLLMFloat);
+var Temp,Target,Audio:TPasLLMGPUBuffer;
+begin
+
+ // The text prefix is identical for every evaluation.
+ Temp:=Buffer('temporary',max(fPadded*128,2048));
+ Target:=Buffer('projected',fPadded*2048);
+ Audio:=Buffer('audio',fPadded*2048);
+ fGPU.RecordCopy(fPrefix,fHidden,0,0,(fStart-1)*8192);
+ Step(0,aTime,fNoise,fNoise,fNoise,aInput,Temp);
+ Project('model.t_embed.mlp.0',Temp,Target,1,256,2048,true);
+ Map(Target,Target,Target,2048,2048,7);
+ Project('model.t_embed.mlp.2',Target,Temp,1,2048,2048,true);
+ fGPU.RecordCopy(Temp,fHidden,0,(fStart-1)*8192,8192);
+
+ // The target slice reflects the current time and the fixed overlap.
+ Step(1,aTime,fNoise,fNoise,fNoise,aInput,Temp);
+ Project('model.target_proj',Temp,Target,fPadded,128,2048,true);
+ RecordPass('flashfeatures',[Target,Temp,Temp,fFeatures],['dynamicPart'],[1],8,fPadded);
+ Project('model.proj_in',fFeatures,Audio,fPadded,8192,2048,true);
+ Map(fMusic,fMusic,Audio,fPadded*2048,2048,4);
+ fGPU.RecordCopy(Audio,fHidden,0,fStart*8192,fPadded*8192);
+ Tower('model.',fStart);
+
+ // Only the audio rows contribute to the flow head.
+ fGPU.RecordCopy(fHidden,Target,fStart*8192,0,fPadded*8192);
+ Project('model.proj_out',Target,Audio,fPadded,2048,2048,true,fOutput);
+ Project('model.flow_head',Audio,aOutput,fPadded,2048,128,true);
+
+end;
+
+// Each interval submits its complete integration step. The three velocity buffers rotate for AB3.
+function TPasLLMFlashFlow.Generate(const aCodes:TPasLLMInt32DynamicArray;
+                                   const aReference:TPasLLMFloatDynamicArray;const aSeed:TPasLLMUInt64;
+                                   const aSteps,aRedo:TPasLLMInt32;const aSolver:TPasLLMFlashSolver;
+                                   const aWhole,aContinue:boolean;
+                                   const aProgress:TPasLLMFlashStep):TPasLLMFloatDynamicArray;
+var Codes:TPasLLMInt32DynamicArray;
+    First,Previous,Older,Middle,Second,Temp:TPasLLMGPUBuffer;
+    Index,Overlap,Last,Mode:TPasLLMInt32;
+    Time:TPasLLMFloat;
+    Submit:boolean;
+begin
+
+ // The old tail remains valid until initialization of the next window.
+ if fStart<2 then begin
+  raise EArgumentException.Create('Missing Flash device prefix');
+ end;
+ Last:=fFrames;
+ fFrames:=length(aCodes);
+ fPadded:=fFrames+ord(aWhole and odd(fFrames));
+ Overlap:=length(aReference) div 128;
+ fLocked:=Overlap-aRedo;
+ fRedo:=aRedo;
+ fDT:=1.0/aSteps;
+ Codes:=copy(aCodes);
+ SetLength(Codes,fPadded);
+ Codes[fPadded-1]:=aCodes[fFrames-1];
+ fContext.Lock.Acquire;
+ try
+  Reserve(fStart+fPadded,2048);
+  fReference:=Buffer('reference',max(1,length(aReference)));
+  fState:=Buffer('state',15000*128);
+  First:=Buffer('first',fPadded*128);
+  Previous:=Buffer('previous',fPadded*128);
+  Older:=Buffer('older',fPadded*128);
+  Middle:=Buffer('middle',fPadded*128);
+  Second:=Buffer('second',fPadded*128);
+  if (Overlap>0) and (not aContinue) then begin
+   fContext.WriteBuffer(fReference,0,pointer(aReference),length(aReference)*4);
+  end;
+
+  // A resumed window imports its reference. Consecutive windows copy it on the device.
+  Submit:=false;
+  fGPU.BeginKernelBatch;
+  try
+   if aContinue and (Overlap>0) then begin
+    if Last<Overlap then begin
+     raise EArgumentException.Create('Invalid resident Flash overlap');
+    end;
+    fGPU.RecordCopy(fState,fReference,(Last-Overlap)*512,0,Overlap*512);
+   end;
+   Prepare(Codes,aSeed,aWhole);
+   Submit:=true;
+  finally
+   Finish(Submit);
+  end;
+ finally
+  fContext.Lock.Release;
+ end;
+
+ // Progress callbacks run outside command recording and the shared context lock.
+ for Index:=0 to aSteps-1 do begin
+  if assigned(aProgress) then begin
+   aProgress(Index,aSteps);
+  end;
+  Time:=1.0-(Index*fDT);
+  fContext.Lock.Acquire;
+  try
+   Submit:=false;
+   fGPU.BeginKernelBatch;
+   try
+    Velocity(fState,First,Time);
+    if (aSolver=TPasLLMFlashSolver.Midpoint) or ((aSolver=TPasLLMFlashSolver.AB3) and (Index=0)) then begin
+     Step(2,Time,First,Previous,Older,fState,Middle);
+     Velocity(Middle,Second,Time-(0.5*fDT));
+     Step(3,Time,Second,Previous,Older,fState,Middle);
+    end else begin
+     Mode:=3;
+     if aSolver=TPasLLMFlashSolver.AB3 then begin
+      Mode:=min(5,Index+3);
+     end;
+     Step(Mode,Time,First,Previous,Older,fState,Middle);
+    end;
+    if (Index=(aSteps-1)) and (Overlap>0) then begin
+     Step(6,Time,First,Previous,Older,fState,Middle);
+    end;
+    Submit:=true;
+   finally
+    Finish(Submit);
+   end;
+  finally
+   fContext.Lock.Release;
+  end;
+
+  // AB3 retains the original derivative from the midpoint startup interval.
+  Temp:=Older;
+  Older:=Previous;
+  Previous:=First;
+  First:=Temp;
+ end;
+
+ // The public pause and retake state includes the generated latent rows.
+ fContext.Lock.Acquire;
+ try
+  result:=Read(fState,fFrames*128);
+ finally
+  fContext.Lock.Release;
+ end;
+ if assigned(aProgress) then begin
+  aProgress(aSteps,aSteps);
+ end;
+
+end;
+
 { TPasLLMFlashDiT }
 
 // The checkpoint supplies the text tokenizer, transformer projections and output convolution.
@@ -240,11 +607,15 @@ begin
   end;
  end;
  fBias:=fWeights.Vector('model.proj_out.bias',2048);
+ if assigned(aBackend) then begin
+  fDevice:=TPasLLMFlashFlow.Create(aBackend,fWeights,fOutput);
+ end;
 end;
 
 // The projection and tokenizer resources belong to this instance.
 destructor TPasLLMFlashDiT.Destroy;
 begin
+ FreeAndNil(fDevice);
  FreeAndNil(fTokenizer);
  FreeAndNil(fWeights);
  inherited Destroy;
@@ -394,12 +765,32 @@ begin
   Prefix:='prompt_encoder.';
   IDs:=fTokenizer.Encode(aText,true,512);
  end;
- result:=Tower(Prefix,fWeights.Embeddings(Prefix+'embed_tokens.weight',IDs,1024),-1);
+ if assigned(fDevice) then begin
+  result:=fDevice.Encode(Prefix,IDs,aLyrics,true);
+ end else begin
+  result:=Tower(Prefix,fWeights.Embeddings(Prefix+'embed_tokens.weight',IDs,1024),-1);
+ end;
+end;
+
+// The normal render path has no intermediate text readbacks.
+procedure TPasLLMFlashDiT.ConditionText(const aPrompt,aLyrics:TPasLLMUTF8String);
+begin
+ if assigned(fDevice) then begin
+  fDevice.Encode('prompt_encoder.',fTokenizer.Encode(aPrompt,true,512),false,false);
+  fDevice.Encode('lyrics_encoder.',fTokenizer.Encode(aLyrics,true,2048),true,false);
+  fDevice.Condition(nil,nil);
+ end else begin
+  Condition(Encode(aPrompt,false),Encode(aLyrics,true));
+ end;
 end;
 
 // The projected text prefix is shared by every velocity evaluation.
 procedure TPasLLMFlashDiT.Condition(const aPrompt,aLyrics:TPasLLMFloatDynamicArray);
 begin
+ if assigned(fDevice) then begin
+  fDevice.Condition(aPrompt,aLyrics);
+  exit;
+ end;
  fPrefix:=Concat(fWeights.Affine('model.prompt_proj',aPrompt,1024,2048),
                  fWeights.Affine('model.lyric_proj',aLyrics,1024,2048),
                  fWeights.Vector('model.vocal_ref_encoder.null_token',2048));
@@ -484,7 +875,7 @@ end;
 function TPasLLMFlashDiT.Generate(const aCodes:TPasLLMInt32DynamicArray;const aReference:TPasLLMFloatDynamicArray;
                                   const aSeed:TPasLLMUInt64;const aSteps,aRedo:TPasLLMInt32;
                                   const aSolver:TPasLLMFlashSolver;
-                                  const aWhole:boolean):TPasLLMFloatDynamicArray;
+                                  const aWhole,aContinue:boolean):TPasLLMFloatDynamicArray;
 var Codes:TPasLLMInt32DynamicArray;
     Noise,Source,State,First,Previous,Older,Middle,Increment:TPasLLMFloatDynamicArray;
     Index,Frame,Channel,Step,Padded,Locked:TPasLLMInt32;
@@ -513,8 +904,12 @@ begin
  Locked:=(length(aReference) div 128)-aRedo;
  if (fFrames<1) or (fFrames>15000) or ((not aWhole) and (fFrames>768)) or ((length(aReference) mod 128)<>0) or
     (Locked<0) or (aRedo<0) or ((length(aReference) div 128)>=fFrames) or (aSteps<1) or (aSteps>1000) or
-    (length(fPrefix)=0) then begin
+    ((not assigned(fDevice)) and (length(fPrefix)=0)) then begin
   raise EArgumentException.Create('Invalid Flash diffusion window');
+ end;
+ if assigned(fDevice) then begin
+  result:=fDevice.Generate(aCodes,aReference,aSeed,aSteps,aRedo,aSolver,aWhole,aContinue,fStep);
+  exit;
  end;
 
  // Whole-song generation pads to an even length. Streaming uses a fixed random counter range.

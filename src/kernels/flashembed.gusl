@@ -1,0 +1,15 @@
+// The embedding tables hold two BF16 channels in each word.
+buffer readonly uint ids[];
+buffer readonly uint weights[];
+buffer writeonly float hidden[];
+push uint width;
+push uint count;
+
+kernel(256) void main() {
+  uint index = globalID.x;
+  if (index < count) {
+    uint address = (ids[index / width] * width) + (index % width);
+    uint word = weights[address / 2u] >> ((address & 1u) * 16u);
+    hidden[index] = uintBitsToFloat(word << 16u);
+  }
+}

@@ -1,0 +1,39 @@
+// Elementwise operations on contiguous rows, with optional reversal of the source time axis.
+buffer readonly float source[];
+buffer readonly float other[];
+buffer float target[];
+push uint count;
+push uint width;
+push uint mode;
+push uint reverse;
+push uint offset;
+
+kernel(256) void main() {
+  uint index = globalID.x + (groupID.y * 8388608u);
+  if (index >= count) {
+    return;
+  }
+  uint src = index;
+  if (reverse != 0u) {
+    src = (count - width - ((index / width) * width)) + (index % width);
+  }
+  float value = 0.0;
+  if (mode != 6u) {
+    value = source[src];
+  }
+  if (mode == 1u) {
+    value = (value / (1.0 + exp(-value))) * other[index];
+  } else if (mode == 2u) {
+    uint gate = ((index / 256u) * 512u) + 256u + (index % 256u);
+    value /= 1.0 + exp(-other[gate]);
+  } else if (mode == 3u) {
+    value += other[index % width];
+  } else if (mode == 4u) {
+    value += target[offset + index];
+  } else if (mode == 5u) {
+    value = target[offset + index] + (value * other[0]);
+  } else if (mode == 7u) {
+    value /= 1.0 + exp(-value);
+  }
+  target[offset + index] = value;
+}

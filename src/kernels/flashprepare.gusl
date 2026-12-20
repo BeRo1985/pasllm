@@ -1,0 +1,70 @@
+// The four convolution taps are independent across rows. The last three cached rows precede a language block.
+buffer readonly float qkv[];
+buffer readonly float conv[];
+buffer readonly float alpha[];
+buffer readonly float beta[];
+buffer readonly float decay[];
+buffer readonly float bias[];
+buffer readonly float history[];
+buffer writeonly float prepared[];
+buffer writeonly float queries[];
+push uint rows;
+push uint reverse;
+push uint streaming;
+shared float squares[128];
+
+kernel(128) void main() {
+  uint lane = localIndex;
+  uint head = groupID.x;
+  uint channel = (head * 128u) + lane;
+  uint row = groupID.y;
+  float x = 0.0;
+  for (uint tap = 0u; tap < 4u; tap++) {
+    uint pos = row + tap;
+    float sampleValue = 0.0;
+    if (pos >= 3u) {
+      sampleValue = qkv[((pos - 3u) * 6144u) + channel];
+    } else if (streaming != 0u) {
+      sampleValue = history[(pos * 6144u) + channel];
+    }
+    x += sampleValue * conv[(channel * 4u) + tap];
+  }
+  x /= 1.0 + exp(-x);
+  uint base = row * 6176u;
+  if (head < 32u) {
+    if (head < 16u) {
+      uint destination = row;
+      if (reverse != 0u) {
+        destination = rows - 1u - row;
+      }
+      queries[(destination * 2048u) + channel] = x;
+    }
+    squares[lane] = x * x;
+    barrier();
+    for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+      if (lane < stride) {
+        squares[lane] += squares[lane + stride];
+      }
+      barrier();
+    }
+    float norm = squares[0] + 0.000001;
+    if (head < 16u) {
+      norm *= 128.0;
+    }
+    x /= sqrt(norm);
+  } else if (lane == 0u) {
+    uint slot = head - 32u;
+    uint index = (row * 16u) + slot;
+    float raw = alpha[index] + bias[slot];
+    float soft = raw;
+    if (raw < -10.0) {
+      float e = exp(raw);
+      soft = e * (1.0 - (0.5 * e));
+    } else if (raw <= 20.0) {
+      soft = log(1.0 + exp(raw));
+    }
+    prepared[base + 6144u + slot] = exp(-exp(decay[slot]) * soft);
+    prepared[base + 6160u + slot] = 1.0 / (1.0 + exp(-beta[index]));
+  }
+  prepared[base + channel] = x;
+}

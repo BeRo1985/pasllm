@@ -1,0 +1,51 @@
+// Each group rotates the adjacent pairs of one normalized query and key in the packed QKV matrix.
+buffer float qkv[];
+buffer readonly float queryScale[];
+buffer readonly float keyScale[];
+buffer readonly float angles[];
+push uint width;
+push uint size;
+push uint tokens;
+shared float qSum[32];
+shared float kSum[32];
+
+kernel(32) void main() {
+  uint pair = localIndex * 2u;
+  uint q = (groupID.x * 3u * width) + (groupID.y * size) + pair;
+  uint k = q + width;
+  float q0 = 0.0;
+  float q1 = 0.0;
+  float k0 = 0.0;
+  float k1 = 0.0;
+  if (pair < size) {
+    q0 = qkv[q];
+    q1 = qkv[q + 1u];
+    k0 = qkv[k];
+    k1 = qkv[k + 1u];
+  }
+  qSum[localIndex] = (q0 * q0) + (q1 * q1);
+  kSum[localIndex] = (k0 * k0) + (k1 * k1);
+  barrier();
+  for (uint span = 16u; span > 0u; span >>= 1u) {
+    if (localIndex < span) {
+      qSum[localIndex] += qSum[localIndex + span];
+      kSum[localIndex] += kSum[localIndex + span];
+    }
+    barrier();
+  }
+  if (pair < size) {
+    uint index = ((groupID.x % tokens) * size) + pair;
+    float c = angles[index];
+    float s = angles[index + 1u];
+    float iq = 1.0 / sqrt((qSum[0] / float(size)) + 0.000001);
+    float ik = 1.0 / sqrt((kSum[0] / float(size)) + 0.000001);
+    q0 *= iq * queryScale[pair];
+    q1 *= iq * queryScale[pair + 1u];
+    k0 *= ik * keyScale[pair];
+    k1 *= ik * keyScale[pair + 1u];
+    qkv[q] = (q0 * c) - (q1 * s);
+    qkv[q + 1u] = (q0 * s) + (q1 * c);
+    qkv[k] = (k0 * c) - (k1 * s);
+    qkv[k + 1u] = (k0 * s) + (k1 * c);
+  }
+}

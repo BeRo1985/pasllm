@@ -1,0 +1,18 @@
+// Repeated tokens are penalized once per occurrence in their original order.
+buffer float logits[];
+buffer readonly uint history[];
+push uint base;
+push uint count;
+push uint recent;
+push uint penaltyBits;
+
+kernel(1) void main() {
+  float factor = uintBitsToFloat(penaltyBits);
+  for (uint i = 0u; i < recent; i++) {
+    uint token = history[i] - base;
+    if (token < count) {
+      float value = logits[token];
+      logits[token] = value < 0.0 ? value * factor : value / factor;
+    }
+  }
+}

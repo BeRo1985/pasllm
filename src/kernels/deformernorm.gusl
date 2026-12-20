@@ -1,0 +1,38 @@
+// Layer normalization before the joint attention and feed-forward branches.
+buffer readonly float source[];
+buffer readonly float scale[];
+buffer readonly float bias[];
+buffer writeonly float target[];
+push uint width;
+shared float partial[128];
+
+float total(float value) {
+  partial[localIndex] = value;
+  barrier();
+  for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      partial[localIndex] += partial[localIndex + stride];
+    }
+    barrier();
+  }
+  return partial[0];
+}
+
+kernel(128) void main() {
+  uint base = groupID.x * width;
+  float sum = 0.0;
+  for (uint i = localIndex; i < width; i += 128u) {
+    sum += source[base + i];
+  }
+  float mean = total(sum) / float(width);
+  barrier();
+  float squares = 0.0;
+  for (uint i = localIndex; i < width; i += 128u) {
+    float delta = source[base + i] - mean;
+    squares += delta * delta;
+  }
+  float inverse = 1.0 / sqrt((total(squares) / float(width)) + 0.00001);
+  for (uint i = localIndex; i < width; i += 128u) {
+    target[base + i] = ((source[base + i] - mean) * inverse * scale[i]) + bias[i];
+  }
+}

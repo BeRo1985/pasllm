@@ -83,6 +83,8 @@ These models load directly from Hugging Face SafeTensors directories or GGUF fil
 - **Stable Audio 3** - Small Music Base [Setup](#generate-an-instrumental-with-stable-audio-3)
 
 The unit `PasLLM.Arch.HTDemucs` separates music into stems with HTDemucs-ft for Pascal hosts.
+[`pasllmseparate` and `PasLLM.Arch.DeFormer`](#separate-music-with-deformer) split a recording into
+twelve instrument families with DeFormer.
 
 ## Quick Start
 
@@ -348,6 +350,58 @@ surround layouts down to stereo. `PasLLM.Audio.Metadata` reads and writes cue po
 chunks and the tags of WAV and AIFF files. The codec units `PasLLM.Audio.WAV`, `.AIFF`, `.FLAC`, `.MPEG`, `.Vorbis`
 and `.Opus` can also be used on their own.
 
+### Separate music with DeFormer
+
+Download one of the [official DeFormer checkpoints](https://huggingface.co/facebook/DeFormer/tree/main).
+The weights are licensed under [CC BY-NC 4.0](https://huggingface.co/facebook/DeFormer/blob/main/LICENSE).
+PasLLM reads the original `deformer_s.pt`, `deformer_m.pt`, `deformer_paper.pt` and
+`deformer_paper_adv.pt` archives directly. The reader recognizes the released FP32 layouts,
+checks the ZIP records and never executes pickle. Re-exported models with a different manifest
+are unsupported. Inference runs in Pascal and requires no Python installation.
+
+Build the CLI from the repository root with Free Pascal and the project submodules. A 64-bit build
+and Vulkan are recommended for full recordings. DeFormer-S has the smallest checkpoint.
+
+```bash
+bash tests/deformer/run.sh
+tests/deformer/build/pasllmseparate --model=deformer_s.pt --backend=vulkan \
+  --source=song.flac --output=stems
+tests/deformer/build/pasllmseparate --model=deformer_m.pt --backend=vulkan \
+  --source=song.wav --output=selected --stems=vocals,piano --format=flac
+```
+
+By default the CLI uses the CPU and writes twelve stereo float32 WAV files. Use `--format=flac`
+for 24-bit FLAC. The output directory must have no files with the requested names.
+`--stems` accepts a comma-separated subset of `drums`, `bass`, `vocals`, `piano`, `ac_guitar`, `e_guitar`,
+`wind`, `pitched_perc`, `keys`, `sitar`, `sfx` and `strings`. Selecting fewer stems saves decoder work.
+All twelve slots still participate in the joint attention layers.
+
+Mono input is duplicated to stereo. The separator processes four-second windows at 44.1 kHz.
+`--overlap=0.5` is the default. The last window ends at the end of the recording. Weighted
+overlap-add uses a periodic Hann window with a minimum weight of 0.01. The outputs retain the
+input rate and frame count. PasLLM uses its own sinc resampler and FP32 layers on both backends.
+
+Pascal hosts can reuse a separator for multiple songs. The optional PasMP pool and GPU backend
+belong to the caller and must outlive the separator. Without either, the same API runs on one CPU thread.
+
+```pascal
+Separator:=TPasLLMDeFormer.Create('deformer_s.pt',Pool,Backend);
+try
+ Audio:=PasLLMLoadAudioFile('song.flac');
+ Stems:=Separator.Separate(Audio,[TPasLLMDeFormerSource.Vocals]);
+ Vocals:=Stems[TPasLLMDeFormerSource.Vocals];
+finally
+ FreeAndNil(Separator);
+end;
+```
+
+For numerical tests, set `DEFORMER_CHECKPOINT` to an absolute checkpoint path and
+`DEFORMER_ORIGINAL` to a separate [reference checkout](https://github.com/facebookresearch/DeFormer).
+With PyTorch and NumPy installed, `bash tests/deformer/run.sh --cpu` compares full attention sequences.
+`--vulkan` also compares intermediate layers and every sample of all twelve stems. `--files` exercises
+overlap, stem selection, short mono input, sample-rate conversion and file output. The last two tests
+use CUDA for the FP32 reference. The CLI itself only needs the chosen PasLLM backend.
+
 ### Generate music with ACE-Step
 
 `pasllmmusic` turns a description into a 48 kHz stereo audio file using ACE-Step 1.5. On Linux, build with Free Pascal and the project submodules. Set `ACESTEP_CHECKPOINTS` to the directory containing `Qwen3-Embedding-0.6B/`, `vae/` and the chosen model's directory with its weights and `silence_latent.pt`.
@@ -400,7 +454,8 @@ and `complete` adds the instruments of repeated `--track` options. Every ACE-Ste
 
 ### Generate music with ACE Music v1 Flash
 
-PasLLM runs [ACE Music](https://acemusic.ai) v1 Flash locally with the CPU or Vulkan backend.
+PasLLM runs [ACE Music](https://acemusic.ai) v1 Flash locally on the CPU, on Vulkan or on Metal
+(`--backend=metal` on macOS).
 Download the [Flash checkpoint](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) separately
 and review its [Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE).
 The weights have their own terms, including attribution requirements for applications and services.
@@ -462,7 +517,18 @@ Flash accepts fractional seconds from 0.08 and fractional BPM up to 300. The tok
 Set `--minimum-duration=N` to the same value for a fixed length. The default midpoint solver runs 16 intervals.
 `--solver=euler`, `--solver=ab3` and `--steps=N` control the integration. `--whole-song=yes` renders all codes
 in a single pass and can take considerably more memory. `--staged=yes` releases the language model before
-windowed rendering. `--device-layers=N` limits the number of language model layers on Vulkan.
+windowed rendering. `--device-layers=N` limits the number of language model layers on the GPU.
+
+On Vulkan and Metal the text encoders, diffusion transformer, solver, stereo decoder and inverse STFT
+share device buffers. The solver submits both midpoint evaluations together. Each window returns the
+latents needed for continuation and the stereo samples for streaming. The next window reuses its
+overlap directly on the GPU.
+
+The default language model runs its repeated layers and vocabulary sampling on the GPU when the
+device can bind the full BF16 embedding table (1,150,341,120 bytes). Only the sampled ID returns
+to the host for each draw. Tokenization, random draws, progress callbacks and file I/O use the CPU.
+Partial layer placement, smaller storage buffer limits and DSpark verification use the existing
+hybrid language model path. The acoustic stages still run on the GPU.
 
 The default language model uses BF16. `--lm-precision=int4|int8|fp8|mxfp8` selects the corresponding
 `lm-*` directory. PasLLM expands quantized matrices for projection, so file size does not predict VRAM use.
@@ -483,7 +549,9 @@ to compare block and single-position evaluation with the same DiT weights. This 
 outputs, convolution history and recurrent memory across a block boundary and a continuation.
 For reference comparisons set
 `ACEMUSIC_ORIGINAL` to a separate checkout with its Python dependencies and run the same script with
-`--cpu` or `--vulkan`. The comparisons use fresh intermediate tensors from the reference implementation.
+`--cpu`, `--vulkan` or `--metal`. The comparisons use fresh intermediate tensors from the reference implementation.
+The GPU tests also compare Euler and AB3 with the CPU, including odd lengths and a continued window.
+The Vulkan test counts uploads and readbacks across the text, solver, sampling and decoder stages.
 For the optional transcriber use `bash tests/acemusic/run.sh --cpu --sheet` with the original
 SheetSage2 Python sources next to its weights. Set `SHEETSAGE_SECONDS=300` for the full input window.
 

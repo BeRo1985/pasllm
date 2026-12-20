@@ -78,7 +78,7 @@ type TPasLLMFlashPlane=record
       Channels:TPasLLMInt32;
      end;
 
-     // The decoder keeps model constants across tiles and releases transient planes after each tile.
+     // Constants and reusable activation planes remain on the device between tiles.
      { TPasLLMFlashDecoder }
      TPasLLMFlashDecoder=class
       private
@@ -87,7 +87,14 @@ type TPasLLMFlashPlane=record
        fContext:TPasLLMGPUContext;
        fPool:TPasMP;
        fBuffers:TList;
+       fAvailable:TList;
+       fTables:TPasLLMGPUBuffer;
+       fPCM:TPasLLMGPUBuffer;
        fConstants:TStringList;
+       // The periodic Hann window and the positive FFT roots share one buffer.
+       procedure PrepareTransform;
+       // Inverse FFT and overlap-add write the retained region of a single channel.
+       procedure Synthesize(const aPlane:TPasLLMFlashPlane;const aFirst,aCount,aOffset:TPasLLMInt32);
        function Plane(const aFrames,aBins,aChannels:TPasLLMInt32):TPasLLMFlashPlane;
        procedure Drop(var aValue:TPasLLMFlashPlane);
        procedure ReleaseBuffers;
@@ -100,11 +107,14 @@ type TPasLLMFlashPlane=record
        function Map(const aInput:TPasLLMFlashPlane;const aName:string;const aMode:TPasLLMInt32=0;
                     const aSide:TPasLLMInt32=0):TPasLLMFlashPlane;
        procedure Block(var aValue:TPasLLMFlashPlane;const aName:string;const aOut,aTime,aFreq:TPasLLMInt32);
-       function DecodeTile(const aLatents:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+       function DecodeTile(const aLatents:TPasLLMFloatDynamicArray;const aDevice:TPasLLMGPUBuffer;
+                           const aStart,aFrames,aDone,aLimit:TPasLLMInt32):TPasLLMFloatDynamicArray;
       public
        constructor Create(const aDirectory:string;const aPool:TPasMP;const aBackend:TPasLLMBackendGPU);
        destructor Destroy; override;
-       function Decode(const aLatents:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+       // The optional device view belongs to the preceding solver and has the same extent as aLatents.
+       function Decode(const aLatents:TPasLLMFloatDynamicArray;
+                       const aDevice:TPasLLMGPUBuffer=nil):TPasLLMFloatDynamicArray;
      end;
 
 implementation
@@ -138,11 +148,13 @@ begin
  fPool:=aPool;
  fBackend:=aBackend;
  fBuffers:=TList.Create;
+ fAvailable:=TList.Create;
  fConstants:=TStringList.Create;
  fConstants.OwnsObjects:=true;
  fWeights:=TPasLLMSafeTensorsCheckpoint.Create(IncludeTrailingPathDelimiter(aDirectory)+'weights.safetensors');
  if assigned(fBackend) then begin
   fContext:=fBackend.GPUContext;
+  PrepareTransform;
  end;
 end;
 
@@ -152,15 +164,67 @@ begin
  if assigned(fBuffers) then begin
   ReleaseBuffers;
  end;
+ FreeAndNil(fPCM);
+ FreeAndNil(fTables);
+ FreeAndNil(fAvailable);
  FreeAndNil(fBuffers);
  FreeAndNil(fConstants);
  FreeAndNil(fWeights);
  inherited Destroy;
 end;
 
-// Plane dimensions determine the size of the contiguous backing storage.
+// The same table layout supplies all twelve radix-two stages and the synthesis window.
+procedure TPasLLMFlashDecoder.PrepareTransform;
+const TwoPi:TPasLLMDouble=6.2831853071795864769;
+var Values:TPasLLMFloatDynamicArray;
+    Index:TPasLLMInt32;
+    Phase:TPasLLMFloat;
+begin
+ SetLength(Values,8192);
+ for Index:=0 to 4095 do begin
+  Phase:=Index*TPasLLMFloat(TwoPi/4096);
+  Values[Index]:=0.5-(0.5*TPasLLMFloat(cos(Phase)));
+ end;
+ for Index:=0 to 2047 do begin
+  Values[4096+Index]:=cos((TwoPi*Index)/4096);
+  Values[6144+Index]:=sin((TwoPi*Index)/4096);
+ end;
+ fContext.Lock.Acquire;
+ try
+  fTables:=fContext.AllocateBuffer(8192*4,TPasLLMGPUBufferUsage.DeviceLocal);
+  fContext.WriteBuffer(fTables,0,pointer(Values),8192*4);
+ finally
+  fContext.Lock.Release;
+ end;
+end;
+
+// Each channel writes only the committed samples from the current tile.
+procedure TPasLLMFlashDecoder.Synthesize(const aPlane:TPasLLMFlashPlane;
+                                        const aFirst,aCount,aOffset:TPasLLMInt32);
+var Scratch:TPasLLMFlashPlane;
+    Span:TPasLLMInt32;
+    Stage:TPasLLMGPUKernel;
+begin
+ Scratch:=Plane(aPlane.Frames,4096,2);
+ fBackend.RecordKernel(fContext.GetKernel('flashfft',[],[]),[aPlane.Buffer,Scratch.Buffer],[],[],16,aPlane.Frames);
+ Stage:=fContext.GetKernel('demucsfftstage',[],[]);
+ Span:=1;
+ while Span<4096 do begin
+  fBackend.RecordKernel(Stage,[Scratch.Buffer,fTables],['halfSpan','inverse','frames'],
+                        [Span,1,aPlane.Frames],8,aPlane.Frames);
+  Span:=Span*2;
+ end;
+ fBackend.RecordKernel(fContext.GetKernel('flashola',[],[]),[Scratch.Buffer,fTables,fPCM],
+                       ['frames','first','count','offset'],[aPlane.Frames,aFirst,aCount,aOffset],
+                       (aCount+255) div 256);
+ Drop(Scratch);
+end;
+
+// Best-fit reuse is safe after the last recorded use of a plane because kernels have memory barriers.
 function TPasLLMFlashDecoder.Plane(const aFrames,aBins,aChannels:TPasLLMInt32):TPasLLMFlashPlane;
 var Count:TPasLLMSizeInt;
+    Index,Best:TPasLLMInt32;
+    Candidate:TPasLLMGPUBuffer;
 begin
  result.Data:=nil;
  result.Buffer:=nil;
@@ -169,8 +233,24 @@ begin
  result.Channels:=aChannels;
  Count:=(aFrames*aBins)*aChannels;
  if assigned(fContext) then begin
-  result.Buffer:=fContext.AllocateBuffer(Count*4,TPasLLMGPUBufferUsage.DeviceLocal);
-  fBuffers.Add(result.Buffer);
+
+  // A buffer referenced by an earlier command must survive until the batch finishes.
+  Best:=-1;
+  for Index:=0 to fAvailable.Count-1 do begin
+   Candidate:=TPasLLMGPUBuffer(fAvailable[Index]);
+   if (Candidate.Size>=TPasLLMSizeUInt(Count*4)) and
+      ((Best<0) or (Candidate.Size<result.Buffer.Size)) then begin
+    result.Buffer:=Candidate;
+    Best:=Index;
+   end;
+  end;
+  if Best>=0 then begin
+   fAvailable.Delete(Best);
+  end else begin
+   result.Buffer:=fContext.AllocateBuffer(Count*4,TPasLLMGPUBufferUsage.DeviceLocal);
+   fBuffers.Add(result.Buffer);
+  end;
+
  end else begin
   SetLength(result.Data,Count);
  end;
@@ -180,8 +260,8 @@ end;
 procedure TPasLLMFlashDecoder.Drop(var aValue:TPasLLMFlashPlane);
 begin
  if assigned(aValue.Buffer) then begin
-  fBuffers.Remove(aValue.Buffer);
-  FreeAndNil(aValue.Buffer);
+  fAvailable.Add(aValue.Buffer);
+  aValue.Buffer:=nil;
  end;
  aValue.Data:=nil;
  aValue.Frames:=0;
@@ -203,6 +283,7 @@ end;
 // The portable decoder stores folded kernels in output, time, frequency, input order.
 function TPasLLMFlashDecoder.Weight(const aName:string;const aShape:array of TPasLLMInt32):TPasLLMFlashPlane;
 var Tensor:TPasLLMSafeTensorsTensor;
+    Data:pointer;
     Index:TPasLLMInt32;
 begin
 
@@ -228,10 +309,19 @@ begin
   Index:=fConstants.IndexOf(aName);
   if Index<0 then begin
    result.Buffer:=fContext.AllocateBuffer(Tensor.DataSize,TPasLLMGPUBufferUsage.DeviceLocal);
-   fConstants.AddObject(aName,result.Buffer);
-   result.Data:=Tensor.ReadAsFloats;
-   fContext.WriteBuffer(result.Buffer,0,pointer(result.Data),Tensor.DataSize);
-   result.Data:=nil;
+   try
+    Data:=Tensor.MappedData;
+    if not assigned(Data) then begin
+     result.Data:=Tensor.ReadAsFloats;
+     Data:=pointer(result.Data);
+    end;
+    fContext.WriteBuffer(result.Buffer,0,Data,Tensor.DataSize);
+    fConstants.AddObject(aName,result.Buffer);
+    result.Data:=nil;
+   except
+    FreeAndNil(result.Buffer);
+    raise;
+   end;
   end else begin
    result.Buffer:=TPasLLMGPUBuffer(fConstants.Objects[Index]);
   end;
@@ -329,8 +419,9 @@ function TPasLLMFlashDecoder.Conv(const aInput:TPasLLMFlashPlane;const aName:str
                                   const aSkip:TPasLLMFlashPlane;const aTime,aFreq:TPasLLMInt32;
                                   const aTranspose:boolean):TPasLLMFlashPlane;
 var Job:TPasLLMFlashConv;
-    Groups:TPasLLMInt32;
+    Groups,BlockSize:TPasLLMInt32;
     Skip:TPasLLMGPUBuffer;
+    Kernel:TPasLLMUTF8String;
 begin
 
  Job.Input:=aInput;
@@ -352,18 +443,33 @@ begin
  Job.Output:=result;
 
  // The CPU and device kernels consume the same folded weights.
- if assigned(fContext) then begin
+ if assigned(fContext) and (aOut=2) then begin
+  Groups:=aInput.Frames*aInput.Bins;
+  fBackend.RecordKernel(fContext.GetKernel('flashstereo',[],[]),
+                        [aInput.Buffer,Job.Weight.Buffer,Job.Bias.Buffer,result.Buffer],
+                        ['frames','bins'],[aInput.Frames,aInput.Bins],min(Groups,32768),(Groups+32767) div 32768);
+ end else if assigned(fContext) then begin
   Skip:=aSkip.Buffer;
   if not assigned(Skip) then begin
    Skip:=aInput.Buffer;
   end;
-  Groups:=((aInput.Frames*aInput.Bins)+15) div 16;
-  fBackend.DispatchKernel('musicconv',[aInput.Buffer,Job.Weight.Buffer,Job.Bias.Buffer,Skip,result.Buffer],
-                          ['frames','bins','inputs','outputs','height','width',
-                           'timeStride','binStride','transposeMode','skipMode'],
-                          [aInput.Frames,aInput.Bins,aInput.Channels,aOut,aHeight,aWidth,aTime,aFreq,
-                           ord(aTranspose),ord(assigned(aSkip.Buffer))],
-                          (aOut+15) div 16,min(Groups,32768),((Groups+32767) div 32768)*aTime*aFreq);
+
+  // Large output tiles amortize input and weight loads across four rows and four channels per lane.
+  if ((aInput.Frames*aInput.Bins)>=32) and ((aOut mod 64)=0) then begin
+   BlockSize:=64;
+   Kernel:='flashconv';
+  end else begin
+   BlockSize:=16;
+   Kernel:='musicconv';
+  end;
+  Groups:=(((aInput.Frames*aInput.Bins)+BlockSize)-1) div BlockSize;
+  fBackend.RecordKernel(fContext.GetKernel(Kernel,[],[]),
+                        [aInput.Buffer,Job.Weight.Buffer,Job.Bias.Buffer,Skip,result.Buffer],
+                        ['frames','bins','inputs','outputs','height','width',
+                         'timeStride','binStride','transposeMode','skipMode'],
+                        [aInput.Frames,aInput.Bins,aInput.Channels,aOut,aHeight,aWidth,aTime,aFreq,
+                         ord(aTranspose),ord(assigned(aSkip.Buffer))],
+                        ((aOut+BlockSize)-1) div BlockSize,min(Groups,32768),(((Groups+32767) div 32768)*aTime)*aFreq);
  end else begin
   Groups:=(((result.Frames*result.Bins)+TileRows)-1) div TileRows;
   if assigned(fPool) and (Groups>1) then begin
@@ -415,7 +521,7 @@ begin
  // Each invocation writes one component of the transformed plane.
  if assigned(fContext) then begin
   Groups:=(Count+255) div 256;
-  fBackend.DispatchKernel('musicsnake',[aInput.Buffer,Alpha.Buffer,Beta.Buffer,result.Buffer],
+  fBackend.RecordKernel(fContext.GetKernel('musicsnake',[],[]),[aInput.Buffer,Alpha.Buffer,Beta.Buffer,result.Buffer],
                           ['count','channels','bins','split','offset'],[Count,result.Channels,result.Bins,aMode,Offset],
                           min(Groups,32768),(Groups+32767) div 32768);
  end else begin
@@ -463,31 +569,59 @@ begin
 end;
 
 // A tile produces two planar channels with 1920 samples per latent frame.
-function TPasLLMFlashDecoder.DecodeTile(const aLatents:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+function TPasLLMFlashDecoder.DecodeTile(const aLatents:TPasLLMFloatDynamicArray;const aDevice:TPasLLMGPUBuffer;
+                                       const aStart,aFrames,aDone,aLimit:TPasLLMInt32):TPasLLMFloatDynamicArray;
+// Both stereo streams use the same seven decoder stages.
+const Stages=7;
+// Each stage has one channel count and one frequency stride.
+type TStageValues=array[0..Stages-1] of TPasLLMInt32;
 // Channel counts and frequency strides follow the seven decoder stages.
-const Widths:array[0..6] of TPasLLMInt32=(1024,512,512,512,256,256,128);
-      Freq:array[0..6] of TPasLLMInt32=(2,2,2,2,4,2,2);
+const Widths:TStageValues=(
+       1024,
+       512,
+       512,
+       512,
+       256,
+       256,
+       128
+      );
+      Freq:TStageValues=(
+       2,
+       2,
+       2,
+       2,
+       4,
+       2,
+       2
+      );
 var Empty,Value,Other,Skip,Pair:TPasLLMFlashPlane;
     Frames,Side,Index:TPasLLMInt32;
     Wave:TPasLLMFloatDynamicArray;
+    Submit:boolean;
 begin
 
  // The output covers both channels before the next tile is blended.
- Frames:=length(aLatents) div 128;
+ Frames:=aFrames;
  result:=nil;
- SetLength(result,2*Frames*1920);
  FillChar(Empty,SizeOf(TPasLLMFlashPlane),#0);
+ Submit:=false;
  if assigned(fContext) then begin
-  fContext.Lock.Acquire;
+  fBackend.BeginKernelBatch;
+ end else begin
+  SetLength(result,(2*Frames)*1920);
  end;
  try
 
   // Expand each latent into eight frequency bins before separating the stereo branches.
   Value:=Plane(Frames,1,128);
   if assigned(fContext) then begin
-   fContext.WriteBuffer(Value.Buffer,0,pointer(aLatents),length(aLatents)*4);
+   if assigned(aDevice) then begin
+    fBackend.RecordCopy(aDevice,Value.Buffer,aStart*512,0,Frames*512);
+   end else begin
+    fContext.WriteBuffer(Value.Buffer,0,@aLatents[aStart*128],Frames*512);
+   end;
   end else begin
-   Value.Data:=aLatents;
+   Value.Data:=copy(aLatents,aStart*128,Frames*128);
   end;
 
   // The bottleneck adds the projected input to the second pointwise convolution.
@@ -508,31 +642,32 @@ begin
   // The decoder shares all seven upsampling stages between channels.
   for Side:=0 to 1 do begin
    Value:=Map(Pair,'',2,Side);
-   for Index:=0 to 6 do begin
-    Block(Value,'decoder_stream.'+IntToStr(Index)+'.',Widths[Index],1+ord(Index<2),Freq[Index]);
+   for Index:=0 to Stages-1 do begin
+    Block(Value,('decoder_stream.'+IntToStr(Index))+'.',Widths[Index],1+ord(Index<2),Freq[Index]);
    end;
    Other:=Conv(Value,'output_conv',2,7,7,Empty);
    Drop(Value);
    if assigned(fContext) then begin
-    SetLength(Other.Data,Other.Frames*4096);
-    fContext.ReadBuffer(Other.Buffer,0,pointer(Other.Data),length(Other.Data)*4);
+    Synthesize(Other,(aDone-aStart)*1920,(aLimit-aDone)*1920,((Side*(length(aLatents) div 128))+aDone)*1920);
+   end else begin
+    Wave:=PasLLMInverseSTFT4096(Other.Data,480);
+    Move(Wave[0],result[Side*length(Wave)],length(Wave)*4);
    end;
-   Wave:=PasLLMInverseSTFT4096(Other.Data,480);
    Drop(Other);
-   Move(Wave[0],result[Side*length(Wave)],length(Wave)*4);
   end;
-
+  Drop(Pair);
+  Submit:=true;
  finally
-  ReleaseBuffers;
   if assigned(fContext) then begin
-   fContext.Lock.Release;
+   fBackend.EndKernelBatch(Submit);
   end;
  end;
 
 end;
 
 // The final tile is aligned to the last latent and may overlap by more than 32 frames.
-function TPasLLMFlashDecoder.Decode(const aLatents:TPasLLMFloatDynamicArray):TPasLLMFloatDynamicArray;
+function TPasLLMFlashDecoder.Decode(const aLatents:TPasLLMFloatDynamicArray;
+                                   const aDevice:TPasLLMGPUBuffer):TPasLLMFloatDynamicArray;
 var Frames,Start,Count,Done,Limit,Side:TPasLLMInt32;
     Tile:TPasLLMFloatDynamicArray;
 begin
@@ -547,19 +682,44 @@ begin
  Start:=0;
  Done:=0;
 
- // Only samples outside the next tile's overlap are committed.
- while Done<Frames do begin
-  Count:=min(128,Frames-Start);
-  Tile:=DecodeTile(copy(aLatents,Start*128,Count*128));
-  Limit:=Start+Count;
-  if Limit<Frames then begin
-   dec(Limit,16);
+ // Both output channels share one readback at the window boundary.
+ if assigned(fContext) then begin
+  fContext.Lock.Acquire;
+ end;
+ try
+  if assigned(fContext) then begin
+   if assigned(aDevice) and (aDevice.Size<TPasLLMSizeUInt(length(aLatents)*4)) then begin
+    raise EArgumentException.Create('Truncated device latent buffer');
+   end;
+   if (not assigned(fPCM)) or (fPCM.Size<TPasLLMSizeUInt(length(result)*4)) then begin
+    FreeAndNil(fPCM);
+    fPCM:=fContext.AllocateBuffer(length(result)*4,TPasLLMGPUBufferUsage.DeviceLocal);
+   end;
   end;
-  for Side:=0 to 1 do begin
-   Move(Tile[(((Side*Count)+Done)-Start)*1920],result[((Side*Frames)+Done)*1920],(Limit-Done)*1920*4);
+
+  // Only samples outside the next tile's overlap are committed.
+  while Done<Frames do begin
+   Count:=min(128,Frames-Start);
+   Limit:=Start+Count;
+   if Limit<Frames then begin
+    dec(Limit,16);
+   end;
+   Tile:=DecodeTile(aLatents,aDevice,Start,Count,Done,Limit);
+   if not assigned(fContext) then begin
+    for Side:=0 to 1 do begin
+     Move(Tile[(((Side*Count)+Done)-Start)*1920],result[((Side*Frames)+Done)*1920],((Limit-Done)*1920)*4);
+    end;
+   end;
+   Done:=Limit;
+   Start:=min(Start+96,Frames-128);
   end;
-  Done:=Limit;
-  Start:=min(Start+96,Frames-128);
+  if assigned(fContext) then begin
+   fContext.ReadBuffer(fPCM,0,pointer(result),length(result)*4);
+  end;
+ finally
+  if assigned(fContext) then begin
+   fContext.Lock.Release;
+  end;
  end;
 
 end;

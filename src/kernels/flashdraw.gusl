@@ -1,0 +1,40 @@
+// Only the selected vocabulary index leaves the device.
+buffer readonly float logits[];
+buffer readonly uint candidates[];
+buffer writeonly uint drawn[];
+push uint k;
+push uint base;
+push uint temperatureBits;
+push uint massBits;
+push uint drawBits;
+shared float weights[1024];
+
+kernel(256) void main() {
+  float peak = logits[candidates[0]];
+  for (uint i = localIndex; i < k; i += 256u) {
+    weights[i] = exp((logits[candidates[i]] - peak) / uintBitsToFloat(temperatureBits));
+  }
+  barrier();
+  if (localIndex == 0u) {
+    float total = 0.0;
+    for (uint i = 0u; i < k; i++) {
+      total += weights[i];
+    }
+    float sum = 0.0;
+    uint limit = 0u;
+    while ((limit < k) && (sum < (total * uintBitsToFloat(massBits)))) {
+      sum += weights[limit];
+      limit++;
+    }
+    uint token = 0xffffffffu;
+    float draw = sum * uintBitsToFloat(drawBits);
+    for (uint i = 0u; i < limit; i++) {
+      token = candidates[i] + base;
+      draw -= weights[i];
+      if (draw <= 0.0) {
+        break;
+      }
+    }
+    drawn[0] = token;
+  }
+}

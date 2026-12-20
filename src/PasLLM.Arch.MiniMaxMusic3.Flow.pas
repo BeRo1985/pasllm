@@ -412,6 +412,7 @@ begin
  Frames:=length(aProjected) div ModelWidth;
  Rows:=(Frames*441) div 128;
  Scale:=TPasLLMFloat(Frames)/TPasLLMFloat(Rows);
+ result:=nil;
  SetLength(result,Rows*ModelWidth);
  for Frame:=0 to Rows-1 do begin
   Source:=trunc(TPasLLMFloat(Frame*Scale));
@@ -469,6 +470,7 @@ var Row,Column,Offset:TPasLLMInt32;
     Mean,Variance,Factor:TPasLLMDouble;
 begin
 
+ result:=nil;
  SetLength(result,length(aValues));
  for Row:=0 to (length(aValues) div ModelWidth)-1 do begin
   Offset:=Row*ModelWidth;
@@ -495,6 +497,7 @@ function RotaryTable(const aRows:TPasLLMInt32):TPasLLMFloatDynamicArray;
 var Row,Column,Offset:TPasLLMInt32;
     Frequency,Angle:TPasLLMFloat;
 begin
+ result:=nil;
  SetLength(result,aRows*RotaryWidth);
  for Column:=0 to (RotaryWidth div 2)-1 do begin
   Frequency:=1.0/Power(10000.0,(2.0*Column)/RotaryWidth);
@@ -706,6 +709,7 @@ begin
  end;
 
  // The solver and vocoder exchange channel-major latent windows.
+ result:=nil;
  SetLength(result,Rows*Channels);
  for Column:=0 to Channels-1 do begin
   for Row:=0 to Rows-1 do begin
@@ -745,9 +749,11 @@ begin
   raise EArgumentException.Create('Too many MiniMax Music 3 diffusion steps');
  end;
 
+ result:=nil;
  SetLength(result,Chunks);
  State:=aSeed;
  PriorRows:=0;
+ PriorCond:=nil;
  Model:=TPasLLMMiniMaxFlowModel.Create(aRoot,aPool,aGPU,aCheckCancelled);
  try
   for Chunk:=0 to Chunks-1 do begin

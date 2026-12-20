@@ -1,0 +1,26 @@
+// One invocation sums all centered Hann frames that cover a retained PCM sample.
+buffer readonly float pairs[];
+buffer readonly float tables[];
+buffer writeonly float pcm[];
+push uint frames;
+push uint first;
+push uint count;
+push uint offset;
+
+kernel(256) void main() {
+  uint index = globalID.x;
+  if (index < count) {
+    uint center = (first + index) + 2048u;
+    uint start = (max(4095u, center) - 4095u + 479u) / 480u;
+    uint last = min(frames - 1u, center / 480u);
+    float value = 0.0;
+    float envelope = 0.0;
+    for (uint frame = start; frame <= last; frame++) {
+      uint channel = center - (frame * 480u);
+      float window = tables[channel];
+      value += (pairs[((frame * 4096u) + channel) * 2u] / 4096.0) * window;
+      envelope += window * window;
+    }
+    pcm[offset + index] = value / envelope;
+  }
+}

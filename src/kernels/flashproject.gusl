@@ -1,0 +1,75 @@
+// Each 64 by 64 output tile reuses packed BF16 filters and contiguous FP32 activation rows.
+// Projection widths are multiples of 64. Groups of sixteen products preserve the short reduction order.
+buffer readonly float tokens[];
+buffer readonly uint weights[];
+buffer writeonly float target[];
+push uint rows;
+push uint columns;
+push uint depth;
+shared float values[1040];
+shared float filters[1040];
+
+kernel(256) void main() {
+  uint x = localIndex % 16u;
+  uint y = localIndex / 16u;
+  uint row = groupID.y * 64u;
+  uint column = groupID.x * 64u;
+  vec4 sum0 = vec4(0.0);
+  vec4 sum1 = vec4(0.0);
+  vec4 sum2 = vec4(0.0);
+  vec4 sum3 = vec4(0.0);
+  for (uint start = 0u; start < depth; start += 16u) {
+    for (uint offset = 0u; offset < 64u; offset += 16u) {
+      uint r = row + y + offset;
+      float v = 0.0;
+      if (r < rows) {
+        v = tokens[(r * depth) + start + x];
+      }
+      values[(x * 65u) + y + offset] = v;
+    }
+    for (uint offset = 0u; offset < 64u; offset += 32u) {
+      uint filter = offset + (localIndex / 8u);
+      uint pair = localIndex % 8u;
+      uint word = weights[((((column + filter) * depth) + start) / 2u) + pair];
+      uint dst = (pair * 130u) + filter;
+      filters[dst] = uintBitsToFloat(word << 16u);
+      filters[dst + 65u] = uintBitsToFloat(word & 0xffff0000u);
+    }
+    barrier();
+
+    // Four independent rows accumulate four output channels per invocation.
+    vec4 a = vec4(0.0);
+    vec4 b = vec4(0.0);
+    vec4 c = vec4(0.0);
+    vec4 d = vec4(0.0);
+    for (uint i = 0u; i < 16u; i++) {
+      uint v = (i * 65u) + y;
+      uint w = (i * 65u) + x;
+      vec4 f = vec4(filters[w], filters[w + 16u], filters[w + 32u], filters[w + 48u]);
+      a += f * values[v];
+      b += f * values[v + 16u];
+      c += f * values[v + 32u];
+      d += f * values[v + 48u];
+    }
+    sum0 += a;
+    sum1 += b;
+    sum2 += c;
+    sum3 += d;
+    barrier();
+  }
+  for (uint i = 0u; i < 4u; i++) {
+    uint dst = ((row + y) * columns) + column + x + (i * 16u);
+    if ((row + y) < rows) {
+      target[dst] = sum0[i];
+    }
+    if ((row + y + 16u) < rows) {
+      target[dst + (columns * 16u)] = sum1[i];
+    }
+    if ((row + y + 32u) < rows) {
+      target[dst + (columns * 32u)] = sum2[i];
+    }
+    if ((row + y + 48u) < rows) {
+      target[dst + (columns * 48u)] = sum3[i];
+    }
+  }
+}

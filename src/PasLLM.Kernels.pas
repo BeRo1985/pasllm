@@ -71,7 +71,7 @@ uses PasLLM.Types;
 // The GUSL sources of the GPU kernels and of their library modules. This unit is generated from src/kernels by
 // tools/kernels/embed.sh; edit the .gusl files and run the script again.
 
-const PasLLMCountKernelSources=64;
+const PasLLMCountKernelSources=83;
 
 // The name of a source by its index: a kernel by its file name, a library module with the prefix lib/
 function PasLLMKernelSourceName(const aIndex:TPasLLMInt32):TPasLLMUTF8String;
@@ -745,6 +745,214 @@ const PasLLMKernelCopyLines:array[0..28] of TPasLLMUTF8String=
         '}'
        );
 
+// src/kernels/deformermatrix.gusl
+const PasLLMKernelDeformermatrixLines:array[0..103] of TPasLLMUTF8String=
+       (
+        '// A 64 by 64 output tile covers dense projections, joint attention scores or the weighted values.',
+        '// In attention mode each z group selects one head of one independent sequence.',
+        'buffer readonly float left[];',
+        'buffer readonly float right[];',
+        'buffer readonly float bias[];',
+        'buffer readonly float residual[];',
+        'buffer writeonly float target[];',
+        'push uint rows;',
+        'push uint columns;',
+        'push uint depth;',
+        'push uint heads;',
+        'push uint mode;',
+        'push uint addSkip;',
+        'shared float values[1040];',
+        'shared float filters[1040];',
+        '',
+        '// A projection may include its bias and residual. Scores compensate for the softmax kernel''s fixed scale.',
+        'void storeValue(uint row, uint column, uint base, uint stride, float value) {',
+        '  if ((row < rows) && (column < columns)) {',
+        '    uint index = base + (row * stride) + column;',
+        '    if (mode == 0u) {',
+        '      value += bias[column];',
+        '      if (addSkip != 0u) {',
+        '        value += residual[index];',
+        '      }',
+        '    } else if (mode == 1u) {',
+        '      value *= sqrt(128.0 / float(depth));',
+        '    }',
+        '    target[index] = value;',
+        '  }',
+        '}',
+        '',
+        'kernel(256) void main() {',
+        '  uint x = localIndex % 16u;',
+        '  uint y = localIndex / 16u;',
+        '  uint row = (groupID.y * 64u) + y;',
+        '  uint column = (groupID.x * 64u) + x;',
+        '  uint head = groupID.z % heads;',
+        '  uint batch = groupID.z / heads;',
+        '  uint pitch = depth;',
+        '  uint outPitch = columns;',
+        '  uint aBase = 0u;',
+        '  uint bBase = 0u;',
+        '  uint outBase = 0u;',
+        '  if (mode == 1u) {',
+        '    pitch = 3u * heads * depth;',
+        '    aBase = (batch * rows * pitch) + (head * depth);',
+        '    bBase = aBase + (heads * depth);',
+        '    outBase = groupID.z * rows * columns;',
+        '  } else if (mode == 2u) {',
+        '    outPitch = heads * columns;',
+        '    aBase = groupID.z * rows * depth;',
+        '    outBase = (batch * rows * outPitch) + (head * columns);',
+        '    bBase = (batch * depth * 3u * outPitch) + (2u * outPitch) + (head * columns);',
+        '  }',
+        '',
+        '  // Each invocation accumulates the outer product of four rows and four columns.',
+        '  vec4 sum0 = vec4(0.0);',
+        '  vec4 sum1 = vec4(0.0);',
+        '  vec4 sum2 = vec4(0.0);',
+        '  vec4 sum3 = vec4(0.0);',
+        '  for (uint start = 0u; start < depth; start += 16u) {',
+        '    for (uint offset = 0u; offset < 64u; offset += 16u) {',
+        '      uint r = row + offset;',
+        '      uint c = (groupID.x * 64u) + y + offset;',
+        '      uint k = start + x;',
+        '      float a = 0.0;',
+        '      float b = 0.0;',
+        '      if ((r < rows) && (k < depth)) {',
+        '        a = left[aBase + (r * pitch) + k];',
+        '      }',
+        '      values[(x * 65u) + y + offset] = a;',
+        '      if (mode == 2u) {',
+        '        if (((column + offset) < columns) && ((start + y) < depth)) {',
+        '          b = right[bBase + ((start + y) * 3u * outPitch) + column + offset];',
+        '        }',
+        '        filters[(y * 65u) + x + offset] = b;',
+        '      } else {',
+        '        if ((c < columns) && (k < depth)) {',
+        '          b = right[bBase + (c * pitch) + k];',
+        '        }',
+        '        filters[(x * 65u) + y + offset] = b;',
+        '      }',
+        '    }',
+        '    barrier();',
+        '    for (uint i = 0u; i < 16u; i++) {',
+        '      uint v = (i * 65u) + y;',
+        '      uint w = (i * 65u) + x;',
+        '      vec4 f = vec4(filters[w], filters[w + 16u], filters[w + 32u], filters[w + 48u]);',
+        '      sum0 += f * values[v];',
+        '      sum1 += f * values[v + 16u];',
+        '      sum2 += f * values[v + 32u];',
+        '      sum3 += f * values[v + 48u];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '  for (uint j = 0u; j < 4u; j++) {',
+        '    uint c = column + (j * 16u);',
+        '    storeValue(row, c, outBase, outPitch, sum0[j]);',
+        '    storeValue(row + 16u, c, outBase, outPitch, sum1[j]);',
+        '    storeValue(row + 32u, c, outBase, outPitch, sum2[j]);',
+        '    storeValue(row + 48u, c, outBase, outPitch, sum3[j]);',
+        '  }',
+        '}'
+       );
+
+// src/kernels/deformernorm.gusl
+const PasLLMKernelDeformernormLines:array[0..37] of TPasLLMUTF8String=
+       (
+        '// Layer normalization before the joint attention and feed-forward branches.',
+        'buffer readonly float source[];',
+        'buffer readonly float scale[];',
+        'buffer readonly float bias[];',
+        'buffer writeonly float target[];',
+        'push uint width;',
+        'shared float partial[128];',
+        '',
+        'float total(float value) {',
+        '  partial[localIndex] = value;',
+        '  barrier();',
+        '  for (uint stride = 64u; stride > 0u; stride >>= 1u) {',
+        '    if (localIndex < stride) {',
+        '      partial[localIndex] += partial[localIndex + stride];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '  return partial[0];',
+        '}',
+        '',
+        'kernel(128) void main() {',
+        '  uint base = groupID.x * width;',
+        '  float sum = 0.0;',
+        '  for (uint i = localIndex; i < width; i += 128u) {',
+        '    sum += source[base + i];',
+        '  }',
+        '  float mean = total(sum) / float(width);',
+        '  barrier();',
+        '  float squares = 0.0;',
+        '  for (uint i = localIndex; i < width; i += 128u) {',
+        '    float delta = source[base + i] - mean;',
+        '    squares += delta * delta;',
+        '  }',
+        '  float inverse = 1.0 / sqrt((total(squares) / float(width)) + 0.00001);',
+        '  for (uint i = localIndex; i < width; i += 128u) {',
+        '    target[base + i] = ((source[base + i] - mean) * inverse * scale[i]) + bias[i];',
+        '  }',
+        '}'
+       );
+
+// src/kernels/deformerrope.gusl
+const PasLLMKernelDeformerropeLines:array[0..50] of TPasLLMUTF8String=
+       (
+        '// Each group rotates the adjacent pairs of one normalized query and key in the packed QKV matrix.',
+        'buffer float qkv[];',
+        'buffer readonly float queryScale[];',
+        'buffer readonly float keyScale[];',
+        'buffer readonly float angles[];',
+        'push uint width;',
+        'push uint size;',
+        'push uint tokens;',
+        'shared float qSum[32];',
+        'shared float kSum[32];',
+        '',
+        'kernel(32) void main() {',
+        '  uint pair = localIndex * 2u;',
+        '  uint q = (groupID.x * 3u * width) + (groupID.y * size) + pair;',
+        '  uint k = q + width;',
+        '  float q0 = 0.0;',
+        '  float q1 = 0.0;',
+        '  float k0 = 0.0;',
+        '  float k1 = 0.0;',
+        '  if (pair < size) {',
+        '    q0 = qkv[q];',
+        '    q1 = qkv[q + 1u];',
+        '    k0 = qkv[k];',
+        '    k1 = qkv[k + 1u];',
+        '  }',
+        '  qSum[localIndex] = (q0 * q0) + (q1 * q1);',
+        '  kSum[localIndex] = (k0 * k0) + (k1 * k1);',
+        '  barrier();',
+        '  for (uint span = 16u; span > 0u; span >>= 1u) {',
+        '    if (localIndex < span) {',
+        '      qSum[localIndex] += qSum[localIndex + span];',
+        '      kSum[localIndex] += kSum[localIndex + span];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '  if (pair < size) {',
+        '    uint index = ((groupID.x % tokens) * size) + pair;',
+        '    float c = angles[index];',
+        '    float s = angles[index + 1u];',
+        '    float iq = 1.0 / sqrt((qSum[0] / float(size)) + 0.000001);',
+        '    float ik = 1.0 / sqrt((kSum[0] / float(size)) + 0.000001);',
+        '    q0 *= iq * queryScale[pair];',
+        '    q1 *= iq * queryScale[pair + 1u];',
+        '    k0 *= ik * keyScale[pair];',
+        '    k1 *= ik * keyScale[pair + 1u];',
+        '    qkv[q] = (q0 * c) - (q1 * s);',
+        '    qkv[q + 1u] = (q0 * s) + (q1 * c);',
+        '    qkv[k] = (k0 * c) - (k1 * s);',
+        '    qkv[k + 1u] = (k0 * s) + (k1 * c);',
+        '  }',
+        '}'
+       );
+
 // src/kernels/demucselement.gusl
 const PasLLMKernelDemucselementLines:array[0..58] of TPasLLMUTF8String=
        (
@@ -1300,6 +1508,847 @@ const PasLLMKernelFillLines:array[0..10] of TPasLLMUTF8String=
         'kernel(256) void main() {',
         '  for (uint i = globalID.x; i < count; i += groupCount.x * 256u) {',
         '    y[yOffset + i] = value;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashconv.gusl
+const PasLLMKernelFlashconvLines:array[0..94] of TPasLLMUTF8String=
+       (
+        '// A workgroup covers 64 spatial positions and 64 filters for one upsampling phase.',
+        '// The dense pointwise and spatial convolutions have whole tiles of output channels.',
+        'buffer readonly float samples[];',
+        'buffer readonly float filters[];',
+        'buffer readonly float biases[];',
+        'buffer readonly float residual[];',
+        'buffer writeonly float target[];',
+        'push uint frames;',
+        'push uint bins;',
+        'push uint inputs;',
+        'push uint outputs;',
+        'push uint height;',
+        'push uint width;',
+        'push uint timeStride;',
+        'push uint binStride;',
+        'push uint transposeMode;',
+        'push uint skipMode;',
+        'shared float values[1040];',
+        'shared float weights[1040];',
+        '',
+        'kernel(256) void main() {',
+        '  uint lane = localIndex % 16u;',
+        '  uint slot = localIndex / 16u;',
+        '  uint pixel = (((groupID.z / (timeStride * binStride)) * 32768u + groupID.y) * 64u) + slot;',
+        '  uint column = groupID.x * 64u;',
+        '  uint phaseT = (groupID.z / binStride) % timeStride;',
+        '  uint phaseF = groupID.z % binStride;',
+        '  uint padT = (height - timeStride) / 2u;',
+        '  uint padF = (width - binStride) / 2u;',
+        '  vec4 sum0 = vec4(0.0);',
+        '  vec4 sum1 = vec4(0.0);',
+        '  vec4 sum2 = vec4(0.0);',
+        '  vec4 sum3 = vec4(0.0);',
+        '  for (uint y = (phaseT + padT) % timeStride; y < height; y += timeStride) {',
+        '    for (uint x = (phaseF + padF) % binStride; x < width; x += binStride) {',
+        '      uint base = ((((column + slot) * height) + y) * width + x) * inputs;',
+        '      uint dy = transposeMode != 0u ? (phaseT + padT - y + height) / timeStride : y;',
+        '      uint dx = transposeMode != 0u ? (phaseF + padF - x + width) / binStride : x;',
+        '      uint shiftT = transposeMode != 0u ? height / timeStride : height / 2u;',
+        '      uint shiftF = transposeMode != 0u ? width / binStride : width / 2u;',
+        '      for (uint start = 0u; start < inputs; start += 16u) {',
+        '        for (uint offset = 0u; offset < 64u; offset += 16u) {',
+        '          uint iy = ((pixel + offset) / bins) + dy - shiftT;',
+        '          uint ix = ((pixel + offset) % bins) + dx - shiftF;',
+        '          float v = 0.0;',
+        '          if ((iy < frames) && (ix < bins)) {',
+        '            v = samples[(((iy * bins) + ix) * inputs) + start + lane];',
+        '          }',
+        '          uint dst = (lane * 65u) + slot + offset;',
+        '          values[dst] = v;',
+        '          weights[dst] = filters[base + (offset * height * width * inputs) + start + lane];',
+        '        }',
+        '        barrier();',
+        '',
+        '        // Sum sixteen products at a time in the same order as the short convolution.',
+        '        vec4 a = vec4(0.0);',
+        '        vec4 b = vec4(0.0);',
+        '        vec4 c = vec4(0.0);',
+        '        vec4 d = vec4(0.0);',
+        '        for (uint i = 0u; i < 16u; i++) {',
+        '          uint v = (i * 65u) + slot;',
+        '          uint w = (i * 65u) + lane;',
+        '          vec4 f = vec4(weights[w], weights[w + 16u], weights[w + 32u], weights[w + 48u]);',
+        '          a += f * values[v];',
+        '          b += f * values[v + 16u];',
+        '          c += f * values[v + 32u];',
+        '          d += f * values[v + 48u];',
+        '        }',
+        '        sum0 += a;',
+        '        sum1 += b;',
+        '        sum2 += c;',
+        '        sum3 += d;',
+        '        barrier();',
+        '      }',
+        '    }',
+        '  }',
+        '',
+        '  // Every phase shares the residual at the original input resolution.',
+        '  for (uint i = 0u; i < 4u; i++) {',
+        '    uint p = pixel + (i * 16u);',
+        '    if (p < (frames * bins)) {',
+        '      uint t = ((p / bins) * timeStride) + phaseT;',
+        '      uint f = ((p % bins) * binStride) + phaseF;',
+        '      vec4 sums = i == 0u ? sum0 : (i == 1u ? sum1 : (i == 2u ? sum2 : sum3));',
+        '      for (uint j = 0u; j < 4u; j++) {',
+        '        uint channel = column + lane + (j * 16u);',
+        '        float value = sums[j] + biases[channel];',
+        '        if (skipMode != 0u) {',
+        '          value += residual[(p * outputs) + channel];',
+        '        }',
+        '        target[(((t * bins * binStride) + f) * outputs) + channel] = value;',
+        '      }',
+        '    }',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashdraw.gusl
+const PasLLMKernelFlashdrawLines:array[0..39] of TPasLLMUTF8String=
+       (
+        '// Only the selected vocabulary index leaves the device.',
+        'buffer readonly float logits[];',
+        'buffer readonly uint candidates[];',
+        'buffer writeonly uint drawn[];',
+        'push uint k;',
+        'push uint base;',
+        'push uint temperatureBits;',
+        'push uint massBits;',
+        'push uint drawBits;',
+        'shared float weights[1024];',
+        '',
+        'kernel(256) void main() {',
+        '  float peak = logits[candidates[0]];',
+        '  for (uint i = localIndex; i < k; i += 256u) {',
+        '    weights[i] = exp((logits[candidates[i]] - peak) / uintBitsToFloat(temperatureBits));',
+        '  }',
+        '  barrier();',
+        '  if (localIndex == 0u) {',
+        '    float total = 0.0;',
+        '    for (uint i = 0u; i < k; i++) {',
+        '      total += weights[i];',
+        '    }',
+        '    float sum = 0.0;',
+        '    uint limit = 0u;',
+        '    while ((limit < k) && (sum < (total * uintBitsToFloat(massBits)))) {',
+        '      sum += weights[limit];',
+        '      limit++;',
+        '    }',
+        '    uint token = 0xffffffffu;',
+        '    float draw = sum * uintBitsToFloat(drawBits);',
+        '    for (uint i = 0u; i < limit; i++) {',
+        '      token = candidates[i] + base;',
+        '      draw -= weights[i];',
+        '      if (draw <= 0.0) {',
+        '        break;',
+        '      }',
+        '    }',
+        '    drawn[0] = token;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashembed.gusl
+const PasLLMKernelFlashembedLines:array[0..14] of TPasLLMUTF8String=
+       (
+        '// The embedding tables hold two BF16 channels in each word.',
+        'buffer readonly uint ids[];',
+        'buffer readonly uint weights[];',
+        'buffer writeonly float hidden[];',
+        'push uint width;',
+        'push uint count;',
+        '',
+        'kernel(256) void main() {',
+        '  uint index = globalID.x;',
+        '  if (index < count) {',
+        '    uint address = (ids[index / width] * width) + (index % width);',
+        '    uint word = weights[address / 2u] >> ((address & 1u) * 16u);',
+        '    hidden[index] = uintBitsToFloat(word << 16u);',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashfeatures.gusl
+const PasLLMKernelFlashfeaturesLines:array[0..28] of TPasLLMUTF8String=
+       (
+        '// Each row concatenates the target, source, mask and time features. Only the target varies during integration.',
+        'buffer readonly float features[];',
+        'buffer readonly float mask[];',
+        'buffer readonly float times[];',
+        'buffer writeonly float target[];',
+        'push uint frames;',
+        'push uint dynamicPart;',
+        '',
+        'kernel(256) void main() {',
+        '  uint row = groupID.y;',
+        '  uint channel = globalID.x;',
+        '  uint base = (row * 8192u) + channel;',
+        '  float value = features[(row * 2048u) + channel];',
+        '  if (dynamicPart != 0u) {',
+        '    target[base] = value;',
+        '  } else {',
+        '    uint m = 0u;',
+        '    uint t = 0u;',
+        '    if (row < frames) {',
+        '      m = 1u;',
+        '    }',
+        '    if ((row % 5u) == 0u) {',
+        '      t = (row / 5u) + 1u;',
+        '    }',
+        '    target[base + 2048u] = value;',
+        '    target[base + 4096u] = mask[(m * 2048u) + channel];',
+        '    target[base + 6144u] = times[(t * 2048u) + channel];',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashfft.gusl
+const PasLLMKernelFlashfftLines:array[0..28] of TPasLLMUTF8String=
+       (
+        '// The decoder writes interleaved real and imaginary values from DC through bin 2047.',
+        'buffer readonly float spectrum[];',
+        'buffer writeonly float pairs[];',
+        '',
+        'kernel(256) void main() {',
+        '  uint index = globalID.x;',
+        '  uint frame = groupID.y;',
+        '  uint reversed = 0u;',
+        '  uint bits = index;',
+        '  for (uint n = 0u; n < 12u; n++) {',
+        '    reversed = (reversed << 1u) | (bits & 1u);',
+        '    bits >>= 1u;',
+        '  }',
+        '  float re = 0.0;',
+        '  float im = 0.0;',
+        '  if (index != 2048u) {',
+        '    uint src = (frame * 4096u) + (2u * min(index, 4096u - index));',
+        '    re = spectrum[src];',
+        '    if (index > 0u) {',
+        '      im = spectrum[src + 1u];',
+        '      if (index > 2048u) {',
+        '        im = -im;',
+        '      }',
+        '    }',
+        '  }',
+        '  uint dst = ((frame * 4096u) + reversed) * 2u;',
+        '  pairs[dst] = re;',
+        '  pairs[dst + 1u] = im;',
+        '}'
+       );
+
+// src/kernels/flashloop.gusl
+const PasLLMKernelFlashloopLines:array[0..50] of TPasLLMUTF8String=
+       (
+        '// The prelude projection is shared by all visits to one repeated language block.',
+        'buffer float hidden[];',
+        'buffer float anchor[];',
+        'buffer readonly float initial[];',
+        'buffer readonly float gain[];',
+        'buffer readonly float decay[];',
+        'push uint position;',
+        'push uint first;',
+        'push float epsilon;',
+        'shared float dots[128];',
+        'shared float lengths[128];',
+        '',
+        'kernel(128) void main() {',
+        '  uint lane = localIndex;',
+        '  uint start = groupID.x * 2048u;',
+        '  float product = 0.0;',
+        '  float lengthSquared = 0.0;',
+        '  for (uint i = lane; i < 2048u; i += 128u) {',
+        '    uint index = start + i;',
+        '    float x = anchor[index];',
+        '    float state = hidden[index];',
+        '    if (first != 0u) {',
+        '      x *= gain[i];',
+        '      anchor[index] = x;',
+        '      state = initial[(position * 2048u) + index];',
+        '    }',
+        '    state *= decay[i];',
+        '    hidden[index] = state;',
+        '    product += state * x;',
+        '    lengthSquared += x * x;',
+        '  }',
+        '  dots[lane] = product;',
+        '  lengths[lane] = lengthSquared;',
+        '  barrier();',
+        '  for (uint span = 64u; span > 0u; span >>= 1u) {',
+        '    if (lane < span) {',
+        '      dots[lane] += dots[lane + span];',
+        '      lengths[lane] += lengths[lane + span];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '  float ratio = 0.0;',
+        '  if (epsilon > 0.0) {',
+        '    ratio = dots[0] / (lengths[0] + epsilon);',
+        '  }',
+        '  for (uint i = lane; i < 2048u; i += 128u) {',
+        '    uint index = start + i;',
+        '    float x = anchor[index];',
+        '    hidden[index] = (hidden[index] - (ratio * x)) + x;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashnoise.gusl
+const PasLLMKernelFlashnoiseLines:array[0..69] of TPasLLMUTF8String=
+       (
+        '// Threefry2x32 generates two independent counter halves with the same stream length for every streaming window.',
+        'buffer writeonly float noise[];',
+        'push uint highKey;',
+        'push uint lowKey;',
+        'push uint halfCount;',
+        '',
+        'float normalValue(uint bits) {',
+        '  float upper = 0.9999999403953552;',
+        '  float x = (min(float(bits) * 2.3283064365386963e-10, upper) * 2.0) - upper;',
+        '  float w = -log((1.0 - x) * (1.0 + x));',
+        '  float p = 0.0;',
+        '  if (w < 5.0) {',
+        '    w -= 2.5;',
+        '    p = 2.81022636e-8;',
+        '    p = (p * w) + 3.43273939e-7;',
+        '    p = (p * w) - 3.5233877e-6;',
+        '    p = (p * w) - 4.39150654e-6;',
+        '    p = (p * w) + 0.00021858087;',
+        '    p = (p * w) - 0.00125372503;',
+        '    p = (p * w) - 0.00417768164;',
+        '    p = (p * w) + 0.246640727;',
+        '    p = (p * w) + 1.50140941;',
+        '  } else {',
+        '    w = sqrt(w) - 3.0;',
+        '    p = -0.000200214257;',
+        '    p = (p * w) + 0.000100950558;',
+        '    p = (p * w) + 0.00134934322;',
+        '    p = (p * w) - 0.00367342844;',
+        '    p = (p * w) + 0.00573950773;',
+        '    p = (p * w) - 0.0076224613;',
+        '    p = (p * w) + 0.00943887047;',
+        '    p = (p * w) + 1.00167406;',
+        '    p = (p * w) + 2.83297682;',
+        '  }',
+        '  return (p * x) * 1.414213562373095;',
+        '}',
+        '',
+        'uint keyAt(uint index) {',
+        '  if ((index % 3u) == 0u) {',
+        '    return highKey;',
+        '  }',
+        '  if ((index % 3u) == 1u) {',
+        '    return lowKey;',
+        '  }',
+        '  return (highKey ^ lowKey) ^ 0x1bd11bdau;',
+        '}',
+        '',
+        'kernel(256) void main() {',
+        '  uint index = globalID.x;',
+        '  if (index >= halfCount) {',
+        '    return;',
+        '  }',
+        '  uint left = highKey + index;',
+        '  uint right = lowKey + index + halfCount;',
+        '  for (uint block = 0u; block < 5u; block++) {',
+        '    for (uint r = 0u; r < 4u; r++) {',
+        '      uint schedule = 0x061a0f0du;',
+        '      if ((block & 1u) != 0u) {',
+        '        schedule = 0x18101d11u;',
+        '      }',
+        '      uint shift = (schedule >> (8u * r)) & 255u;',
+        '      left += right;',
+        '      right = left ^ ((right << shift) | (right >> (32u - shift)));',
+        '    }',
+        '    left += keyAt(block + 1u);',
+        '    right += keyAt(block + 2u) + block + 1u;',
+        '  }',
+        '  noise[index] = normalValue(left);',
+        '  noise[index + halfCount] = normalValue(right);',
+        '}'
+       );
+
+// src/kernels/flashnorm.gusl
+const PasLLMKernelFlashnormLines:array[0..47] of TPasLLMUTF8String=
+       (
+        '// The text and audio towers use offset RMS weights. Query heads include an interleaved output gate.',
+        'buffer readonly float source[];',
+        'buffer readonly float weights[];',
+        'buffer writeonly float target[];',
+        'push uint width;',
+        'push uint mode;',
+        'push uint position;',
+        'push uint first;',
+        'shared float partial[128];',
+        '',
+        'kernel(128) void main() {',
+        '  uint lane = localIndex;',
+        '  uint row = groupID.y;',
+        '  uint src = ((row * groupCount.x) + groupID.x) * width;',
+        '  uint dst = (((row + first) * groupCount.x) + groupID.x) * width;',
+        '  if (mode == 1u) {',
+        '    src *= 2u;',
+        '  }',
+        '  float sum = 0.0;',
+        '  for (uint i = lane; i < width; i += 128u) {',
+        '    float x = source[src + i];',
+        '    sum += x * x;',
+        '  }',
+        '  partial[lane] = sum;',
+        '  barrier();',
+        '  for (uint stepSize = 64u; stepSize > 0u; stepSize >>= 1u) {',
+        '    if (lane < stepSize) {',
+        '      partial[lane] += partial[lane + stepSize];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '  float scale = 1.0 / sqrt((partial[0] / float(width)) + 0.000001);',
+        '  for (uint i = lane; i < width; i += 128u) {',
+        '    float value = (source[src + i] * scale) * (1.0 + weights[i]);',
+        '',
+        '    // The first quarter of each 256-channel head carries the position.',
+        '    if ((mode != 0u) && (i < 64u)) {',
+        '      uint partner = i ^ 32u;',
+        '      float paired = (source[src + partner] * scale) * (1.0 + weights[partner]);',
+        '      float angle = float(position + row) * pow(10000000.0, -float(i & 31u) / 32.0);',
+        '      if (i < 32u) {',
+        '        paired = -paired;',
+        '      }',
+        '      value = (value * cos(angle)) + (paired * sin(angle));',
+        '    }',
+        '    target[dst + i] = value;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashola.gusl
+const PasLLMKernelFlasholaLines:array[0..25] of TPasLLMUTF8String=
+       (
+        '// One invocation sums all centered Hann frames that cover a retained PCM sample.',
+        'buffer readonly float pairs[];',
+        'buffer readonly float tables[];',
+        'buffer writeonly float pcm[];',
+        'push uint frames;',
+        'push uint first;',
+        'push uint count;',
+        'push uint offset;',
+        '',
+        'kernel(256) void main() {',
+        '  uint index = globalID.x;',
+        '  if (index < count) {',
+        '    uint center = (first + index) + 2048u;',
+        '    uint start = (max(4095u, center) - 4095u + 479u) / 480u;',
+        '    uint last = min(frames - 1u, center / 480u);',
+        '    float value = 0.0;',
+        '    float envelope = 0.0;',
+        '    for (uint frame = start; frame <= last; frame++) {',
+        '      uint channel = center - (frame * 480u);',
+        '      float window = tables[channel];',
+        '      value += (pairs[((frame * 4096u) + channel) * 2u] / 4096.0) * window;',
+        '      envelope += window * window;',
+        '    }',
+        '    pcm[offset + index] = value / envelope;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashops.gusl
+const PasLLMKernelFlashopsLines:array[0..38] of TPasLLMUTF8String=
+       (
+        '// Elementwise operations on contiguous rows, with optional reversal of the source time axis.',
+        'buffer readonly float source[];',
+        'buffer readonly float other[];',
+        'buffer float target[];',
+        'push uint count;',
+        'push uint width;',
+        'push uint mode;',
+        'push uint reverse;',
+        'push uint offset;',
+        '',
+        'kernel(256) void main() {',
+        '  uint index = globalID.x + (groupID.y * 8388608u);',
+        '  if (index >= count) {',
+        '    return;',
+        '  }',
+        '  uint src = index;',
+        '  if (reverse != 0u) {',
+        '    src = (count - width - ((index / width) * width)) + (index % width);',
+        '  }',
+        '  float value = 0.0;',
+        '  if (mode != 6u) {',
+        '    value = source[src];',
+        '  }',
+        '  if (mode == 1u) {',
+        '    value = (value / (1.0 + exp(-value))) * other[index];',
+        '  } else if (mode == 2u) {',
+        '    uint gate = ((index / 256u) * 512u) + 256u + (index % 256u);',
+        '    value /= 1.0 + exp(-other[gate]);',
+        '  } else if (mode == 3u) {',
+        '    value += other[index % width];',
+        '  } else if (mode == 4u) {',
+        '    value += target[offset + index];',
+        '  } else if (mode == 5u) {',
+        '    value = target[offset + index] + (value * other[0]);',
+        '  } else if (mode == 7u) {',
+        '    value /= 1.0 + exp(-value);',
+        '  }',
+        '  target[offset + index] = value;',
+        '}'
+       );
+
+// src/kernels/flashpenalty.gusl
+const PasLLMKernelFlashpenaltyLines:array[0..17] of TPasLLMUTF8String=
+       (
+        '// Repeated tokens are penalized once per occurrence in their original order.',
+        'buffer float logits[];',
+        'buffer readonly uint history[];',
+        'push uint base;',
+        'push uint count;',
+        'push uint recent;',
+        'push uint penaltyBits;',
+        '',
+        'kernel(1) void main() {',
+        '  float factor = uintBitsToFloat(penaltyBits);',
+        '  for (uint i = 0u; i < recent; i++) {',
+        '    uint token = history[i] - base;',
+        '    if (token < count) {',
+        '      float value = logits[token];',
+        '      logits[token] = value < 0.0 ? value * factor : value / factor;',
+        '    }',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashprepare.gusl
+const PasLLMKernelFlashprepareLines:array[0..69] of TPasLLMUTF8String=
+       (
+        '// The four convolution taps are independent across rows. The last three cached rows precede a language block.',
+        'buffer readonly float qkv[];',
+        'buffer readonly float conv[];',
+        'buffer readonly float alpha[];',
+        'buffer readonly float beta[];',
+        'buffer readonly float decay[];',
+        'buffer readonly float bias[];',
+        'buffer readonly float history[];',
+        'buffer writeonly float prepared[];',
+        'buffer writeonly float queries[];',
+        'push uint rows;',
+        'push uint reverse;',
+        'push uint streaming;',
+        'shared float squares[128];',
+        '',
+        'kernel(128) void main() {',
+        '  uint lane = localIndex;',
+        '  uint head = groupID.x;',
+        '  uint channel = (head * 128u) + lane;',
+        '  uint row = groupID.y;',
+        '  float x = 0.0;',
+        '  for (uint tap = 0u; tap < 4u; tap++) {',
+        '    uint pos = row + tap;',
+        '    float sampleValue = 0.0;',
+        '    if (pos >= 3u) {',
+        '      sampleValue = qkv[((pos - 3u) * 6144u) + channel];',
+        '    } else if (streaming != 0u) {',
+        '      sampleValue = history[(pos * 6144u) + channel];',
+        '    }',
+        '    x += sampleValue * conv[(channel * 4u) + tap];',
+        '  }',
+        '  x /= 1.0 + exp(-x);',
+        '  uint base = row * 6176u;',
+        '  if (head < 32u) {',
+        '    if (head < 16u) {',
+        '      uint destination = row;',
+        '      if (reverse != 0u) {',
+        '        destination = rows - 1u - row;',
+        '      }',
+        '      queries[(destination * 2048u) + channel] = x;',
+        '    }',
+        '    squares[lane] = x * x;',
+        '    barrier();',
+        '    for (uint stride = 64u; stride > 0u; stride >>= 1u) {',
+        '      if (lane < stride) {',
+        '        squares[lane] += squares[lane + stride];',
+        '      }',
+        '      barrier();',
+        '    }',
+        '    float norm = squares[0] + 0.000001;',
+        '    if (head < 16u) {',
+        '      norm *= 128.0;',
+        '    }',
+        '    x /= sqrt(norm);',
+        '  } else if (lane == 0u) {',
+        '    uint slot = head - 32u;',
+        '    uint index = (row * 16u) + slot;',
+        '    float raw = alpha[index] + bias[slot];',
+        '    float soft = raw;',
+        '    if (raw < -10.0) {',
+        '      float e = exp(raw);',
+        '      soft = e * (1.0 - (0.5 * e));',
+        '    } else if (raw <= 20.0) {',
+        '      soft = log(1.0 + exp(raw));',
+        '    }',
+        '    prepared[base + 6144u + slot] = exp(-exp(decay[slot]) * soft);',
+        '    prepared[base + 6160u + slot] = 1.0 / (1.0 + exp(-beta[index]));',
+        '  }',
+        '  prepared[base + channel] = x;',
+        '}'
+       );
+
+// src/kernels/flashproject.gusl
+const PasLLMKernelFlashprojectLines:array[0..74] of TPasLLMUTF8String=
+       (
+        '// Each 64 by 64 output tile reuses packed BF16 filters and contiguous FP32 activation rows.',
+        '// Projection widths are multiples of 64. Groups of sixteen products preserve the short reduction order.',
+        'buffer readonly float tokens[];',
+        'buffer readonly uint weights[];',
+        'buffer writeonly float target[];',
+        'push uint rows;',
+        'push uint columns;',
+        'push uint depth;',
+        'shared float values[1040];',
+        'shared float filters[1040];',
+        '',
+        'kernel(256) void main() {',
+        '  uint x = localIndex % 16u;',
+        '  uint y = localIndex / 16u;',
+        '  uint row = groupID.y * 64u;',
+        '  uint column = groupID.x * 64u;',
+        '  vec4 sum0 = vec4(0.0);',
+        '  vec4 sum1 = vec4(0.0);',
+        '  vec4 sum2 = vec4(0.0);',
+        '  vec4 sum3 = vec4(0.0);',
+        '  for (uint start = 0u; start < depth; start += 16u) {',
+        '    for (uint offset = 0u; offset < 64u; offset += 16u) {',
+        '      uint r = row + y + offset;',
+        '      float v = 0.0;',
+        '      if (r < rows) {',
+        '        v = tokens[(r * depth) + start + x];',
+        '      }',
+        '      values[(x * 65u) + y + offset] = v;',
+        '    }',
+        '    for (uint offset = 0u; offset < 64u; offset += 32u) {',
+        '      uint filter = offset + (localIndex / 8u);',
+        '      uint pair = localIndex % 8u;',
+        '      uint word = weights[((((column + filter) * depth) + start) / 2u) + pair];',
+        '      uint dst = (pair * 130u) + filter;',
+        '      filters[dst] = uintBitsToFloat(word << 16u);',
+        '      filters[dst + 65u] = uintBitsToFloat(word & 0xffff0000u);',
+        '    }',
+        '    barrier();',
+        '',
+        '    // Four independent rows accumulate four output channels per invocation.',
+        '    vec4 a = vec4(0.0);',
+        '    vec4 b = vec4(0.0);',
+        '    vec4 c = vec4(0.0);',
+        '    vec4 d = vec4(0.0);',
+        '    for (uint i = 0u; i < 16u; i++) {',
+        '      uint v = (i * 65u) + y;',
+        '      uint w = (i * 65u) + x;',
+        '      vec4 f = vec4(filters[w], filters[w + 16u], filters[w + 32u], filters[w + 48u]);',
+        '      a += f * values[v];',
+        '      b += f * values[v + 16u];',
+        '      c += f * values[v + 32u];',
+        '      d += f * values[v + 48u];',
+        '    }',
+        '    sum0 += a;',
+        '    sum1 += b;',
+        '    sum2 += c;',
+        '    sum3 += d;',
+        '    barrier();',
+        '  }',
+        '  for (uint i = 0u; i < 4u; i++) {',
+        '    uint dst = ((row + y) * columns) + column + x + (i * 16u);',
+        '    if ((row + y) < rows) {',
+        '      target[dst] = sum0[i];',
+        '    }',
+        '    if ((row + y + 16u) < rows) {',
+        '      target[dst + (columns * 16u)] = sum1[i];',
+        '    }',
+        '    if ((row + y + 32u) < rows) {',
+        '      target[dst + (columns * 32u)] = sum2[i];',
+        '    }',
+        '    if ((row + y + 48u) < rows) {',
+        '      target[dst + (columns * 48u)] = sum3[i];',
+        '    }',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashstep.gusl
+const PasLLMKernelFlashstepLines:array[0..55] of TPasLLMUTF8String=
+       (
+        '// The immutable prefix and padding constrain the evaluated input. The multistep history holds velocities.',
+        'buffer readonly float noise[];',
+        'buffer readonly float silence[];',
+        'buffer readonly float reference[];',
+        'buffer readonly float first[];',
+        'buffer readonly float previous[];',
+        'buffer readonly float older[];',
+        'buffer float state[];',
+        'buffer writeonly float target[];',
+        'push uint mode;',
+        'push uint frames;',
+        'push uint locked;',
+        'push uint redo;',
+        'push uint timeBits;',
+        'push uint dtBits;',
+        '',
+        'kernel(128) void main() {',
+        '  uint index = globalID.x;',
+        '  uint row = groupID.x;',
+        '  float dt = uintBitsToFloat(dtBits);',
+        '  float timeValue = uintBitsToFloat(timeBits);',
+        '  if (mode == 0u) {',
+        '    float x = float(index % 128u) * (-log(10000.0) / 128.0);',
+        '    float angle = timeValue * exp(x);',
+        '    if (index < 128u) {',
+        '      target[index] = cos(angle);',
+        '    } else {',
+        '      target[index] = sin(angle);',
+        '    }',
+        '  } else if (mode == 1u) {',
+        '    float value = state[index];',
+        '    if (row < locked) {',
+        '      value = ((1.0 - timeValue) * reference[index]) + (timeValue * noise[index]);',
+        '    } else if (row >= frames) {',
+        '      value = silence[index % 1280000u];',
+        '    }',
+        '    target[index] = value;',
+        '  } else if (mode == 2u) {',
+        '    target[index] = state[index] - ((0.5 * dt) * first[index]);',
+        '  } else if (mode == 6u) {',
+        '    if (row < locked) {',
+        '      state[index] = reference[index];',
+        '    } else if (row < (locked + redo)) {',
+        '      float factor = float(row - locked) / float(max(2u, redo) - 1u);',
+        '      state[index] = reference[index] + (factor * (state[index] - reference[index]));',
+        '    }',
+        '  } else {',
+        '    float value = first[index];',
+        '    if (mode == 4u) {',
+        '      value = (1.5 * value) - (0.5 * previous[index]);',
+        '    } else if (mode == 5u) {',
+        '      value = (((23.0 * value) - (16.0 * previous[index])) + (5.0 * older[index])) / 12.0;',
+        '    }',
+        '    state[index] -= dt * value;',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashstereo.gusl
+const PasLLMKernelFlashstereoLines:array[0..39] of TPasLLMUTF8String=
+       (
+        '// Both components of a complex bin share the same 7 by 7 receptive field.',
+        'buffer readonly float samples[];',
+        'buffer readonly float filters[];',
+        'buffer readonly float biases[];',
+        'buffer writeonly float target[];',
+        'push uint frames;',
+        'push uint bins;',
+        'shared vec2 sums[128];',
+        '',
+        'kernel(128) void main() {',
+        '  uint pixel = groupID.x + (groupID.y * 32768u);',
+        '  if (pixel >= frames * bins) {',
+        '    return;',
+        '  }',
+        '  uint t = pixel / bins;',
+        '  uint f = pixel % bins;',
+        '  vec2 value = vec2(0.0);',
+        '  for (uint y = 0u; y < 7u; y++) {',
+        '    uint iy = t + y - 3u;',
+        '    for (uint x = 0u; x < 7u; x++) {',
+        '      uint ix = f + x - 3u;',
+        '      if ((iy < frames) && (ix < bins)) {',
+        '        uint w = (((y * 7u) + x) * 128u) + localIndex;',
+        '        value += vec2(filters[w], filters[w + 6272u]) * samples[(((iy * bins) + ix) * 128u) + localIndex];',
+        '      }',
+        '    }',
+        '  }',
+        '  sums[localIndex] = value;',
+        '  barrier();',
+        '  for (uint step = 64u; step > 0u; step /= 2u) {',
+        '    if (localIndex < step) {',
+        '      sums[localIndex] += sums[localIndex + step];',
+        '    }',
+        '    barrier();',
+        '  }',
+        '  if (localIndex == 0u) {',
+        '    target[pixel * 2u] = sums[0].x + biases[0];',
+        '    target[(pixel * 2u) + 1u] = sums[0].y + biases[1];',
+        '  }',
+        '}'
+       );
+
+// src/kernels/flashtopk.gusl
+const PasLLMKernelFlashtopkLines:array[0..59] of TPasLLMUTF8String=
+       (
+        '// Each group contributes at most k candidates to the next pass.',
+        '// The total order places the smaller vocabulary index first for equal logits.',
+        'buffer readonly float logits[];',
+        'buffer readonly uint candidates[];',
+        'buffer writeonly uint selected[];',
+        'push uint count;',
+        'push uint tile;',
+        'push uint k;',
+        'push uint first;',
+        'push uint base;',
+        'push uint musicStart;',
+        'push uint turnEnd;',
+        'push uint allowEnd;',
+        'shared float values[2048];',
+        'shared uint ids[2048];',
+        '',
+        'kernel(256) void main() {',
+        '  for (uint i = localIndex; i < tile; i += 256u) {',
+        '    uint index = groupID.x * tile + i;',
+        '    uint token = 0xffffffffu;',
+        '    float value = -3.402823466e38;',
+        '    if (index < count) {',
+        '      token = first != 0u ? index : candidates[index];',
+        '      if ((base == 0u) || ((token + base) >= musicStart) ||',
+        '          ((allowEnd != 0u) && ((token == 0u) || ((token + base) == turnEnd)))) {',
+        '        value = logits[token];',
+        '      }',
+        '    }',
+        '    ids[i] = token;',
+        '    values[i] = value;',
+        '  }',
+        '  barrier();',
+        '',
+        '  // Every comparator owns its two slots until the next workgroup barrier.',
+        '  for (uint span = 2u; span <= tile; span *= 2u) {',
+        '    for (uint step = span / 2u; step > 0u; step /= 2u) {',
+        '      for (uint pair = localIndex; pair < (tile / 2u); pair += 256u) {',
+        '        uint a = (pair * 2u) - (pair % step);',
+        '        uint b = a + step;',
+        '        float left = values[a];',
+        '        float right = values[b];',
+        '        uint id0 = ids[a];',
+        '        uint id1 = ids[b];',
+        '        bool swapPair = (left < right) || ((left == right) && (id0 > id1));',
+        '        if (swapPair == ((a & span) == 0u)) {',
+        '          values[a] = right;',
+        '          values[b] = left;',
+        '          ids[a] = id1;',
+        '          ids[b] = id0;',
+        '        }',
+        '      }',
+        '      barrier();',
+        '    }',
+        '  }',
+        '  for (uint i = localIndex; i < k; i += 256u) {',
+        '    if ((groupID.x * tile + i) < count) {',
+        '      selected[groupID.x * k + i] = ids[i];',
+        '    }',
         '  }',
         '}'
        );
@@ -5022,174 +6071,231 @@ begin
    result:='copy';
   end;
   7:begin
-   result:='demucselement';
+   result:='deformermatrix';
   end;
   8:begin
-   result:='demucsfftload';
+   result:='deformernorm';
   end;
   9:begin
-   result:='demucsfftstage';
+   result:='deformerrope';
   end;
   10:begin
-   result:='demucsfftstore';
+   result:='demucselement';
   end;
   11:begin
-   result:='demucsfold';
+   result:='demucsfftload';
   end;
   12:begin
-   result:='demucsgather';
+   result:='demucsfftstage';
   end;
   13:begin
-   result:='demucsmatrix';
+   result:='demucsfftstore';
   end;
   14:begin
-   result:='demucsmoments';
+   result:='demucsfold';
   end;
   15:begin
-   result:='demucssoftmax';
+   result:='demucsgather';
   end;
   16:begin
-   result:='ditscale';
+   result:='demucsmatrix';
   end;
   17:begin
-   result:='expertgate';
+   result:='demucsmoments';
   end;
   18:begin
-   result:='fill';
+   result:='demucssoftmax';
   end;
   19:begin
-   result:='gated';
+   result:='ditscale';
   end;
   20:begin
-   result:='gemmanorm';
+   result:='expertgate';
   end;
   21:begin
-   result:='ggufmatrix';
+   result:='fill';
   end;
   22:begin
-   result:='ggufpair';
+   result:='flashconv';
   end;
   23:begin
-   result:='ggufvector';
+   result:='flashdraw';
   end;
   24:begin
-   result:='inklingattention';
+   result:='flashembed';
   end;
   25:begin
-   result:='inklingbank';
+   result:='flashfeatures';
   end;
   26:begin
-   result:='inklingcachegrow';
+   result:='flashfft';
   end;
   27:begin
-   result:='inklingcontrol';
+   result:='flashloop';
   end;
   28:begin
-   result:='inklingexpert';
+   result:='flashnoise';
   end;
   29:begin
-   result:='inklinghead';
+   result:='flashnorm';
   end;
   30:begin
-   result:='inklingpost';
+   result:='flashola';
   end;
   31:begin
-   result:='inklingresidual';
+   result:='flashops';
   end;
   32:begin
-   result:='inklingselect';
+   result:='flashpenalty';
   end;
   33:begin
-   result:='lib/ggufbytes';
+   result:='flashprepare';
   end;
   34:begin
-   result:='lib/ggufrows';
+   result:='flashproject';
   end;
   35:begin
-   result:='lib/lanes';
+   result:='flashstep';
   end;
   36:begin
-   result:='lib/packets';
+   result:='flashstereo';
   end;
   37:begin
-   result:='lib/packetshuffle';
+   result:='flashtopk';
   end;
   38:begin
-   result:='lib/roundoff';
+   result:='gated';
   end;
   39:begin
-   result:='lib/rows';
+   result:='gemmanorm';
   end;
   40:begin
-   result:='lib/subgrouplanes';
+   result:='ggufmatrix';
   end;
   41:begin
-   result:='liquidconv';
+   result:='ggufpair';
   end;
   42:begin
-   result:='matmul';
+   result:='ggufvector';
   end;
   43:begin
-   result:='matmulcoop';
+   result:='inklingattention';
   end;
   44:begin
-   result:='matmulhalf';
+   result:='inklingbank';
   end;
   45:begin
-   result:='ministralrope';
+   result:='inklingcachegrow';
   end;
   46:begin
-   result:='musicconv';
+   result:='inklingcontrol';
   end;
   47:begin
-   result:='musicsnake';
+   result:='inklingexpert';
   end;
   48:begin
-   result:='quantize';
+   result:='inklinghead';
   end;
   49:begin
-   result:='qwenattentionprep';
+   result:='inklingpost';
   end;
   50:begin
-   result:='qwenconv';
+   result:='inklingresidual';
   end;
   51:begin
-   result:='qwendelta';
+   result:='inklingselect';
   end;
   52:begin
-   result:='qwendeltagate';
+   result:='lib/ggufbytes';
   end;
   53:begin
-   result:='qwenexpertbank';
+   result:='lib/ggufrows';
   end;
   54:begin
-   result:='qwenexpertmix';
+   result:='lib/lanes';
   end;
   55:begin
-   result:='qwenmix';
+   result:='lib/packets';
   end;
   56:begin
-   result:='qwenstream';
+   result:='lib/packetshuffle';
   end;
   57:begin
-   result:='rmsnorm';
+   result:='lib/roundoff';
   end;
   58:begin
-   result:='rope';
+   result:='lib/rows';
   end;
   59:begin
-   result:='rotatesinks';
+   result:='lib/subgrouplanes';
   end;
   60:begin
-   result:='unary';
+   result:='liquidconv';
   end;
   61:begin
-   result:='vaeconv';
+   result:='matmul';
   end;
   62:begin
-   result:='vaepack';
+   result:='matmulcoop';
   end;
   63:begin
+   result:='matmulhalf';
+  end;
+  64:begin
+   result:='ministralrope';
+  end;
+  65:begin
+   result:='musicconv';
+  end;
+  66:begin
+   result:='musicsnake';
+  end;
+  67:begin
+   result:='quantize';
+  end;
+  68:begin
+   result:='qwenattentionprep';
+  end;
+  69:begin
+   result:='qwenconv';
+  end;
+  70:begin
+   result:='qwendelta';
+  end;
+  71:begin
+   result:='qwendeltagate';
+  end;
+  72:begin
+   result:='qwenexpertbank';
+  end;
+  73:begin
+   result:='qwenexpertmix';
+  end;
+  74:begin
+   result:='qwenmix';
+  end;
+  75:begin
+   result:='qwenstream';
+  end;
+  76:begin
+   result:='rmsnorm';
+  end;
+  77:begin
+   result:='rope';
+  end;
+  78:begin
+   result:='rotatesinks';
+  end;
+  79:begin
+   result:='unary';
+  end;
+  80:begin
+   result:='vaeconv';
+  end;
+  81:begin
+   result:='vaepack';
+  end;
+  82:begin
    result:='vaepoint';
   end;
   else begin
@@ -5215,6 +6321,12 @@ begin
   aSource:=JoinLines(PasLLMKernelCondvectorLines);
  end else if aName='copy' then begin
   aSource:=JoinLines(PasLLMKernelCopyLines);
+ end else if aName='deformermatrix' then begin
+  aSource:=JoinLines(PasLLMKernelDeformermatrixLines);
+ end else if aName='deformernorm' then begin
+  aSource:=JoinLines(PasLLMKernelDeformernormLines);
+ end else if aName='deformerrope' then begin
+  aSource:=JoinLines(PasLLMKernelDeformerropeLines);
  end else if aName='demucselement' then begin
   aSource:=JoinLines(PasLLMKernelDemucselementLines);
  end else if aName='demucsfftload' then begin
@@ -5239,6 +6351,38 @@ begin
   aSource:=JoinLines(PasLLMKernelExpertgateLines);
  end else if aName='fill' then begin
   aSource:=JoinLines(PasLLMKernelFillLines);
+ end else if aName='flashconv' then begin
+  aSource:=JoinLines(PasLLMKernelFlashconvLines);
+ end else if aName='flashdraw' then begin
+  aSource:=JoinLines(PasLLMKernelFlashdrawLines);
+ end else if aName='flashembed' then begin
+  aSource:=JoinLines(PasLLMKernelFlashembedLines);
+ end else if aName='flashfeatures' then begin
+  aSource:=JoinLines(PasLLMKernelFlashfeaturesLines);
+ end else if aName='flashfft' then begin
+  aSource:=JoinLines(PasLLMKernelFlashfftLines);
+ end else if aName='flashloop' then begin
+  aSource:=JoinLines(PasLLMKernelFlashloopLines);
+ end else if aName='flashnoise' then begin
+  aSource:=JoinLines(PasLLMKernelFlashnoiseLines);
+ end else if aName='flashnorm' then begin
+  aSource:=JoinLines(PasLLMKernelFlashnormLines);
+ end else if aName='flashola' then begin
+  aSource:=JoinLines(PasLLMKernelFlasholaLines);
+ end else if aName='flashops' then begin
+  aSource:=JoinLines(PasLLMKernelFlashopsLines);
+ end else if aName='flashpenalty' then begin
+  aSource:=JoinLines(PasLLMKernelFlashpenaltyLines);
+ end else if aName='flashprepare' then begin
+  aSource:=JoinLines(PasLLMKernelFlashprepareLines);
+ end else if aName='flashproject' then begin
+  aSource:=JoinLines(PasLLMKernelFlashprojectLines);
+ end else if aName='flashstep' then begin
+  aSource:=JoinLines(PasLLMKernelFlashstepLines);
+ end else if aName='flashstereo' then begin
+  aSource:=JoinLines(PasLLMKernelFlashstereoLines);
+ end else if aName='flashtopk' then begin
+  aSource:=JoinLines(PasLLMKernelFlashtopkLines);
  end else if aName='gated' then begin
   aSource:=JoinLines(PasLLMKernelGatedLines);
  end else if aName='gemmanorm' then begin

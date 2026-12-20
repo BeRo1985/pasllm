@@ -1,0 +1,104 @@
+// A 64 by 64 output tile covers dense projections, joint attention scores or the weighted values.
+// In attention mode each z group selects one head of one independent sequence.
+buffer readonly float left[];
+buffer readonly float right[];
+buffer readonly float bias[];
+buffer readonly float residual[];
+buffer writeonly float target[];
+push uint rows;
+push uint columns;
+push uint depth;
+push uint heads;
+push uint mode;
+push uint addSkip;
+shared float values[1040];
+shared float filters[1040];
+
+// A projection may include its bias and residual. Scores compensate for the softmax kernel's fixed scale.
+void storeValue(uint row, uint column, uint base, uint stride, float value) {
+  if ((row < rows) && (column < columns)) {
+    uint index = base + (row * stride) + column;
+    if (mode == 0u) {
+      value += bias[column];
+      if (addSkip != 0u) {
+        value += residual[index];
+      }
+    } else if (mode == 1u) {
+      value *= sqrt(128.0 / float(depth));
+    }
+    target[index] = value;
+  }
+}
+
+kernel(256) void main() {
+  uint x = localIndex % 16u;
+  uint y = localIndex / 16u;
+  uint row = (groupID.y * 64u) + y;
+  uint column = (groupID.x * 64u) + x;
+  uint head = groupID.z % heads;
+  uint batch = groupID.z / heads;
+  uint pitch = depth;
+  uint outPitch = columns;
+  uint aBase = 0u;
+  uint bBase = 0u;
+  uint outBase = 0u;
+  if (mode == 1u) {
+    pitch = 3u * heads * depth;
+    aBase = (batch * rows * pitch) + (head * depth);
+    bBase = aBase + (heads * depth);
+    outBase = groupID.z * rows * columns;
+  } else if (mode == 2u) {
+    outPitch = heads * columns;
+    aBase = groupID.z * rows * depth;
+    outBase = (batch * rows * outPitch) + (head * columns);
+    bBase = (batch * depth * 3u * outPitch) + (2u * outPitch) + (head * columns);
+  }
+
+  // Each invocation accumulates the outer product of four rows and four columns.
+  vec4 sum0 = vec4(0.0);
+  vec4 sum1 = vec4(0.0);
+  vec4 sum2 = vec4(0.0);
+  vec4 sum3 = vec4(0.0);
+  for (uint start = 0u; start < depth; start += 16u) {
+    for (uint offset = 0u; offset < 64u; offset += 16u) {
+      uint r = row + offset;
+      uint c = (groupID.x * 64u) + y + offset;
+      uint k = start + x;
+      float a = 0.0;
+      float b = 0.0;
+      if ((r < rows) && (k < depth)) {
+        a = left[aBase + (r * pitch) + k];
+      }
+      values[(x * 65u) + y + offset] = a;
+      if (mode == 2u) {
+        if (((column + offset) < columns) && ((start + y) < depth)) {
+          b = right[bBase + ((start + y) * 3u * outPitch) + column + offset];
+        }
+        filters[(y * 65u) + x + offset] = b;
+      } else {
+        if ((c < columns) && (k < depth)) {
+          b = right[bBase + (c * pitch) + k];
+        }
+        filters[(x * 65u) + y + offset] = b;
+      }
+    }
+    barrier();
+    for (uint i = 0u; i < 16u; i++) {
+      uint v = (i * 65u) + y;
+      uint w = (i * 65u) + x;
+      vec4 f = vec4(filters[w], filters[w + 16u], filters[w + 32u], filters[w + 48u]);
+      sum0 += f * values[v];
+      sum1 += f * values[v + 16u];
+      sum2 += f * values[v + 32u];
+      sum3 += f * values[v + 48u];
+    }
+    barrier();
+  }
+  for (uint j = 0u; j < 4u; j++) {
+    uint c = column + (j * 16u);
+    storeValue(row, c, outBase, outPitch, sum0[j]);
+    storeValue(row + 16u, c, outBase, outPitch, sum1[j]);
+    storeValue(row + 32u, c, outBase, outPitch, sum2[j]);
+    storeValue(row + 48u, c, outBase, outPitch, sum3[j]);
+  }
+}

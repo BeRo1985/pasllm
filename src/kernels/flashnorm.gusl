@@ -1,0 +1,48 @@
+// The text and audio towers use offset RMS weights. Query heads include an interleaved output gate.
+buffer readonly float source[];
+buffer readonly float weights[];
+buffer writeonly float target[];
+push uint width;
+push uint mode;
+push uint position;
+push uint first;
+shared float partial[128];
+
+kernel(128) void main() {
+  uint lane = localIndex;
+  uint row = groupID.y;
+  uint src = ((row * groupCount.x) + groupID.x) * width;
+  uint dst = (((row + first) * groupCount.x) + groupID.x) * width;
+  if (mode == 1u) {
+    src *= 2u;
+  }
+  float sum = 0.0;
+  for (uint i = lane; i < width; i += 128u) {
+    float x = source[src + i];
+    sum += x * x;
+  }
+  partial[lane] = sum;
+  barrier();
+  for (uint stepSize = 64u; stepSize > 0u; stepSize >>= 1u) {
+    if (lane < stepSize) {
+      partial[lane] += partial[lane + stepSize];
+    }
+    barrier();
+  }
+  float scale = 1.0 / sqrt((partial[0] / float(width)) + 0.000001);
+  for (uint i = lane; i < width; i += 128u) {
+    float value = (source[src + i] * scale) * (1.0 + weights[i]);
+
+    // The first quarter of each 256-channel head carries the position.
+    if ((mode != 0u) && (i < 64u)) {
+      uint partner = i ^ 32u;
+      float paired = (source[src + partner] * scale) * (1.0 + weights[partner]);
+      float angle = float(position + row) * pow(10000000.0, -float(i & 31u) / 32.0);
+      if (i < 32u) {
+        paired = -paired;
+      }
+      value = (value * cos(angle)) + (paired * sin(angle));
+    }
+    target[dst + i] = value;
+  }
+}

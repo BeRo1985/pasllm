@@ -1,0 +1,51 @@
+// The prelude projection is shared by all visits to one repeated language block.
+buffer float hidden[];
+buffer float anchor[];
+buffer readonly float initial[];
+buffer readonly float gain[];
+buffer readonly float decay[];
+push uint position;
+push uint first;
+push float epsilon;
+shared float dots[128];
+shared float lengths[128];
+
+kernel(128) void main() {
+  uint lane = localIndex;
+  uint start = groupID.x * 2048u;
+  float product = 0.0;
+  float lengthSquared = 0.0;
+  for (uint i = lane; i < 2048u; i += 128u) {
+    uint index = start + i;
+    float x = anchor[index];
+    float state = hidden[index];
+    if (first != 0u) {
+      x *= gain[i];
+      anchor[index] = x;
+      state = initial[(position * 2048u) + index];
+    }
+    state *= decay[i];
+    hidden[index] = state;
+    product += state * x;
+    lengthSquared += x * x;
+  }
+  dots[lane] = product;
+  lengths[lane] = lengthSquared;
+  barrier();
+  for (uint span = 64u; span > 0u; span >>= 1u) {
+    if (lane < span) {
+      dots[lane] += dots[lane + span];
+      lengths[lane] += lengths[lane + span];
+    }
+    barrier();
+  }
+  float ratio = 0.0;
+  if (epsilon > 0.0) {
+    ratio = dots[0] / (lengths[0] + epsilon);
+  }
+  for (uint i = lane; i < 2048u; i += 128u) {
+    uint index = start + i;
+    float x = anchor[index];
+    hidden[index] = (hidden[index] - (ratio * x)) + x;
+  }
+}

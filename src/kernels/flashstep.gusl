@@ -1,0 +1,56 @@
+// The immutable prefix and padding constrain the evaluated input. The multistep history holds velocities.
+buffer readonly float noise[];
+buffer readonly float silence[];
+buffer readonly float reference[];
+buffer readonly float first[];
+buffer readonly float previous[];
+buffer readonly float older[];
+buffer float state[];
+buffer writeonly float target[];
+push uint mode;
+push uint frames;
+push uint locked;
+push uint redo;
+push uint timeBits;
+push uint dtBits;
+
+kernel(128) void main() {
+  uint index = globalID.x;
+  uint row = groupID.x;
+  float dt = uintBitsToFloat(dtBits);
+  float timeValue = uintBitsToFloat(timeBits);
+  if (mode == 0u) {
+    float x = float(index % 128u) * (-log(10000.0) / 128.0);
+    float angle = timeValue * exp(x);
+    if (index < 128u) {
+      target[index] = cos(angle);
+    } else {
+      target[index] = sin(angle);
+    }
+  } else if (mode == 1u) {
+    float value = state[index];
+    if (row < locked) {
+      value = ((1.0 - timeValue) * reference[index]) + (timeValue * noise[index]);
+    } else if (row >= frames) {
+      value = silence[index % 1280000u];
+    }
+    target[index] = value;
+  } else if (mode == 2u) {
+    target[index] = state[index] - ((0.5 * dt) * first[index]);
+  } else if (mode == 6u) {
+    if (row < locked) {
+      state[index] = reference[index];
+    } else if (row < (locked + redo)) {
+      float factor = float(row - locked) / float(max(2u, redo) - 1u);
+      state[index] = reference[index] + (factor * (state[index] - reference[index]));
+    }
+  } else {
+    float value = first[index];
+    if (mode == 4u) {
+      value = (1.5 * value) - (0.5 * previous[index]);
+    } else if (mode == 5u) {
+      value = (((23.0 * value) - (16.0 * previous[index])) + (5.0 * older[index])) / 12.0;
+    }
+    state[index] -= dt * value;
+  }
+}

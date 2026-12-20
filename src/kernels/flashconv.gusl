@@ -1,0 +1,95 @@
+// A workgroup covers 64 spatial positions and 64 filters for one upsampling phase.
+// The dense pointwise and spatial convolutions have whole tiles of output channels.
+buffer readonly float samples[];
+buffer readonly float filters[];
+buffer readonly float biases[];
+buffer readonly float residual[];
+buffer writeonly float target[];
+push uint frames;
+push uint bins;
+push uint inputs;
+push uint outputs;
+push uint height;
+push uint width;
+push uint timeStride;
+push uint binStride;
+push uint transposeMode;
+push uint skipMode;
+shared float values[1040];
+shared float weights[1040];
+
+kernel(256) void main() {
+  uint lane = localIndex % 16u;
+  uint slot = localIndex / 16u;
+  uint pixel = (((groupID.z / (timeStride * binStride)) * 32768u + groupID.y) * 64u) + slot;
+  uint column = groupID.x * 64u;
+  uint phaseT = (groupID.z / binStride) % timeStride;
+  uint phaseF = groupID.z % binStride;
+  uint padT = (height - timeStride) / 2u;
+  uint padF = (width - binStride) / 2u;
+  vec4 sum0 = vec4(0.0);
+  vec4 sum1 = vec4(0.0);
+  vec4 sum2 = vec4(0.0);
+  vec4 sum3 = vec4(0.0);
+  for (uint y = (phaseT + padT) % timeStride; y < height; y += timeStride) {
+    for (uint x = (phaseF + padF) % binStride; x < width; x += binStride) {
+      uint base = ((((column + slot) * height) + y) * width + x) * inputs;
+      uint dy = transposeMode != 0u ? (phaseT + padT - y + height) / timeStride : y;
+      uint dx = transposeMode != 0u ? (phaseF + padF - x + width) / binStride : x;
+      uint shiftT = transposeMode != 0u ? height / timeStride : height / 2u;
+      uint shiftF = transposeMode != 0u ? width / binStride : width / 2u;
+      for (uint start = 0u; start < inputs; start += 16u) {
+        for (uint offset = 0u; offset < 64u; offset += 16u) {
+          uint iy = ((pixel + offset) / bins) + dy - shiftT;
+          uint ix = ((pixel + offset) % bins) + dx - shiftF;
+          float v = 0.0;
+          if ((iy < frames) && (ix < bins)) {
+            v = samples[(((iy * bins) + ix) * inputs) + start + lane];
+          }
+          uint dst = (lane * 65u) + slot + offset;
+          values[dst] = v;
+          weights[dst] = filters[base + (offset * height * width * inputs) + start + lane];
+        }
+        barrier();
+
+        // Sum sixteen products at a time in the same order as the short convolution.
+        vec4 a = vec4(0.0);
+        vec4 b = vec4(0.0);
+        vec4 c = vec4(0.0);
+        vec4 d = vec4(0.0);
+        for (uint i = 0u; i < 16u; i++) {
+          uint v = (i * 65u) + slot;
+          uint w = (i * 65u) + lane;
+          vec4 f = vec4(weights[w], weights[w + 16u], weights[w + 32u], weights[w + 48u]);
+          a += f * values[v];
+          b += f * values[v + 16u];
+          c += f * values[v + 32u];
+          d += f * values[v + 48u];
+        }
+        sum0 += a;
+        sum1 += b;
+        sum2 += c;
+        sum3 += d;
+        barrier();
+      }
+    }
+  }
+
+  // Every phase shares the residual at the original input resolution.
+  for (uint i = 0u; i < 4u; i++) {
+    uint p = pixel + (i * 16u);
+    if (p < (frames * bins)) {
+      uint t = ((p / bins) * timeStride) + phaseT;
+      uint f = ((p % bins) * binStride) + phaseF;
+      vec4 sums = i == 0u ? sum0 : (i == 1u ? sum1 : (i == 2u ? sum2 : sum3));
+      for (uint j = 0u; j < 4u; j++) {
+        uint channel = column + lane + (j * 16u);
+        float value = sums[j] + biases[channel];
+        if (skipMode != 0u) {
+          value += residual[(p * outputs) + channel];
+        }
+        target[(((t * bins * binStride) + f) * outputs) + channel] = value;
+      }
+    }
+  }
+}

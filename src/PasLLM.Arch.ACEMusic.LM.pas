@@ -68,7 +68,8 @@ unit PasLLM.Arch.ACEMusic.LM;
 interface
 
 uses Classes,SysUtils,PasMP,PasJSON,PasLLM.Types,PasLLM.Backend.GPU,PasLLM.Arch.Language,
-     PasLLM.Arch.QwenHybrid,PasLLM.Language.Tokenizer,PasLLM.Arch.ACEMusic.Weights,PasLLM.Arch.ACEMusic.DSpark;
+     PasLLM.Arch.QwenHybrid,PasLLM.Language.Tokenizer,PasLLM.Arch.ACEMusic.Weights,PasLLM.Arch.ACEMusic.DSpark,
+     PasLLM.Arch.ACEMusic.Device;
 
 // Each generation stage uses its own vocabulary mask and sampling settings.
 type TPasLLMFlashStage=(Plan,Score,Music);
@@ -88,6 +89,7 @@ type TPasLLMFlashStage=(Plan,Score,Music);
      TPasLLMFlashLM=class
       private
        fWeights:TPasLLMFlashWeights;
+       fDevice:TPasLLMFlashDevice;
        fLoop:TPasLLMFlashWeights;
        fDrafter:TPasLLMFlashDrafter;
        fConfig:TPasJSONItem;
@@ -99,6 +101,8 @@ type TPasLLMFlashStage=(Plan,Score,Music);
        fWrite:TPasLLMFloatDynamicArray;
        fDepth:TPasLLMInt32;
        fEpsilon:TPasLLMDouble;
+       // The reproducible position table grows in blocks as the prompt advances.
+       procedure PrepareInitial(const aCount:TPasLLMInt32);
        procedure Visit(const aLayer,aPosition:TPasLLMInt32;var aHidden:TPasLLMFloatDynamicArray);
       public
        constructor Create(const aDirectory:string;const aPool:TPasMP;const aBackend:TPasLLMBackendGPU;
@@ -111,6 +115,8 @@ type TPasLLMFlashStage=(Plan,Score,Music);
                             const aOptions:TPasLLMFlashSampling;var aRandom:TPasLLMUInt64;
                             out aHidden:TPasLLMFloatDynamicArray):TPasLLMInt32;
        function Forward(const aIDs:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArrayDynamicArray;
+       // During song generation the last row can stay on the device until vocabulary projection.
+       function Advance(const aIDs:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
        function Sample(const aHidden:TPasLLMFloatDynamicArray;const aStage:TPasLLMFlashStage;
                        const aHistory:TPasLLMInt32DynamicArray;const aCount:TPasLLMInt32;
                        const aOptions:TPasLLMFlashSampling;
@@ -246,6 +252,11 @@ begin
  end;
  fModel:=TPasLLMQwenHybridDecoder.Create(fWeights,fConfig as TPasJSONItemObject);
  fModel.RepeatLayers(8,8,fDepth,Visit);
+ if assigned(aBackend) and ((aDeviceLayers=0) or (aDeviceLayers=24)) and
+    (aBackend.GPUContext.MaximumStorageBufferRange>=(FlashVocabulary*4096)) then begin
+  fDevice:=TPasLLMFlashDevice.Create(aBackend,fWeights);
+  fDevice.Configure(fLoop,fDepth,fScale,fDecay,fEpsilon);
+ end;
  fTokenizer:=TPasLLMLanguageTokenizer.CreateQwen3(Path+'tokenizer.json',FlashVocabulary);
 
  // The first music token locates the restricted vocabulary used during decoding.
@@ -259,6 +270,7 @@ end;
 // Draft and target decoders release their references before the shared weights.
 destructor TPasLLMFlashLM.Destroy;
 begin
+ FreeAndNil(fDevice);
  FreeAndNil(fDrafter);
  FreeAndNil(fModel);
  FreeAndNil(fWeights);
@@ -271,6 +283,9 @@ end;
 // Each new prompt begins with empty target and draft histories.
 procedure TPasLLMFlashLM.Reset;
 begin
+ if assigned(fDevice) then begin
+  fDevice.Reset;
+ end;
  fModel.Reset;
  if assigned(fDrafter) then begin
   fDrafter.Reset;
@@ -283,6 +298,14 @@ procedure TPasLLMFlashLM.EnableDraft(const aDirectory:string;const aPool:TPasMP;
 begin
  FreeAndNil(fDrafter);
  fDrafter:=TPasLLMFlashDrafter.Create(aDirectory,aPool,aGPU,fWeights,fDepth);
+end;
+
+// The position table starts at the same seed after a reset, including across block boundaries.
+procedure TPasLLMFlashLM.PrepareInitial(const aCount:TPasLLMInt32);
+begin
+ if (length(fInitial) div FlashWidth)<aCount then begin
+  fInitial:=FlashInitial(min(24576,max(aCount,max(256,(length(fInitial) div FlashWidth)*2))));
+ end;
 end;
 
 // A layer visit captures draft features and injects the prelude at the loop boundary.
@@ -303,9 +326,7 @@ begin
  // Cache one write per row across visits. Only the first one starts from the position table.
  Count:=length(aHidden) div FlashWidth;
  if aLayer=8 then begin
-  if (length(fInitial) div FlashWidth)<(aPosition+Count) then begin
-   fInitial:=FlashInitial(min(24576,max(aPosition+Count,max(256,(length(fInitial) div FlashWidth)*2))));
-  end;
+  PrepareInitial(aPosition+Count);
   fWrite:=fLoop.Affine('projection',aHidden,FlashWidth,FlashWidth,false);
   for Index:=0 to length(fWrite)-1 do begin
    fWrite[Index]:=fWrite[Index]*fScale[Index mod FlashWidth];
@@ -340,6 +361,11 @@ end;
 function TPasLLMFlashLM.Forward(const aIDs:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArrayDynamicArray;
 var Position:TPasLLMInt32;
 begin
+ if assigned(fDevice) and (not assigned(fDrafter)) then begin
+  PrepareInitial(fDevice.Position+length(aIDs));
+  result:=fDevice.Forward(aIDs,fInitial,true);
+  exit;
+ end;
  Position:=fModel.CachedPositions;
  if (length(aIDs)>32) or (Position>(24576-length(aIDs))) then begin
   raise ERangeError.Create('Flash context or prompt block exceeded');
@@ -347,6 +373,20 @@ begin
  fModel.StepBlock(aIDs,Position,Position,result);
  if assigned(fDrafter) then begin
   fDrafter.Append(length(aIDs));
+ end;
+end;
+
+// Draft verification needs hidden rows from intermediate layers. It retains the scalar capture path.
+function TPasLLMFlashLM.Advance(const aIDs:TPasLLMInt32DynamicArray):TPasLLMFloatDynamicArray;
+var Rows:TPasLLMFloatDynamicArrayDynamicArray;
+begin
+ if assigned(fDevice) and (not assigned(fDrafter)) then begin
+  PrepareInitial(fDevice.Position+length(aIDs));
+  fDevice.Forward(aIDs,fInitial,false);
+  result:=nil;
+ end else begin
+  Rows:=Forward(aIDs);
+  result:=Rows[length(Rows)-1];
  end;
 end;
 
@@ -405,6 +445,28 @@ var Logits:TPasLLMFloatDynamicArray;
     Total,Draw,Sum:TPasLLMDouble;
     Peak:TPasLLMFloat;
 begin
+
+ // The device sampler uses the same random stream as the host and the draft verifier.
+ if assigned(fDevice) and (not assigned(aHidden)) then begin
+  Base:=0;
+  Limit:=FlashEndText;
+  case aStage of
+   TPasLLMFlashStage.Music:begin
+    Base:=FlashEndText;
+    Limit:=FlashVocabulary;
+   end;
+   TPasLLMFlashStage.Plan:begin
+    Limit:=FlashMusicFirst;
+   end;
+   else begin
+   end;
+  end;
+  Slot:=max(0,aCount-aOptions.Window);
+  Draw:=PasLLMNextUniform(aRandom);
+  result:=fDevice.Draw(Base,Limit-Base,aOptions.TopK,aAllowEnd,copy(aHistory,Slot,aCount-Slot),
+                       aOptions.Penalty,aOptions.Temperature,aOptions.TopP,Draw);
+  exit;
+ end;
 
  // Mask the vocabulary before applying penalties to each occurrence in the recent window.
  Base:=0;

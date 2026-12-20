@@ -1,0 +1,70 @@
+// Threefry2x32 generates two independent counter halves with the same stream length for every streaming window.
+buffer writeonly float noise[];
+push uint highKey;
+push uint lowKey;
+push uint halfCount;
+
+float normalValue(uint bits) {
+  float upper = 0.9999999403953552;
+  float x = (min(float(bits) * 2.3283064365386963e-10, upper) * 2.0) - upper;
+  float w = -log((1.0 - x) * (1.0 + x));
+  float p = 0.0;
+  if (w < 5.0) {
+    w -= 2.5;
+    p = 2.81022636e-8;
+    p = (p * w) + 3.43273939e-7;
+    p = (p * w) - 3.5233877e-6;
+    p = (p * w) - 4.39150654e-6;
+    p = (p * w) + 0.00021858087;
+    p = (p * w) - 0.00125372503;
+    p = (p * w) - 0.00417768164;
+    p = (p * w) + 0.246640727;
+    p = (p * w) + 1.50140941;
+  } else {
+    w = sqrt(w) - 3.0;
+    p = -0.000200214257;
+    p = (p * w) + 0.000100950558;
+    p = (p * w) + 0.00134934322;
+    p = (p * w) - 0.00367342844;
+    p = (p * w) + 0.00573950773;
+    p = (p * w) - 0.0076224613;
+    p = (p * w) + 0.00943887047;
+    p = (p * w) + 1.00167406;
+    p = (p * w) + 2.83297682;
+  }
+  return (p * x) * 1.414213562373095;
+}
+
+uint keyAt(uint index) {
+  if ((index % 3u) == 0u) {
+    return highKey;
+  }
+  if ((index % 3u) == 1u) {
+    return lowKey;
+  }
+  return (highKey ^ lowKey) ^ 0x1bd11bdau;
+}
+
+kernel(256) void main() {
+  uint index = globalID.x;
+  if (index >= halfCount) {
+    return;
+  }
+  uint left = highKey + index;
+  uint right = lowKey + index + halfCount;
+  for (uint block = 0u; block < 5u; block++) {
+    for (uint r = 0u; r < 4u; r++) {
+      uint schedule = 0x061a0f0du;
+      if ((block & 1u) != 0u) {
+        schedule = 0x18101d11u;
+      }
+      uint shift = (schedule >> (8u * r)) & 255u;
+      left += right;
+      right = left ^ ((right << shift) | (right >> (32u - shift)));
+    }
+    left += keyAt(block + 1u);
+    right += keyAt(block + 2u) + block + 1u;
+  }
+  noise[index] = normalValue(left);
+  noise[index + halfCount] = normalValue(right);
+}

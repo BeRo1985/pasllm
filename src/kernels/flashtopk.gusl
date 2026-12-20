@@ -1,0 +1,60 @@
+// Each group contributes at most k candidates to the next pass.
+// The total order places the smaller vocabulary index first for equal logits.
+buffer readonly float logits[];
+buffer readonly uint candidates[];
+buffer writeonly uint selected[];
+push uint count;
+push uint tile;
+push uint k;
+push uint first;
+push uint base;
+push uint musicStart;
+push uint turnEnd;
+push uint allowEnd;
+shared float values[2048];
+shared uint ids[2048];
+
+kernel(256) void main() {
+  for (uint i = localIndex; i < tile; i += 256u) {
+    uint index = groupID.x * tile + i;
+    uint token = 0xffffffffu;
+    float value = -3.402823466e38;
+    if (index < count) {
+      token = first != 0u ? index : candidates[index];
+      if ((base == 0u) || ((token + base) >= musicStart) ||
+          ((allowEnd != 0u) && ((token == 0u) || ((token + base) == turnEnd)))) {
+        value = logits[token];
+      }
+    }
+    ids[i] = token;
+    values[i] = value;
+  }
+  barrier();
+
+  // Every comparator owns its two slots until the next workgroup barrier.
+  for (uint span = 2u; span <= tile; span *= 2u) {
+    for (uint step = span / 2u; step > 0u; step /= 2u) {
+      for (uint pair = localIndex; pair < (tile / 2u); pair += 256u) {
+        uint a = (pair * 2u) - (pair % step);
+        uint b = a + step;
+        float left = values[a];
+        float right = values[b];
+        uint id0 = ids[a];
+        uint id1 = ids[b];
+        bool swapPair = (left < right) || ((left == right) && (id0 > id1));
+        if (swapPair == ((a & span) == 0u)) {
+          values[a] = right;
+          values[b] = left;
+          ids[a] = id1;
+          ids[b] = id0;
+        }
+      }
+      barrier();
+    }
+  }
+  for (uint i = localIndex; i < k; i += 256u) {
+    if ((groupID.x * tile + i) < count) {
+      selected[groupID.x * k + i] = ids[i];
+    }
+  }
+}

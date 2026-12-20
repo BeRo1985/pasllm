@@ -101,6 +101,8 @@ type { TPasLLMFlashMatrix }
       public
        constructor Create(const aPath:string;const aPool:TPasMP;const aBackend:TPasLLMBackendGPU); reintroduce;
        destructor Destroy; override;
+       // The packed view remains valid for the lifetime of the checkpoint.
+       function DeviceMatrix(const aName:string;const aElements:TPasLLMInt32):pointer;
        function StoreProjection(const aName:string;const aValues:TPasLLMFloatDynamicArray):pointer;
        function Has(const aName:string):boolean; override;
        function DataType(const aName:string):string; override;
@@ -369,7 +371,8 @@ begin
 
  // The cache accepts exactly one complete projection under each name.
  Dims:=Shape(aName);
- if (length(Dims)<>2) or (Dims[0]*Dims[1]<>length(aValues)) or (fExpanded.IndexOf(aName)>=0) then begin
+ if ((length(Dims)<>2) and ((length(Dims)<>3) or (Dims[2]<>1))) or
+    (Dims[0]*Dims[1]<>length(aValues)) or (fExpanded.IndexOf(aName)>=0) then begin
   raise EArgumentException.Create('Duplicate or mismatched Flash projection '+aName);
  end;
  Matrix:=TPasLLMFlashMatrix.Create;
@@ -408,6 +411,26 @@ begin
   end;
  end else if assigned(fFile.Find(aName+'_scale')) then begin
   result:=Expand(aName);
+ end;
+end;
+
+// Device matrices use the same BF16 representation as the row projections.
+function TPasLLMFlashWeights.DeviceMatrix(const aName:string;const aElements:TPasLLMInt32):pointer;
+var ShapeValues:TPasLLMSafeTensorsShape;
+    Count:TPasLLMInt64;
+    Index:TPasLLMInt32;
+begin
+ ShapeValues:=Shape(aName);
+ Count:=1;
+ for Index:=0 to length(ShapeValues)-1 do begin
+  Count:=Count*ShapeValues[Index];
+ end;
+ if Count<>aElements then begin
+  raise EReadError.Create('Invalid device matrix '+aName);
+ end;
+ result:=MappedBF16(aName);
+ if not assigned(result) then begin
+  result:=StoreProjection(aName,Read(aName));
  end;
 end;
 

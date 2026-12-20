@@ -231,6 +231,9 @@ begin
  writeln('                      (default: the model''s own 8 s); equal to --duration, the song lasts exactly that long');
  writeln('  --seed=N            Repeatable noise seed (default generated at startup)');
  writeln('  --backend=cpu|vulkan  Inference backend (PASLLM_BACKEND or cpu)');
+ {$if defined(darwin) or defined(macos)}
+ writeln('  --backend=metal       Metal for ACE Music v1 Flash');
+ {$ifend}
  writeln('  --lyrics=TEXT       Lyrics, including optional section tags (default instrumental)');
  writeln('  --lyrics-file=FILE  Read UTF-8 lyrics from a file instead');
  writeln('  --cfg-scale=N       Guidance scale, minimum 1 (HeartMuLa 3.0, MuLaCover 1.5, Stable Audio 3 Small Music Base 7.0)');
@@ -736,12 +739,19 @@ begin
   raise EArgumentException.Create('Output directory does not exist');
  end;
 
- if (Backend<>'cpu') and (Backend<>'vulkan') then begin
-  raise EArgumentException.Create('Expected --backend=cpu or --backend=vulkan');
- end;
-
  if Backend='vulkan' then begin
   result.Settings.Backend:=TPasLLMMusicBackend.Vulkan;
+ end else if Backend='metal' then begin
+  {$if defined(darwin) or defined(macos)}
+  if Model<>'acemusic' then begin
+   raise EArgumentException.Create('Metal requires --model=ace-music-v1-flash');
+  end;
+  result.Settings.Backend:=TPasLLMMusicBackend.Metal;
+  {$else}
+  raise EArgumentException.Create('Metal requires an Apple device');
+  {$ifend}
+ end else if Backend<>'cpu' then begin
+  raise EArgumentException.Create('Unknown music backend '+Backend);
  end;
 
  if (Model<>'mulacover') and ((MelodyFile<>'') or (ChordFile<>'') or (DrumFile<>'')) then begin

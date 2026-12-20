@@ -1,0 +1,29 @@
+// Each row concatenates the target, source, mask and time features. Only the target varies during integration.
+buffer readonly float features[];
+buffer readonly float mask[];
+buffer readonly float times[];
+buffer writeonly float target[];
+push uint frames;
+push uint dynamicPart;
+
+kernel(256) void main() {
+  uint row = groupID.y;
+  uint channel = globalID.x;
+  uint base = (row * 8192u) + channel;
+  float value = features[(row * 2048u) + channel];
+  if (dynamicPart != 0u) {
+    target[base] = value;
+  } else {
+    uint m = 0u;
+    uint t = 0u;
+    if (row < frames) {
+      m = 1u;
+    }
+    if ((row % 5u) == 0u) {
+      t = (row / 5u) + 1u;
+    }
+    target[base + 2048u] = value;
+    target[base + 4096u] = mask[(m * 2048u) + channel];
+    target[base + 6144u] = times[(t * 2048u) + channel];
+  }
+}

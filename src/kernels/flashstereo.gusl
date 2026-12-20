@@ -1,0 +1,40 @@
+// Both components of a complex bin share the same 7 by 7 receptive field.
+buffer readonly float samples[];
+buffer readonly float filters[];
+buffer readonly float biases[];
+buffer writeonly float target[];
+push uint frames;
+push uint bins;
+shared vec2 sums[128];
+
+kernel(128) void main() {
+  uint pixel = groupID.x + (groupID.y * 32768u);
+  if (pixel >= frames * bins) {
+    return;
+  }
+  uint t = pixel / bins;
+  uint f = pixel % bins;
+  vec2 value = vec2(0.0);
+  for (uint y = 0u; y < 7u; y++) {
+    uint iy = t + y - 3u;
+    for (uint x = 0u; x < 7u; x++) {
+      uint ix = f + x - 3u;
+      if ((iy < frames) && (ix < bins)) {
+        uint w = (((y * 7u) + x) * 128u) + localIndex;
+        value += vec2(filters[w], filters[w + 6272u]) * samples[(((iy * bins) + ix) * 128u) + localIndex];
+      }
+    }
+  }
+  sums[localIndex] = value;
+  barrier();
+  for (uint step = 64u; step > 0u; step /= 2u) {
+    if (localIndex < step) {
+      sums[localIndex] += sums[localIndex + step];
+    }
+    barrier();
+  }
+  if (localIndex == 0u) {
+    target[pixel * 2u] = sums[0].x + biases[0];
+    target[(pixel * 2u) + 1u] = sums[0].y + biases[1];
+  }
+}

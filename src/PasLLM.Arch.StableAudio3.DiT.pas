@@ -299,6 +299,7 @@ const LogMin:TPasLLMFloat=-0.6931471805599453;
 var Index:TPasLLMInt32;
     Ratio,Frequency,Angle:TPasLLMFloat;
 begin
+ result:=nil;
  SetLength(result,2*FrequencyCount);
  for Index:=0 to FrequencyCount-1 do begin
   // Construct the inclusive float32 ramp from the closer endpoint.
@@ -393,6 +394,7 @@ function Part(const aInput:TPasLLMFloatDynamicArray;const aWidth,aParts,aPart:TP
 var Row,Rows:TPasLLMInt32;
 begin
  Rows:=length(aInput) div (aWidth*aParts);
+ result:=nil;
  SetLength(result,Rows*aWidth);
  for Row:=0 to Rows-1 do begin
   Move(aInput[((Row*aParts)+aPart)*aWidth],result[Row*aWidth],aWidth*SizeOf(TPasLLMFloat));
